@@ -1,0 +1,269 @@
+package pwt.litematica.printer.client.mode.print;
+
+import net.minecraft.client.Minecraft;
+import net.minecraft.client.multiplayer.ClientLevel;
+import net.minecraft.client.player.LocalPlayer;
+import net.minecraft.core.BlockPos;
+import net.minecraft.network.chat.Component;
+import net.minecraft.world.item.Item;
+import net.minecraft.world.item.Items;
+import net.minecraft.world.level.Level;
+import net.minecraft.world.level.block.BedBlock;
+import net.minecraft.world.level.block.Block;
+import net.minecraft.world.level.block.Blocks;
+import net.minecraft.world.level.block.DoorBlock;
+import net.minecraft.world.level.block.DoublePlantBlock;
+import net.minecraft.world.level.block.ShulkerBoxBlock;
+import net.minecraft.world.level.block.state.BlockState;
+import net.minecraft.world.level.block.state.properties.BedPart;
+import net.minecraft.world.level.block.state.properties.DoubleBlockHalf;
+import pwt.litematica.printer.client.config.PrinterMode;
+import pwt.litematica.printer.client.config.PrinterSettings;
+import pwt.litematica.printer.client.mode.ModeHandler;
+import pwt.litematica.printer.client.network.PrinterServerGuard;
+import pwt.litematica.printer.client.platform.ClientPlatformAdapter;
+import pwt.litematica.printer.client.scan.TimeBudgetedAreaScanner;
+import pwt.litematica.printer.client.state.ClientPrinterStateEngine;
+import pwt.litematica.printer.client.state.ClientWireConverter;
+import pwt.litematica.printer.common.logic.ScanBox;
+import pwt.litematica.printer.common.wire.WireBlockPos;
+import pwt.litematica.printer.common.wire.WireBlockState;
+
+import java.util.List;
+import java.util.Map;
+import java.util.Set;
+import java.util.concurrent.ConcurrentHashMap;
+
+/**
+ * Main {@code Print} mode handler (Phase 4 & Phase 5.1).
+ * Never breaks wrong or extra blocks automatically; skips unsupported higher-version
+ * blocks/items gracefully; coordinates floating candles, automated interactions,
+ * water/ice placement, sign text sync, and topological {@code VerifiedMultiPlace} batching.
+ */
+public final class PrintModeHandler implements ModeHandler {
+    private static final Set<Block> NON_DIRECT_PLACEABLE_BLOCKS = Set.of(
+            Blocks.AIR,
+            Blocks.CAVE_AIR,
+            Blocks.VOID_AIR,
+            Blocks.WATER,
+            Blocks.LAVA,
+            Blocks.WATER_CAULDRON,
+            Blocks.LAVA_CAULDRON,
+            Blocks.POWDER_SNOW_CAULDRON,
+            Blocks.BIG_DRIPLEAF_STEM,
+            Blocks.MOVING_PISTON,
+            Blocks.PISTON_HEAD,
+            Blocks.NETHER_PORTAL,
+            Blocks.END_PORTAL,
+            Blocks.END_GATEWAY,
+            Blocks.FIRE,
+            Blocks.SOUL_FIRE,
+            Blocks.FROSTED_ICE
+    );
+
+    private static final Map<Block, Block> DEAD_CORAL_TO_LIVE = Map.ofEntries(
+            Map.entry(Blocks.DEAD_TUBE_CORAL_BLOCK, Blocks.TUBE_CORAL_BLOCK),
+            Map.entry(Blocks.DEAD_BRAIN_CORAL_BLOCK, Blocks.BRAIN_CORAL_BLOCK),
+            Map.entry(Blocks.DEAD_BUBBLE_CORAL_BLOCK, Blocks.BUBBLE_CORAL_BLOCK),
+            Map.entry(Blocks.DEAD_FIRE_CORAL_BLOCK, Blocks.FIRE_CORAL_BLOCK),
+            Map.entry(Blocks.DEAD_HORN_CORAL_BLOCK, Blocks.HORN_CORAL_BLOCK),
+            Map.entry(Blocks.DEAD_TUBE_CORAL, Blocks.TUBE_CORAL),
+            Map.entry(Blocks.DEAD_BRAIN_CORAL, Blocks.BRAIN_CORAL),
+            Map.entry(Blocks.DEAD_BUBBLE_CORAL, Blocks.BUBBLE_CORAL),
+            Map.entry(Blocks.DEAD_FIRE_CORAL, Blocks.FIRE_CORAL),
+            Map.entry(Blocks.DEAD_HORN_CORAL, Blocks.HORN_CORAL),
+            Map.entry(Blocks.DEAD_TUBE_CORAL_FAN, Blocks.TUBE_CORAL_FAN),
+            Map.entry(Blocks.DEAD_BRAIN_CORAL_FAN, Blocks.BRAIN_CORAL_FAN),
+            Map.entry(Blocks.DEAD_BUBBLE_CORAL_FAN, Blocks.BUBBLE_CORAL_FAN),
+            Map.entry(Blocks.DEAD_FIRE_CORAL_FAN, Blocks.FIRE_CORAL_FAN),
+            Map.entry(Blocks.DEAD_HORN_CORAL_FAN, Blocks.HORN_CORAL_FAN),
+            Map.entry(Blocks.DEAD_TUBE_CORAL_WALL_FAN, Blocks.TUBE_CORAL_WALL_FAN),
+            Map.entry(Blocks.DEAD_BRAIN_CORAL_WALL_FAN, Blocks.BRAIN_CORAL_WALL_FAN),
+            Map.entry(Blocks.DEAD_BUBBLE_CORAL_WALL_FAN, Blocks.BUBBLE_CORAL_WALL_FAN),
+            Map.entry(Blocks.DEAD_FIRE_CORAL_WALL_FAN, Blocks.FIRE_CORAL_WALL_FAN),
+            Map.entry(Blocks.DEAD_HORN_CORAL_WALL_FAN, Blocks.HORN_CORAL_WALL_FAN)
+    );
+
+    private final TimeBudgetedAreaScanner scanner = new TimeBudgetedAreaScanner();
+    private final PlacementBatchPlanner batchPlanner = new PlacementBatchPlanner();
+    private final FloatingCandlePlanner floatingCandlePlanner = new FloatingCandlePlanner();
+    private final Set<String> notifiedUnsupportedIds = ConcurrentHashMap.newKeySet();
+
+    @Override
+    public PrinterMode mode() {
+        return PrinterMode.PRINT;
+    }
+
+    @Override
+    public void onActivate(Minecraft mc) {
+        scanner.reset();
+        batchPlanner.clear();
+        floatingCandlePlanner.reset();
+        SignTextSyncPlanner.get().clear();
+        notifiedUnsupportedIds.clear();
+    }
+
+    @Override
+    public void onDeactivate(Minecraft mc) {
+        scanner.reset();
+        batchPlanner.clear();
+        floatingCandlePlanner.reset();
+        SignTextSyncPlanner.get().clear();
+    }
+
+    @Override
+    public void onTick(Minecraft mc) {
+        ClientLevel clientLevel = mc.level;
+        LocalPlayer player = mc.player;
+        if (clientLevel == null || player == null) {
+            return;
+        }
+        ClientPlatformAdapter platform = ClientPlatformAdapter.get();
+        Level schematicWorld = platform.getSchematicWorld();
+        if (schematicWorld == null) {
+            return;
+        }
+        ClientPrinterStateEngine engine = ClientPrinterStateEngine.get();
+        if (!engine.canScheduleNewRequests()) {
+            return;
+        }
+
+        PrinterSettings settings = PrinterSettings.get();
+        ScanBox reachBox = TimeBudgetedAreaScanner.buildReachBox(player, settings.reachDistance());
+        List<ScanBox> activeBoxes = TimeBudgetedAreaScanner.intersectWithReachAndLayer(
+                platform.getSchematicPlacementBoxes(),
+                reachBox,
+                settings.respectRenderLayer(),
+                platform
+        );
+        if (activeBoxes.isEmpty()) {
+            return;
+        }
+
+        floatingCandlePlanner.refreshScope(clientLevel, schematicWorld, platform);
+        floatingCandlePlanner.executeInReach(mc, clientLevel, schematicWorld, player, reachBox, platform);
+
+        batchPlanner.clear();
+        var compat = PrinterServerGuard.get().compatFilter();
+        int maxCandidatesPerTick = Math.max(64, settings.multiPlaceBatchSize() * 4);
+
+        scanner.scan(activeBoxes, settings.scanTimeBudgetMs(), TimeBudgetedAreaScanner.ScanOrder.BOTTOM_UP, pos -> {
+            if (!engine.canScheduleNewRequests() || batchPlanner.size() >= maxCandidatesPerTick) {
+                return false;
+            }
+            if (!platform.isSchematicBlock(pos)) {
+                return true;
+            }
+            if (settings.respectRenderLayer() && !platform.isPositionWithinRenderLayer(pos)) {
+                return true;
+            }
+            BlockState schemState = schematicWorld.getBlockState(pos);
+            if (schemState.isAir()) {
+                return true;
+            }
+            BlockState worldState = clientLevel.getBlockState(pos);
+            if (worldState.equals(schemState)) {
+                SignTextSyncPlanner.get().trySync(mc, clientLevel, schematicWorld, pos);
+                return true;
+            }
+            if (!compat.isBlockSupported(schemState.getBlock())) {
+                notifyUnsupportedOnce(mc, platform, ClientWireConverter.getBlockId(schemState.getBlock()));
+                return true;
+            }
+
+            // Sign text synchronization when the matching sign block already exists.
+            if (worldState.is(schemState.getBlock())) {
+                SignTextSyncPlanner.get().trySync(mc, clientLevel, schematicWorld, pos);
+            }
+
+            // 1. Automated interactions (default all false).
+            if (AutoInteractPlanner.tryHandle(mc, clientLevel, player, pos, worldState, schemState)) {
+                return engine.canScheduleNewRequests();
+            }
+
+            // 2. Water/Lava buckets & Ice-to-Water placement.
+            if (WaterAndIcePlanner.tryHandle(mc, clientLevel, player, pos, worldState, schemState)) {
+                return engine.canScheduleNewRequests();
+            }
+
+            // 3. Skip non-direct-placeable blocks & secondary halves of multi-block structures.
+            Block targetBlock = schemState.getBlock();
+            if (NON_DIRECT_PLACEABLE_BLOCKS.contains(targetBlock)) {
+                return true;
+            }
+            if (targetBlock instanceof BedBlock && schemState.getValue(BedBlock.PART) != BedPart.FOOT) {
+                return true;
+            }
+            if (targetBlock instanceof DoorBlock && schemState.getValue(DoorBlock.HALF) != DoubleBlockHalf.LOWER) {
+                return true;
+            }
+            if (targetBlock instanceof DoublePlantBlock && schemState.getValue(DoublePlantBlock.HALF) != DoubleBlockHalf.LOWER) {
+                return true;
+            }
+
+            // 4. Floating candle column constraint: defer blocks beneath incomplete floating candles.
+            if (floatingCandlePlanner.isBlockedForNormalPlacement(clientLevel, pos, schemState)) {
+                return true;
+            }
+
+            WireBlockPos wirePos = ClientWireConverter.toWireBlockPos(pos);
+            if (engine.isPosPendingOrCooldown(wirePos)) {
+                return true;
+            }
+
+            // 5. Compute stacking delta or standard replaceability (never auto-break wrong/extra blocks!).
+            ClientMultiItemRules.StackPlan stackPlan = ClientMultiItemRules.evaluate(worldState, schemState);
+            if (stackPlan.isMultiItem()) {
+                if (!stackPlan.valid() || stackPlan.delta() <= 0) {
+                    return true;
+                }
+                if (!worldState.is(targetBlock) && !worldState.isAir() && !worldState.canBeReplaced()) {
+                    return true;
+                }
+            } else {
+                if (!worldState.isAir() && !worldState.canBeReplaced()) {
+                    return true;
+                }
+            }
+
+            Block placementBlock = targetBlock;
+            BlockState placementState = schemState;
+            if (settings.interactDeadCoralWithLive() && DEAD_CORAL_TO_LIVE.containsKey(targetBlock)) {
+                Block liveBlock = DEAD_CORAL_TO_LIVE.get(targetBlock);
+                if (liveBlock != null && compat.isBlockSupported(liveBlock)) {
+                    placementBlock = liveBlock;
+                    placementState = liveBlock.withPropertiesOf(schemState);
+                }
+            }
+
+            Item item = placementBlock.asItem();
+            if (item == Items.AIR || !compat.isItemSupported(item)) {
+                return true;
+            }
+
+            String itemId = ClientWireConverter.getItemId(item);
+            String blockId = ClientWireConverter.getBlockId(placementBlock);
+            WireBlockState wireTarget = ClientWireConverter.toWireBlockState(placementState);
+            boolean requireEmptyShulker = settings.emptyShulkerBoxOnly() && placementBlock instanceof ShulkerBoxBlock;
+
+            batchPlanner.add(new PlacementBatchPlanner.Candidate(
+                    pos.immutable(),
+                    itemId,
+                    blockId,
+                    wireTarget,
+                    stackPlan.delta(),
+                    requireEmptyShulker
+            ));
+            return true;
+        });
+
+        batchPlanner.flush(mc);
+    }
+
+    private void notifyUnsupportedOnce(Minecraft mc, ClientPlatformAdapter platform, String id) {
+        if (notifiedUnsupportedIds.add(id)) {
+            Component msg = Component.literal("[PWT Printer] 服务端 26.1.2 不支持方块 '" + id + "'，已跳过");
+            platform.showOverlayMessage(mc, msg, false);
+        }
+    }
+}

@@ -1,0 +1,15 @@
+{
+	"required": true,
+	"minVersion": "0.8",
+	"package": "pwt.litematica.printer.server.mixin",
+	"compatibilityLevel": "JAVA_25",
+	"plugin": "pwt.litematica.printer.server.mixin.ServerMixinPlugin",
+	"mixins": [
+		"quickshulker.MixinItemStackInventory",
+		"quickshulker.MixinQuickShulkerPlayerInventory",
+		"quickshulker.MixinServerBundleHelper"
+	],
+	"injectors": {
+		"defaultRequire": 1
+	}
+}

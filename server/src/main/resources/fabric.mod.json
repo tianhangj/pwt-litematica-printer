@@ -1,0 +1,27 @@
+{
+	"schemaVersion": 1,
+	"id": "${server_mod_id}",
+	"version": "${version}",
+	"name": "${mod_name} Server",
+	"description": "Stateless companion server engine for PWT Litematica Printer (Minecraft ${server_minecraft_version}).",
+	"license": "${mod_license}",
+	"icon": "assets/pwt-litematica-printer-server/icon.png",
+	"environment": "*",
+	"entrypoints": {
+		"main": [
+			"pwt.litematica.printer.server.PwtPrinterServerMod"
+		]
+	},
+	"mixins": [
+		"pwt-litematica-printer-server.mixins.json"
+	],
+	"depends": {
+		"fabricloader": ">=${min_loader_version}",
+		"minecraft": "~${server_minecraft_version}",
+		"java": ">=25",
+		"fabric-api": "*"
+	},
+	"suggests": {
+		"quickshulker": "*"
+	}
+}

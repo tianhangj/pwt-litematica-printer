@@ -1,0 +1,241 @@
+package pwt.litematica.printer.client.queue;
+
+import pwt.litematica.printer.client.state.InventorySnapshot;
+import pwt.litematica.printer.common.PrinterConstants;
+import pwt.litematica.printer.common.wire.SlotRef;
+import pwt.litematica.printer.common.wire.WireBlockPos;
+import pwt.litematica.printer.common.wire.WireHand;
+
+import java.util.List;
+
+/**
+ * In-flight client request metadata used by Tail Replay and S2C reconciliation.
+ */
+public sealed interface PendingAction permits
+        PendingAction.PendingPlace,
+        PendingAction.PendingMultiPlace,
+        PendingAction.PendingSwap,
+        PendingAction.PendingSwapAndPlace,
+        PendingAction.PendingSwapAndMultiPlace,
+        PendingAction.PendingInteract,
+        PendingAction.PendingInstantBreak {
+
+    int requestId();
+
+    long sentAtMs();
+
+    boolean touchesOuterSlot(int outerSlot);
+
+    boolean referencesPos(WireBlockPos pos);
+
+    void applyOptimistic(InventorySnapshot snapshot, boolean creativeMode);
+
+    record PendingPlace(
+            int requestId,
+            long sentAtMs,
+            byte hotbarSlot,
+            WireBlockPos pos,
+            int expectedDelta,
+            boolean useOffhand,
+            String itemId,
+            String blockId
+    ) implements PendingAction {
+        public int targetOuterSlot() {
+            return useOffhand ? PrinterConstants.OFFHAND_SLOT : hotbarSlot;
+        }
+
+        @Override
+        public boolean touchesOuterSlot(int outerSlot) {
+            return outerSlot == targetOuterSlot();
+        }
+
+        @Override
+        public boolean referencesPos(WireBlockPos targetPos) {
+            return pos.equals(targetPos);
+        }
+
+        @Override
+        public void applyOptimistic(InventorySnapshot snapshot, boolean creativeMode) {
+            snapshot.applyDecrement(targetOuterSlot(), expectedDelta, creativeMode);
+        }
+    }
+
+    record PendingMultiPlace(
+            int requestId,
+            long sentAtMs,
+            byte hotbarSlot,
+            List<WireBlockPos> positions,
+            int totalExpectedDelta
+    ) implements PendingAction {
+        @Override
+        public boolean touchesOuterSlot(int outerSlot) {
+            return outerSlot == hotbarSlot;
+        }
+
+        @Override
+        public boolean referencesPos(WireBlockPos targetPos) {
+            return positions.contains(targetPos);
+        }
+
+        @Override
+        public void applyOptimistic(InventorySnapshot snapshot, boolean creativeMode) {
+            snapshot.applyDecrement(hotbarSlot, totalExpectedDelta, creativeMode);
+        }
+    }
+
+    record PendingSwap(
+            int requestId,
+            long sentAtMs,
+            SlotRef slotA,
+            SlotRef slotB
+    ) implements PendingAction {
+        @Override
+        public boolean touchesOuterSlot(int outerSlot) {
+            return slotA.outerSlot() == outerSlot || slotB.outerSlot() == outerSlot;
+        }
+
+        @Override
+        public boolean referencesPos(WireBlockPos targetPos) {
+            return false;
+        }
+
+        @Override
+        public void applyOptimistic(InventorySnapshot snapshot, boolean creativeMode) {
+            snapshot.applySwap(slotA, slotB);
+        }
+    }
+
+    record PendingSwapAndPlace(
+            int requestId,
+            long sentAtMs,
+            SlotRef sourceSlot,
+            byte hotbarSlot,
+            WireBlockPos pos,
+            int expectedDelta,
+            boolean useOffhand,
+            String itemId,
+            String blockId
+    ) implements PendingAction {
+        public int targetOuterSlot() {
+            return useOffhand ? PrinterConstants.OFFHAND_SLOT : hotbarSlot;
+        }
+
+        @Override
+        public boolean touchesOuterSlot(int outerSlot) {
+            return sourceSlot.outerSlot() == outerSlot || outerSlot == targetOuterSlot();
+        }
+
+        @Override
+        public boolean referencesPos(WireBlockPos targetPos) {
+            return pos.equals(targetPos);
+        }
+
+        @Override
+        public void applyOptimistic(InventorySnapshot snapshot, boolean creativeMode) {
+            snapshot.applySwap(sourceSlot, SlotRef.playerSlot(targetOuterSlot()));
+            snapshot.applyDecrement(targetOuterSlot(), expectedDelta, creativeMode);
+        }
+    }
+
+    record PendingSwapAndMultiPlace(
+            int requestId,
+            long sentAtMs,
+            SlotRef sourceSlot,
+            byte hotbarSlot,
+            List<WireBlockPos> positions,
+            int totalExpectedDelta
+    ) implements PendingAction {
+        @Override
+        public boolean touchesOuterSlot(int outerSlot) {
+            return sourceSlot.outerSlot() == outerSlot || outerSlot == hotbarSlot;
+        }
+
+        @Override
+        public boolean referencesPos(WireBlockPos targetPos) {
+            return positions.contains(targetPos);
+        }
+
+        @Override
+        public void applyOptimistic(InventorySnapshot snapshot, boolean creativeMode) {
+            snapshot.applySwap(sourceSlot, SlotRef.playerSlot(hotbarSlot));
+            snapshot.applyDecrement(hotbarSlot, totalExpectedDelta, creativeMode);
+        }
+    }
+
+    enum ExpectedInteractEffect {
+        NONE,
+        CONSUME_ONE,
+        DAMAGE_ONE,
+        TRANSFORM_TO_BUCKET,
+        TRANSFORM_TO_GLASS_BOTTLE
+    }
+
+    record PendingInteract(
+            int requestId,
+            long sentAtMs,
+            WireHand hand,
+            byte hotbarSlot,
+            WireBlockPos pos,
+            ExpectedInteractEffect expectedEffect
+    ) implements PendingAction {
+        private int targetOuterSlot() {
+            return hand == WireHand.OFF_HAND ? PrinterConstants.OFFHAND_SLOT : hotbarSlot;
+        }
+
+        @Override
+        public boolean touchesOuterSlot(int outerSlot) {
+            return outerSlot == targetOuterSlot();
+        }
+
+        @Override
+        public boolean referencesPos(WireBlockPos targetPos) {
+            return pos.equals(targetPos);
+        }
+
+        @Override
+        public void applyOptimistic(InventorySnapshot snapshot, boolean creativeMode) {
+            int slot = targetOuterSlot();
+            switch (expectedEffect) {
+                case NONE -> {
+                }
+                case CONSUME_ONE -> snapshot.applyDecrement(slot, 1, creativeMode);
+                case DAMAGE_ONE -> snapshot.applyDamageOne(slot, creativeMode);
+                case TRANSFORM_TO_BUCKET -> {
+                    if (!creativeMode) {
+                        snapshot.applyTransformItem(slot, "minecraft:bucket");
+                    }
+                }
+                case TRANSFORM_TO_GLASS_BOTTLE -> {
+                    if (!creativeMode) {
+                        snapshot.applyTransformItem(slot, "minecraft:glass_bottle");
+                    }
+                }
+            }
+        }
+    }
+
+    record PendingInstantBreak(
+            int requestId,
+            long sentAtMs,
+            byte hotbarSlot,
+            WireBlockPos pos,
+            boolean expectsToolDamage
+    ) implements PendingAction {
+        @Override
+        public boolean touchesOuterSlot(int outerSlot) {
+            return outerSlot == hotbarSlot;
+        }
+
+        @Override
+        public boolean referencesPos(WireBlockPos targetPos) {
+            return pos.equals(targetPos);
+        }
+
+        @Override
+        public void applyOptimistic(InventorySnapshot snapshot, boolean creativeMode) {
+            if (expectsToolDamage) {
+                snapshot.applyDamageOne(hotbarSlot, creativeMode);
+            }
+        }
+    }
+}

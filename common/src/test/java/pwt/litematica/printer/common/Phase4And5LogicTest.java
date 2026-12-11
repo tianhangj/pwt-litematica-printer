@@ -1,0 +1,73 @@
+package pwt.litematica.printer.common;
+
+import org.junit.jupiter.api.Test;
+import pwt.litematica.printer.common.logic.FloatingCandleColumnPolicy;
+import pwt.litematica.printer.common.logic.ScanBox;
+import pwt.litematica.printer.common.logic.StrippableBlocksCatalog;
+import pwt.litematica.printer.common.wire.WireBlockPos;
+
+import java.util.List;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+
+class Phase4And5LogicTest {
+    @Test
+    void scanBoxNormalizesCornersAndIntersects() {
+        ScanBox a = ScanBox.fromCorners(10, 20, 30, 0, 5, 10);
+        assertEquals(0, a.minX());
+        assertEquals(10, a.maxX());
+        assertEquals(5, a.minY());
+        assertEquals(20, a.maxY());
+        assertTrue(a.contains(5, 10, 20));
+        assertFalse(a.contains(11, 10, 20));
+
+        ScanBox b = new ScanBox(5, 10, 25, 15, 25, 35);
+        ScanBox inter = a.intersect(b);
+        assertNotNull(inter);
+        assertEquals(new ScanBox(5, 10, 25, 10, 20, 30), inter);
+
+        ScanBox disjoint = new ScanBox(100, 100, 100, 110, 110, 110);
+        assertNull(a.intersect(disjoint));
+    }
+
+    @Test
+    void floatingCandleColumnPolicyEnforcesTopDownAndSupportExceptions() {
+        FloatingCandleColumnPolicy policy = new FloatingCandleColumnPolicy(List.of(
+                new WireBlockPos(4, 70, 8),
+                new WireBlockPos(4, 74, 8)
+        ));
+
+        // Top-down ordering: only y=74 is eligible in column (4, 8) until placed.
+        assertTrue(policy.isHighestIncompleteCandleInColumn(4, 74, 8));
+        assertFalse(policy.isHighestIncompleteCandleInColumn(4, 70, 8));
+
+        // Blocks below y=74 are blocked if they cannot support y=74 directly (or are lower than 73).
+        assertTrue(policy.isPlacementBlockedByFloatingCandle(4, 73, 8, false));
+        assertTrue(policy.isPlacementBlockedByFloatingCandle(4, 72, 8, true));
+        assertTrue(policy.isPlacementBlockedByFloatingCandle(4, 69, 8, true));
+
+        // Direct supporting block immediately underneath highest incomplete candle is allowed.
+        assertFalse(policy.isPlacementBlockedByFloatingCandle(4, 73, 8, true));
+
+        // Blocks above highest incomplete candle or in other columns are unaffected.
+        assertFalse(policy.isPlacementBlockedByFloatingCandle(4, 75, 8, false));
+        assertFalse(policy.isPlacementBlockedByFloatingCandle(5, 73, 8, false));
+    }
+
+    @Test
+    void strippableAndFlattenableCatalogCoversVanillaBlocksWithoutItemClasses() {
+        assertEquals("minecraft:stripped_oak_log", StrippableBlocksCatalog.getStrippedBlockId("minecraft:oak_log").orElseThrow());
+        assertEquals("minecraft:stripped_bamboo_block", StrippableBlocksCatalog.getStrippedBlockId("minecraft:bamboo_block").orElseThrow());
+        assertTrue(StrippableBlocksCatalog.isStrippablePair("minecraft:crimson_stem", "minecraft:stripped_crimson_stem"));
+        assertTrue(StrippableBlocksCatalog.isStrippablePair("custom:pine_log", "custom:stripped_pine_log"));
+        assertFalse(StrippableBlocksCatalog.isStrippablePair("minecraft:oak_log", "minecraft:birch_log"));
+
+        assertTrue(StrippableBlocksCatalog.isFlattenableToPath("minecraft:grass_block"));
+        assertTrue(StrippableBlocksCatalog.isFlattenableToPath("minecraft:rooted_dirt"));
+        assertFalse(StrippableBlocksCatalog.isFlattenableToPath("minecraft:stone"));
+    }
+}

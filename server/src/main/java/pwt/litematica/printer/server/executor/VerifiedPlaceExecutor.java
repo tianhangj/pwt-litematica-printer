@@ -1,0 +1,408 @@
+package pwt.litematica.printer.server.executor;
+
+import net.minecraft.advancements.CriteriaTriggers;
+import net.minecraft.core.BlockPos;
+import net.minecraft.core.Direction;
+import net.minecraft.server.MinecraftServer;
+import net.minecraft.server.level.ServerLevel;
+import net.minecraft.server.level.ServerPlayer;
+import net.minecraft.sounds.SoundSource;
+import net.minecraft.tags.FluidTags;
+import net.minecraft.world.InteractionHand;
+import net.minecraft.world.entity.player.Inventory;
+import net.minecraft.world.item.BlockItem;
+import net.minecraft.world.item.BucketItem;
+import net.minecraft.world.item.Item;
+import net.minecraft.world.item.ItemStack;
+import net.minecraft.world.item.PlaceOnWaterBlockItem;
+import net.minecraft.world.item.ScaffoldingBlockItem;
+import net.minecraft.world.item.SolidBucketItem;
+import net.minecraft.world.item.StandingAndWallBlockItem;
+import net.minecraft.world.item.context.BlockPlaceContext;
+import net.minecraft.world.level.block.BedBlock;
+import net.minecraft.world.level.block.Block;
+import net.minecraft.world.level.block.Blocks;
+import net.minecraft.world.level.block.DoorBlock;
+import net.minecraft.world.level.block.DoublePlantBlock;
+import net.minecraft.world.level.block.GameMasterBlock;
+import net.minecraft.world.level.block.ScaffoldingBlock;
+import net.minecraft.world.level.block.SoundType;
+import net.minecraft.world.level.block.TallSeagrassBlock;
+import net.minecraft.world.level.block.WallHangingSignBlock;
+import net.minecraft.world.level.block.WallSkullBlock;
+import net.minecraft.world.level.block.entity.BlockEntity;
+import net.minecraft.world.level.block.state.BlockState;
+import net.minecraft.world.level.block.state.properties.BedPart;
+import net.minecraft.world.level.block.state.properties.DoubleBlockHalf;
+import net.minecraft.world.level.gameevent.GameEvent;
+import net.minecraft.world.level.material.Fluids;
+import net.minecraft.world.phys.BlockHitResult;
+import net.minecraft.world.phys.Vec3;
+import net.minecraft.world.phys.shapes.CollisionContext;
+import pwt.litematica.printer.common.PrinterConstants;
+import pwt.litematica.printer.common.protocol.PlaceStatus;
+import pwt.litematica.printer.common.wire.PlaceEntry;
+import pwt.litematica.printer.common.wire.WireBlockPos;
+import pwt.litematica.printer.common.wire.WireBlockState;
+import pwt.litematica.printer.server.protocol.ServerWireConverter;
+import pwt.litematica.printer.server.security.ServerSecurityGuard;
+
+import java.util.List;
+import java.util.Optional;
+
+/**
+ * Stateless server-verified block placement engine for Minecraft 26.1.2.
+ * Handles single and ordered-batch placements, multi-block pairs, 8-family multi-item
+ * stacking, strict survival/collision patches, and sign GUI suppression.
+ */
+public final class VerifiedPlaceExecutor {
+    public record MultiPlaceResult(long successMask, byte[] failReasons) {
+    }
+
+    private VerifiedPlaceExecutor() {
+    }
+
+    public static PlaceStatus executeSingle(
+            MinecraftServer server,
+            ServerPlayer player,
+            ServerSecurityGuard securityGuard,
+            byte hotbarSlot,
+            String itemId,
+            String blockId,
+            WireBlockState wireState,
+            WireBlockPos wirePos,
+            byte flags,
+            boolean alreadyCheckedPlayerAndBudget
+    ) {
+        if (!alreadyCheckedPlayerAndBudget) {
+            ServerSecurityGuard.PreCheckResult playerCheck = securityGuard.checkPlayerAndBudget(player, 1, false);
+            if (playerCheck != ServerSecurityGuard.PreCheckResult.OK) {
+                return toPlaceStatus(playerCheck);
+            }
+        }
+        return executeEntry(server, player, securityGuard, hotbarSlot, itemId, blockId, wireState, wirePos, flags);
+    }
+
+    public static MultiPlaceResult executeBatch(
+            MinecraftServer server,
+            ServerPlayer player,
+            ServerSecurityGuard securityGuard,
+            byte hotbarSlot,
+            String itemId,
+            List<PlaceEntry> entries,
+            boolean alreadyCheckedPlayerAndBudget
+    ) {
+        byte[] reasons = new byte[entries.size()];
+        if (!alreadyCheckedPlayerAndBudget) {
+            ServerSecurityGuard.PreCheckResult playerCheck = securityGuard.checkPlayerAndBudget(player, entries.size(), false);
+            if (playerCheck != ServerSecurityGuard.PreCheckResult.OK) {
+                byte code = toPlaceStatus(playerCheck).wireId();
+                for (int i = 0; i < reasons.length; i++) {
+                    reasons[i] = code;
+                }
+                return new MultiPlaceResult(0L, reasons);
+            }
+        }
+
+        long mask = 0L;
+        for (int i = 0; i < entries.size(); i++) {
+            PlaceEntry entry = entries.get(i);
+            PlaceStatus status = executeEntry(
+                    server,
+                    player,
+                    securityGuard,
+                    hotbarSlot,
+                    itemId,
+                    entry.targetState().blockId(),
+                    entry.targetState(),
+                    entry.pos(),
+                    (byte) 0
+            );
+            reasons[i] = status.wireId();
+            if (status == PlaceStatus.SUCCESS) {
+                mask |= (1L << i);
+            }
+        }
+        return new MultiPlaceResult(mask, reasons);
+    }
+
+    private static PlaceStatus executeEntry(
+            MinecraftServer server,
+            ServerPlayer player,
+            ServerSecurityGuard securityGuard,
+            byte hotbarSlot,
+            String itemId,
+            String blockId,
+            WireBlockState wireState,
+            WireBlockPos wirePos,
+            byte flags
+    ) {
+        boolean useOffhand = (flags & PrinterConstants.PLACE_FLAG_USE_OFFHAND) != 0;
+        if (!useOffhand && !ServerWireConverter.isValidHotbarSlot(hotbarSlot)) {
+            return PlaceStatus.ITEM_MISMATCH;
+        }
+        if (!wireState.blockId().equals(blockId)) {
+            return PlaceStatus.INVALID_STATE;
+        }
+
+        Optional<Item> itemOpt = ServerWireConverter.resolveItem(itemId);
+        if (itemOpt.isEmpty()) {
+            return PlaceStatus.UNKNOWN_ITEM;
+        }
+        Item item = itemOpt.get();
+
+        ServerWireConverter.BlockStateResolution stateRes = ServerWireConverter.resolveBlockState(wireState);
+        if (stateRes instanceof ServerWireConverter.BlockStateResolution.UnknownBlock) {
+            return PlaceStatus.UNKNOWN_BLOCK;
+        }
+        if (stateRes instanceof ServerWireConverter.BlockStateResolution.InvalidState) {
+            return PlaceStatus.INVALID_STATE;
+        }
+        BlockState requestedState = ((ServerWireConverter.BlockStateResolution.Resolved) stateRes).state();
+        Block targetBlock = requestedState.getBlock();
+
+        ServerLevel level = player.level();
+        BlockPos pos = ServerWireConverter.toBlockPos(wirePos);
+        ServerSecurityGuard.PreCheckResult posCheck = securityGuard.checkWorldPos(server, player, level, pos);
+        if (posCheck != ServerSecurityGuard.PreCheckResult.OK) {
+            return toPlaceStatus(posCheck);
+        }
+
+        if (!targetBlock.isEnabled(level.enabledFeatures())) {
+            return PlaceStatus.UNSUPPORTED_OPERATION;
+        }
+        if (targetBlock instanceof GameMasterBlock && !player.canUseGameMasterBlocks()) {
+            return PlaceStatus.NO_PERMISSION;
+        }
+
+        Inventory inv = player.getInventory();
+        int targetSlot = useOffhand ? PrinterConstants.OFFHAND_SLOT : hotbarSlot;
+        ItemStack heldStack = inv.getItem(targetSlot);
+        if (heldStack.isEmpty() || !heldStack.is(item)) {
+            return PlaceStatus.ITEM_MISMATCH;
+        }
+        if (!BlockStateSanitizer.isValidItemForBlock(item, targetBlock)) {
+            return PlaceStatus.ITEM_MISMATCH;
+        }
+
+        BlockStateSanitizer.SanitizeResult sanitizeResult = BlockStateSanitizer.sanitizeForPlacement(level, pos, requestedState);
+        if (!sanitizeResult.valid() || sanitizeResult.sanitizedState() == null) {
+            return sanitizeResult.failStatus() != null ? sanitizeResult.failStatus() : PlaceStatus.INVALID_STATE;
+        }
+        BlockState sanitizedTarget = sanitizeResult.sanitizedState();
+
+        BlockState currentState = level.getBlockState(pos);
+        MultiItemStackingHelper.StackingPlan plan = MultiItemStackingHelper.compute(currentState, sanitizedTarget);
+        if (!plan.valid()) {
+            return plan.failStatus();
+        }
+        BlockState finalState = plan.finalState();
+
+        if (!player.hasInfiniteMaterials() && heldStack.getCount() < plan.delta()) {
+            return PlaceStatus.INSUFFICIENT_ITEMS;
+        }
+
+        BlockPlaceContext placeContext = createSyntheticContext(
+                level, player, heldStack, pos, useOffhand ? InteractionHand.OFF_HAND : InteractionHand.MAIN_HAND
+        );
+        if (!plan.replacingSameBlock()) {
+            if (!currentState.canBeReplaced(placeContext)) {
+                return PlaceStatus.NOT_REPLACEABLE;
+            }
+            if (item instanceof PlaceOnWaterBlockItem) {
+                if (!level.getFluidState(pos).isEmpty() || !level.getFluidState(pos.below()).isSourceOfType(Fluids.WATER)) {
+                    return PlaceStatus.CANNOT_SURVIVE;
+                }
+            }
+        }
+
+        PlaceStatus survivalAndPairStatus = checkSurvivalAndMultiBlockSpace(
+                server, player, securityGuard, level, pos, item, finalState, placeContext
+        );
+        if (survivalAndPairStatus != PlaceStatus.SUCCESS) {
+            return survivalAndPairStatus;
+        }
+
+        CollisionContext collisionContext = item instanceof StandingAndWallBlockItem
+                ? CollisionContext.empty()
+                : CollisionContext.placementContext(player);
+        if (!level.isUnobstructed(finalState, pos, collisionContext)) {
+            return PlaceStatus.OBSTRUCTED;
+        }
+        if (targetBlock instanceof BedBlock) {
+            BlockPos headPos = pos.relative(finalState.getValue(BedBlock.FACING));
+            if (!level.isUnobstructed(finalState.setValue(BedBlock.PART, BedPart.HEAD), headPos, collisionContext)) {
+                return PlaceStatus.OBSTRUCTED;
+            }
+        } else if (targetBlock instanceof DoorBlock) {
+            if (!level.isUnobstructed(finalState.setValue(DoorBlock.HALF, DoubleBlockHalf.UPPER), pos.above(), collisionContext)) {
+                return PlaceStatus.OBSTRUCTED;
+            }
+        }
+
+        boolean placed = performAtomicWorldPlacement(level, pos, finalState);
+        if (!placed) {
+            return PlaceStatus.UNSUPPORTED_OPERATION;
+        }
+
+        BlockState placedState = level.getBlockState(pos);
+        if (placedState.is(targetBlock)) {
+            BlockItem.updateCustomBlockEntityTag(level, player, pos, heldStack);
+            BlockEntity be = level.getBlockEntity(pos);
+            if (be != null) {
+                be.applyComponentsFromItemStack(heldStack);
+                be.setChanged();
+            }
+            if (!(targetBlock instanceof BedBlock) && !(targetBlock instanceof DoorBlock) && !(targetBlock instanceof DoublePlantBlock)) {
+                placedState.getBlock().setPlacedBy(level, pos, placedState, player, heldStack);
+            }
+            CriteriaTriggers.PLACED_BLOCK.trigger(player, pos, heldStack);
+        }
+
+        SoundType soundType = placedState.getSoundType();
+        level.playSound(
+                player,
+                pos,
+                soundType.getPlaceSound(),
+                SoundSource.BLOCKS,
+                (soundType.getVolume() + 1.0F) / 2.0F,
+                soundType.getPitch() * 0.8F
+        );
+        level.gameEvent(GameEvent.BLOCK_PLACE, pos, GameEvent.Context.of(player, placedState));
+
+        if (!player.hasInfiniteMaterials()) {
+            if (item instanceof SolidBucketItem) {
+                inv.setItem(targetSlot, BucketItem.getEmptySuccessItem(heldStack, player));
+            } else {
+                heldStack.shrink(plan.delta());
+                if (heldStack.isEmpty()) {
+                    inv.setItem(targetSlot, ItemStack.EMPTY);
+                }
+            }
+        }
+        inv.setChanged();
+        player.inventoryMenu.broadcastChanges();
+        return PlaceStatus.SUCCESS;
+    }
+
+    private static PlaceStatus checkSurvivalAndMultiBlockSpace(
+            MinecraftServer server,
+            ServerPlayer player,
+            ServerSecurityGuard securityGuard,
+            ServerLevel level,
+            BlockPos pos,
+            Item item,
+            BlockState finalState,
+            BlockPlaceContext placeContext
+    ) {
+        Block block = finalState.getBlock();
+        if (item instanceof ScaffoldingBlockItem) {
+            if (ScaffoldingBlock.getDistance(level, pos) >= ScaffoldingBlock.STABILITY_MAX_DISTANCE) {
+                return PlaceStatus.CANNOT_SURVIVE;
+            }
+        } else if (!finalState.canSurvive(level, pos)) {
+            return PlaceStatus.CANNOT_SURVIVE;
+        }
+
+        if (block instanceof WallHangingSignBlock whs && !whs.canPlace(finalState, level, pos)) {
+            return PlaceStatus.CANNOT_SURVIVE;
+        }
+
+        if (block instanceof WallSkullBlock) {
+            Direction attachDir = finalState.getValue(WallSkullBlock.FACING).getOpposite();
+            if (level.getBlockState(pos.relative(attachDir)).canBeReplaced(placeContext)) {
+                return PlaceStatus.CANNOT_SURVIVE;
+            }
+        }
+
+        if (block instanceof BedBlock) {
+            BlockPos headPos = pos.relative(finalState.getValue(BedBlock.FACING));
+            ServerSecurityGuard.PreCheckResult headCheck = securityGuard.checkWorldPos(server, player, level, headPos);
+            if (headCheck != ServerSecurityGuard.PreCheckResult.OK) {
+                return toPlaceStatus(headCheck);
+            }
+            if (!level.getBlockState(headPos).canBeReplaced(placeContext)) {
+                return PlaceStatus.NOT_REPLACEABLE;
+            }
+        } else if (block instanceof DoorBlock || block instanceof DoublePlantBlock) {
+            BlockPos abovePos = pos.above();
+            if (abovePos.getY() > level.getMaxY()) {
+                return PlaceStatus.OUT_OF_BOUNDS;
+            }
+            ServerSecurityGuard.PreCheckResult aboveCheck = securityGuard.checkWorldPos(server, player, level, abovePos);
+            if (aboveCheck != ServerSecurityGuard.PreCheckResult.OK) {
+                return toPlaceStatus(aboveCheck);
+            }
+            if (!level.getBlockState(abovePos).canBeReplaced(placeContext)) {
+                return PlaceStatus.NOT_REPLACEABLE;
+            }
+            if (block instanceof TallSeagrassBlock) {
+                var aboveFluid = level.getFluidState(abovePos);
+                if (!aboveFluid.is(FluidTags.WATER) || !aboveFluid.isFull()) {
+                    return PlaceStatus.CANNOT_SURVIVE;
+                }
+            }
+        }
+
+        return PlaceStatus.SUCCESS;
+    }
+
+    private static boolean performAtomicWorldPlacement(ServerLevel level, BlockPos pos, BlockState finalState) {
+        Block block = finalState.getBlock();
+        if (block instanceof BedBlock) {
+            BlockPos headPos = pos.relative(finalState.getValue(BedBlock.FACING));
+            if (!level.setBlock(pos, finalState, 26)) {
+                return false;
+            }
+            level.setBlock(headPos, finalState.setValue(BedBlock.PART, BedPart.HEAD), Block.UPDATE_ALL);
+            level.updateNeighborsAt(pos, Blocks.AIR);
+            finalState.updateNeighbourShapes(level, pos, Block.UPDATE_ALL);
+            return true;
+        }
+        if (block instanceof DoorBlock) {
+            if (!level.setBlock(pos, finalState, Block.UPDATE_ALL_IMMEDIATE)) {
+                return false;
+            }
+            level.setBlock(pos.above(), finalState.setValue(DoorBlock.HALF, DoubleBlockHalf.UPPER), Block.UPDATE_ALL);
+            return true;
+        }
+        if (block instanceof DoublePlantBlock) {
+            if (!level.setBlock(pos, finalState, Block.UPDATE_ALL_IMMEDIATE)) {
+                return false;
+            }
+            BlockPos abovePos = pos.above();
+            BlockState upper = DoublePlantBlock.copyWaterloggedFrom(
+                    level,
+                    abovePos,
+                    finalState.setValue(DoublePlantBlock.HALF, DoubleBlockHalf.UPPER)
+            );
+            level.setBlock(abovePos, upper, Block.UPDATE_ALL);
+            return true;
+        }
+        return level.setBlock(pos, finalState, Block.UPDATE_ALL_IMMEDIATE);
+    }
+
+    private static BlockPlaceContext createSyntheticContext(
+            ServerLevel level,
+            ServerPlayer player,
+            ItemStack heldStack,
+            BlockPos pos,
+            InteractionHand hand
+    ) {
+        BlockHitResult hit = new BlockHitResult(Vec3.atCenterOf(pos), Direction.UP, pos, false);
+        return new BlockPlaceContext(player, hand, heldStack, hit);
+    }
+
+    public static PlaceStatus toPlaceStatus(ServerSecurityGuard.PreCheckResult check) {
+        return switch (check) {
+            case OK -> PlaceStatus.SUCCESS;
+            case NO_PERMISSION -> PlaceStatus.NO_PERMISSION;
+            case PLAYER_INVALID -> PlaceStatus.PLAYER_INVALID;
+            case CONTAINER_OPEN -> PlaceStatus.CONTAINER_OPEN;
+            case RATE_LIMITED -> PlaceStatus.RATE_LIMITED;
+            case OUT_OF_RANGE -> PlaceStatus.OUT_OF_RANGE;
+            case OUT_OF_BOUNDS -> PlaceStatus.OUT_OF_BOUNDS;
+            case PROTECTED -> PlaceStatus.PROTECTED;
+        };
+    }
+}

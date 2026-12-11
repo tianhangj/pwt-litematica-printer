@@ -1,0 +1,1431 @@
+package pwt.litematica.printer.client.state;
+
+import net.fabricmc.fabric.api.client.networking.v1.ClientPlayNetworking;
+import net.minecraft.client.Minecraft;
+import net.minecraft.network.protocol.game.ClientboundContainerSetContentPacket;
+import net.minecraft.network.protocol.game.ClientboundContainerSetSlotPacket;
+import net.minecraft.network.protocol.game.ClientboundSetPlayerInventoryPacket;
+import net.minecraft.world.entity.player.Inventory;
+import net.minecraft.world.entity.player.Player;
+import net.minecraft.world.item.ItemStack;
+import org.jetbrains.annotations.Nullable;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+import pwt.litematica.printer.client.network.PrinterServerGuard;
+import pwt.litematica.printer.client.queue.InFlightRequestRing;
+import pwt.litematica.printer.client.queue.PendingAction;
+import pwt.litematica.printer.client.scheduler.ItemPredicates;
+import pwt.litematica.printer.client.scheduler.ItemSlotCache;
+import pwt.litematica.printer.client.scheduler.ScheduleMode;
+import pwt.litematica.printer.common.PrinterConstants;
+import pwt.litematica.printer.common.protocol.BreakStatus;
+import pwt.litematica.printer.common.protocol.InteractStatus;
+import pwt.litematica.printer.common.protocol.PlaceStatus;
+import pwt.litematica.printer.common.protocol.RequestInventorySyncC2S;
+import pwt.litematica.printer.common.protocol.SwapAndMultiPlaceC2S;
+import pwt.litematica.printer.common.protocol.SwapAndMultiPlaceS2C;
+import pwt.litematica.printer.common.protocol.SwapAndPlaceC2S;
+import pwt.litematica.printer.common.protocol.SwapAndPlaceS2C;
+import pwt.litematica.printer.common.protocol.SwapItemC2S;
+import pwt.litematica.printer.common.protocol.SwapItemS2C;
+import pwt.litematica.printer.common.protocol.SwapStatus;
+import pwt.litematica.printer.common.protocol.VerifiedInstantBreakC2S;
+import pwt.litematica.printer.common.protocol.VerifiedInstantBreakS2C;
+import pwt.litematica.printer.common.protocol.VerifiedInteractC2S;
+import pwt.litematica.printer.common.protocol.VerifiedInteractS2C;
+import pwt.litematica.printer.common.protocol.VerifiedMultiPlaceC2S;
+import pwt.litematica.printer.common.protocol.VerifiedMultiPlaceS2C;
+import pwt.litematica.printer.common.protocol.VerifiedPlaceC2S;
+import pwt.litematica.printer.common.protocol.VerifiedPlaceS2C;
+import pwt.litematica.printer.common.wire.PlaceEntry;
+import pwt.litematica.printer.common.wire.SlotRef;
+import pwt.litematica.printer.common.wire.WireBlockPos;
+import pwt.litematica.printer.common.wire.WireBlockState;
+import pwt.litematica.printer.common.wire.WireDirection;
+import pwt.litematica.printer.common.wire.WireHand;
+import pwt.litematica.printer.common.wire.WireItemStack;
+import pwt.litematica.printer.mcnet.PrinterPayloads;
+
+import java.util.ArrayList;
+import java.util.HashSet;
+import java.util.List;
+import java.util.Map;
+import java.util.Optional;
+import java.util.Set;
+import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.atomic.AtomicInteger;
+import java.util.function.Predicate;
+
+/**
+ * Central Phase 3 client state machine implementing:
+ * - Confirmed Baseline + Tail Replay dual snapshots
+ * - Dynamic-capacity {@link InFlightRequestRing}
+ * - Single hotbar slot scheduling ({@link ScheduleMode#SWAP} and {@link ScheduleMode#RETURN_FIRST})
+ * - O(1) {@code itemId -> slotId} cache with component predicate filtering
+ * - Dual-branch external inventory change handling (Fast Path vs Drain-and-Resync Barrier)
+ * - Safe disable-time full inventory refresh via {@link RequestInventorySyncC2S}
+ */
+public final class ClientPrinterStateEngine {
+    public enum EnsureResult {
+        READY_IN_HOTBAR,
+        SWAPPED_ENQUEUED,
+        UNAVAILABLE
+    }
+
+    public enum SchedulerState {
+        IDLE,
+        ACTIVE,
+        DRAINING_FOR_RESYNC,
+        DRAINING_FOR_DISABLE,
+        WAITING_EXTERNAL_END
+    }
+
+    private static final Logger LOGGER = LoggerFactory.getLogger(PrinterConstants.MOD_ID + "/engine");
+    private static final long HEAD_TIMEOUT_MS = 5000L;
+    private static final long FAILURE_COOLDOWN_MS = 500L;
+    private static final int MAX_DISABLE_RETURN_SWAPS = 36;
+    private static final int MAX_DISABLE_RATE_LIMIT_RETRIES = 5;
+    private static final ClientPrinterStateEngine INSTANCE = new ClientPrinterStateEngine();
+
+    private final AtomicInteger requestIdSeq = new AtomicInteger(1);
+    private final InFlightRequestRing ring = new InFlightRequestRing();
+    private final InventorySnapshot confirmedSnapshot = new InventorySnapshot();
+    private InventorySnapshot optimisticSnapshot = new InventorySnapshot();
+    private final ItemSlotCache itemSlotCache = new ItemSlotCache();
+    private final Map<WireBlockPos, Long> posCooldownUntilMs = new ConcurrentHashMap<>();
+
+    private volatile SchedulerState state = SchedulerState.IDLE;
+    private volatile byte printerHotbarSlot = 0;
+    private volatile ScheduleMode scheduleMode = ScheduleMode.SWAP;
+    private volatile boolean refreshInventoryOnDisable = true;
+    private volatile boolean returnHeldItemOnDisable = false;
+
+    private @Nullable Runnable deferredExternalAction;
+    private boolean resyncAfterExternalEnd;
+    private boolean suppressUseItemOpen;
+    private boolean pendingReturnOnDisable;
+    private int disableReturnSwapsRemaining;
+    private int disableReturnRetryDelayTicks;
+    private int disableReturnRateLimitRetries;
+    private int actionsDispatchedThisTick;
+
+    private ClientPrinterStateEngine() {
+    }
+
+    public static ClientPrinterStateEngine get() {
+        return INSTANCE;
+    }
+
+    public synchronized SchedulerState state() {
+        return state;
+    }
+
+    public synchronized boolean isActive() {
+        return state == SchedulerState.ACTIVE;
+    }
+
+    public synchronized boolean canScheduleNewRequests() {
+        return state == SchedulerState.ACTIVE
+                && PrinterServerGuard.get().isReady()
+                && ring.canEnqueue()
+                && canAffordActionCost(1);
+    }
+
+    public synchronized int remainingActionBudgetThisTick() {
+        return Math.max(0, maxActionsPerTick() - actionsDispatchedThisTick);
+    }
+
+    private int maxActionsPerTick() {
+        var hello = PrinterServerGuard.get().serverHello();
+        return hello != null && hello.maxActionsPerTick() > 0
+                ? hello.maxActionsPerTick()
+                : PrinterConstants.DEFAULT_MAX_ACTIONS_PER_TICK;
+    }
+
+    private boolean canAffordActionCost(int cost) {
+        return actionsDispatchedThisTick + Math.max(1, cost) <= maxActionsPerTick();
+    }
+
+    public synchronized boolean hasInFlightRequests() {
+        return !ring.isEmpty();
+    }
+
+    public synchronized int inFlightCount() {
+        return ring.size();
+    }
+
+    public synchronized int maxInFlightRequests() {
+        return ring.targetCapacity();
+    }
+
+    public synchronized int remainingRingCapacity() {
+        return ring.remainingCapacity();
+    }
+
+    public synchronized boolean canEnqueueCount(int count) {
+        return state == SchedulerState.ACTIVE && PrinterServerGuard.get().isReady() && ring.canEnqueue(count);
+    }
+
+    public synchronized void setMaxInFlightRequests(int capacity) {
+        ring.setCapacity(capacity);
+    }
+
+    public byte printerHotbarSlot() {
+        return printerHotbarSlot;
+    }
+
+    public void setPrinterHotbarSlot(int slot) {
+        if (slot < 0 || slot >= PrinterConstants.HOTBAR_SLOT_COUNT) {
+            throw new IllegalArgumentException("hotbarSlot out of range (0..8): " + slot);
+        }
+        this.printerHotbarSlot = (byte) slot;
+    }
+
+    public ScheduleMode scheduleMode() {
+        return scheduleMode;
+    }
+
+    public void setScheduleMode(ScheduleMode mode) {
+        this.scheduleMode = mode == null ? ScheduleMode.SWAP : mode;
+    }
+
+    public synchronized boolean isCacheEnabled() {
+        return itemSlotCache.isEnabled();
+    }
+
+    public synchronized void setCacheEnabled(boolean enabled) {
+        itemSlotCache.setEnabled(enabled);
+        if (enabled && state != SchedulerState.IDLE) {
+            itemSlotCache.rebuild(optimisticSnapshot);
+        }
+    }
+
+    public boolean refreshInventoryOnDisable() {
+        return refreshInventoryOnDisable;
+    }
+
+    public void setRefreshInventoryOnDisable(boolean refresh) {
+        this.refreshInventoryOnDisable = refresh;
+    }
+
+    public boolean returnHeldItemOnDisable() {
+        return returnHeldItemOnDisable;
+    }
+
+    public void setReturnHeldItemOnDisable(boolean returnHeldItem) {
+        this.returnHeldItemOnDisable = returnHeldItem;
+    }
+
+    public boolean isSuppressingUseItemOpen() {
+        return suppressUseItemOpen;
+    }
+
+    public void setSuppressUseItemOpen(boolean suppress) {
+        this.suppressUseItemOpen = suppress;
+    }
+
+    public synchronized InventorySnapshot optimisticSnapshot() {
+        return optimisticSnapshot;
+    }
+
+    public synchronized boolean isPosOnCooldown(WireBlockPos pos) {
+        Long until = posCooldownUntilMs.get(pos);
+        if (until == null) {
+            return false;
+        }
+        if (System.currentTimeMillis() >= until) {
+            posCooldownUntilMs.remove(pos);
+            return false;
+        }
+        return true;
+    }
+
+    public synchronized boolean isPosPendingOrCooldown(WireBlockPos pos) {
+        return isPosOnCooldown(pos) || ring.containsPos(pos);
+    }
+
+    public synchronized boolean enable(Minecraft mc) {
+        if (!PrinterServerGuard.get().ensureReadyOrNotify(mc) || mc.player == null) {
+            return false;
+        }
+        clearDisableReturnState();
+        actionsDispatchedThisTick = 0;
+        if (state == SchedulerState.DRAINING_FOR_DISABLE && !ring.isEmpty()) {
+            deferredExternalAction = null;
+            resyncAfterExternalEnd = true;
+            state = SchedulerState.DRAINING_FOR_RESYNC;
+            return true;
+        }
+        ring.clear();
+        posCooldownUntilMs.clear();
+        deferredExternalAction = null;
+        resyncAfterExternalEnd = false;
+        rebuildSnapshotsFromPlayer(mc.player);
+        if (mc.player.containerMenu != mc.player.inventoryMenu || mc.player.isUsingItem()) {
+            state = SchedulerState.WAITING_EXTERNAL_END;
+            resyncAfterExternalEnd = true;
+        } else {
+            state = SchedulerState.ACTIVE;
+        }
+        return true;
+    }
+
+    public synchronized void disable(Minecraft mc) {
+        deferredExternalAction = null;
+        if (state == SchedulerState.IDLE) {
+            return;
+        }
+        pendingReturnOnDisable = returnHeldItemOnDisable;
+        disableReturnSwapsRemaining = MAX_DISABLE_RETURN_SWAPS;
+        disableReturnRetryDelayTicks = 0;
+        disableReturnRateLimitRetries = 0;
+        state = SchedulerState.DRAINING_FOR_DISABLE;
+        advanceDisable(mc);
+    }
+
+    public synchronized void reset() {
+        ring.clear();
+        itemSlotCache.clear();
+        posCooldownUntilMs.clear();
+        deferredExternalAction = null;
+        resyncAfterExternalEnd = false;
+        suppressUseItemOpen = false;
+        actionsDispatchedThisTick = 0;
+        clearDisableReturnState();
+        state = SchedulerState.IDLE;
+    }
+
+    public synchronized boolean schedulePlace(
+            Minecraft mc,
+            WireBlockPos pos,
+            String itemId,
+            String blockId,
+            WireBlockState targetState,
+            byte flags,
+            int expectedDelta,
+            Predicate<WireItemStack> itemFilter
+    ) {
+        if (mc.player == null || !canScheduleNewRequests() || isPosOnCooldown(pos)) {
+            return false;
+        }
+        if (!PrinterServerGuard.get().compatFilter().isBlockSupportedById(blockId)
+                || !PrinterServerGuard.get().compatFilter().isItemSupportedById(itemId)) {
+            return false;
+        }
+        byte hotbar = printerHotbarSlot;
+        int minCount = Math.max(1, expectedDelta);
+        Optional<SlotRef> slotOpt = itemSlotCache.findBestSlot(
+                itemId, optimisticSnapshot, itemFilter, hotbar, minCount
+        );
+        if (slotOpt.isEmpty()) {
+            if (MissingBlockTracker.get().isWithinReach(mc.player, pos)) {
+                MissingBlockTracker.get().recordMissingFromOptimistic(
+                        itemId, MissingBlockTracker.kindFromPredicate(itemFilter), optimisticSnapshot
+                );
+            }
+            return false;
+        }
+        SlotRef source = slotOpt.get();
+        boolean creative = mc.player.hasInfiniteMaterials();
+        long now = System.currentTimeMillis();
+
+        if (source.kind() == SlotRef.Kind.PLAYER_INV && source.outerSlot() == hotbar) {
+            return enqueueDirectPlace(mc, hotbar, pos, itemId, blockId, targetState, flags, expectedDelta, false, creative, now);
+        }
+
+        ReturnPrepResult prep = prepareReturnFirstIfNeeded(mc, hotbar, source, creative, now);
+        if (prep != ReturnPrepResult.NO_ACTION) {
+            return false;
+        }
+        if (!ring.canEnqueue(1) || !canAffordActionCost(1)) {
+            return false;
+        }
+        int reqId = nextRequestId();
+        PendingAction action = new PendingAction.PendingSwapAndPlace(
+                reqId, now, source, hotbar, pos, expectedDelta, false, itemId, blockId
+        );
+        actionsDispatchedThisTick++;
+        enqueueAndReplay(mc, action, creative);
+        ClientPlayNetworking.send(new PrinterPayloads.SwapAndPlaceC2SPayload(
+                new SwapAndPlaceC2S(reqId, source, hotbar, pos, itemId, targetState, flags)
+        ));
+        return true;
+    }
+
+    public synchronized boolean scheduleOffhandPlace(
+            Minecraft mc,
+            WireBlockPos pos,
+            String itemId,
+            String blockId,
+            WireBlockState targetState,
+            int expectedDelta,
+            Predicate<WireItemStack> itemFilter
+    ) {
+        if (mc.player == null || !canScheduleNewRequests() || isPosOnCooldown(pos)) {
+            return false;
+        }
+        if (!PrinterServerGuard.get().compatFilter().isBlockSupportedById(blockId)
+                || !PrinterServerGuard.get().compatFilter().isItemSupportedById(itemId)) {
+            return false;
+        }
+        byte hotbar = printerHotbarSlot;
+        int offhand = PrinterConstants.OFFHAND_SLOT;
+        int minCount = Math.max(1, expectedDelta);
+        Optional<SlotRef> slotOpt = itemSlotCache.findBestSlot(
+                itemId, optimisticSnapshot, itemFilter, offhand, minCount
+        );
+        if (slotOpt.isEmpty()) {
+            if (MissingBlockTracker.get().isWithinReach(mc.player, pos)) {
+                MissingBlockTracker.get().recordMissingFromOptimistic(
+                        itemId, MissingBlockTracker.kindFromPredicate(itemFilter), optimisticSnapshot
+                );
+            }
+            return false;
+        }
+        SlotRef source = slotOpt.get();
+        boolean creative = mc.player.hasInfiniteMaterials();
+        long now = System.currentTimeMillis();
+        byte flags = PrinterConstants.PLACE_FLAG_USE_OFFHAND;
+
+        if (source.kind() == SlotRef.Kind.PLAYER_INV && source.outerSlot() == offhand) {
+            return enqueueDirectPlace(mc, hotbar, pos, itemId, blockId, targetState, flags, expectedDelta, true, creative, now);
+        }
+
+        ReturnPrepResult prep = prepareReturnFirstIfNeeded(mc, offhand, source, creative, now);
+        if (prep != ReturnPrepResult.NO_ACTION) {
+            return false;
+        }
+        if (!ring.canEnqueue(1) || !canAffordActionCost(1)) {
+            return false;
+        }
+        int reqId = nextRequestId();
+        PendingAction action = new PendingAction.PendingSwapAndPlace(
+                reqId, now, source, hotbar, pos, expectedDelta, true, itemId, blockId
+        );
+        actionsDispatchedThisTick++;
+        enqueueAndReplay(mc, action, creative);
+        ClientPlayNetworking.send(new PrinterPayloads.SwapAndPlaceC2SPayload(
+                new SwapAndPlaceC2S(reqId, source, hotbar, pos, itemId, targetState, flags)
+        ));
+        return true;
+    }
+
+    public synchronized EnsureResult ensureItemInHotbar(
+            Minecraft mc,
+            String itemId,
+            Predicate<WireItemStack> itemFilter
+    ) {
+        if (mc.player == null || !canScheduleNewRequests()) {
+            return EnsureResult.UNAVAILABLE;
+        }
+        byte hotbar = printerHotbarSlot;
+        WireItemStack currentHotbar = optimisticSnapshot.getPlayerStack(hotbar);
+        if (!currentHotbar.empty() && itemId.equals(currentHotbar.itemId()) && itemFilter.test(currentHotbar)) {
+            return EnsureResult.READY_IN_HOTBAR;
+        }
+        Optional<SlotRef> slotOpt = itemSlotCache.findBestSlot(itemId, optimisticSnapshot, itemFilter, hotbar, 1);
+        if (slotOpt.isEmpty()) {
+            return EnsureResult.UNAVAILABLE;
+        }
+        SlotRef source = slotOpt.get();
+        if (source.kind() == SlotRef.Kind.PLAYER_INV && source.outerSlot() == hotbar) {
+            return EnsureResult.READY_IN_HOTBAR;
+        }
+        boolean creative = mc.player.hasInfiniteMaterials();
+        long now = System.currentTimeMillis();
+        ReturnPrepResult prep = prepareReturnFirstIfNeeded(mc, hotbar, source, creative, now);
+        if (prep == ReturnPrepResult.BLOCKED) {
+            return EnsureResult.UNAVAILABLE;
+        }
+        if (prep == ReturnPrepResult.RETURN_ENQUEUED_WAIT_NEXT_TICK) {
+            return EnsureResult.SWAPPED_ENQUEUED;
+        }
+        if (!ring.canEnqueue(1) || !canAffordActionCost(1)) {
+            return EnsureResult.UNAVAILABLE;
+        }
+        int reqId = nextRequestId();
+        SlotRef dest = SlotRef.playerSlot(hotbar);
+        PendingAction action = new PendingAction.PendingSwap(reqId, now, source, dest);
+        actionsDispatchedThisTick++;
+        enqueueAndReplay(mc, action, creative);
+        ClientPlayNetworking.send(new PrinterPayloads.SwapItemC2SPayload(new SwapItemC2S(reqId, source, dest)));
+        return EnsureResult.SWAPPED_ENQUEUED;
+    }
+
+    public synchronized boolean scheduleMultiPlace(
+            Minecraft mc,
+            String itemId,
+            List<PlaceEntry> entries,
+            int totalExpectedDelta,
+            Predicate<WireItemStack> itemFilter
+    ) {
+        if (mc.player == null || entries.isEmpty() || entries.size() > PrinterConstants.MAX_BATCH_SIZE || !canScheduleNewRequests()) {
+            return false;
+        }
+        var compat = PrinterServerGuard.get().compatFilter();
+        if (!compat.isItemSupportedById(itemId)) {
+            return false;
+        }
+        for (PlaceEntry entry : entries) {
+            if (!compat.isBlockSupportedById(entry.targetState().blockId())) {
+                return false;
+            }
+        }
+        byte hotbar = printerHotbarSlot;
+        int minCount = Math.max(1, totalExpectedDelta);
+        Optional<SlotRef> slotOpt = itemSlotCache.findBestSlot(
+                itemId, optimisticSnapshot, itemFilter, hotbar, minCount
+        );
+        if (slotOpt.isEmpty()) {
+            return false;
+        }
+        SlotRef source = slotOpt.get();
+        boolean creative = mc.player.hasInfiniteMaterials();
+        long now = System.currentTimeMillis();
+        List<WireBlockPos> positions = new ArrayList<>(entries.size());
+        for (PlaceEntry entry : entries) {
+            positions.add(entry.pos());
+        }
+
+        if (source.kind() == SlotRef.Kind.PLAYER_INV && source.outerSlot() == hotbar) {
+            return enqueueDirectMultiPlace(mc, hotbar, itemId, entries, positions, totalExpectedDelta, creative, now);
+        }
+
+        ReturnPrepResult prep = prepareReturnFirstIfNeeded(mc, hotbar, source, creative, now);
+        if (prep != ReturnPrepResult.NO_ACTION) {
+            return false;
+        }
+        int cost = entries.size();
+        if (!ring.canEnqueue(1) || !canAffordActionCost(cost)) {
+            return false;
+        }
+        int reqId = nextRequestId();
+        PendingAction action = new PendingAction.PendingSwapAndMultiPlace(reqId, now, source, hotbar, positions, totalExpectedDelta);
+        actionsDispatchedThisTick += cost;
+        enqueueAndReplay(mc, action, creative);
+        ClientPlayNetworking.send(new PrinterPayloads.SwapAndMultiPlaceC2SPayload(
+                new SwapAndMultiPlaceC2S(reqId, source, hotbar, itemId, entries)
+        ));
+        return true;
+    }
+
+    public synchronized boolean scheduleSwap(Minecraft mc, SlotRef slotA, SlotRef slotB) {
+        if (mc.player == null || !canScheduleNewRequests() || !canAffordActionCost(1) || slotA.equals(slotB)) {
+            return false;
+        }
+        int reqId = nextRequestId();
+        PendingAction action = new PendingAction.PendingSwap(reqId, System.currentTimeMillis(), slotA, slotB);
+        actionsDispatchedThisTick++;
+        enqueueAndReplay(mc, action, mc.player.hasInfiniteMaterials());
+        ClientPlayNetworking.send(new PrinterPayloads.SwapItemC2SPayload(new SwapItemC2S(reqId, slotA, slotB)));
+        return true;
+    }
+
+    public synchronized boolean scheduleInteract(
+            Minecraft mc,
+            WireHand hand,
+            WireBlockPos pos,
+            WireDirection face,
+            String expectedItemId,
+            WireBlockState expectedBefore,
+            byte interactFlags,
+            PendingAction.ExpectedInteractEffect expectedEffect,
+            Predicate<WireItemStack> itemFilter
+    ) {
+        if (mc.player == null || !canScheduleNewRequests() || isPosOnCooldown(pos)) {
+            return false;
+        }
+        byte hotbar = printerHotbarSlot;
+        boolean creative = mc.player.hasInfiniteMaterials();
+        long now = System.currentTimeMillis();
+
+        boolean allowEmptyHandBlockUse = expectedItemId.isEmpty()
+                && (interactFlags & PrinterConstants.INTERACT_FLAG_EMPTY_HAND_BLOCK_USE) != 0;
+        if (hand == WireHand.MAIN_HAND && !expectedItemId.isEmpty() && !allowEmptyHandBlockUse) {
+            Optional<SlotRef> slotOpt = itemSlotCache.findBestSlot(expectedItemId, optimisticSnapshot, itemFilter, hotbar, 1);
+            if (slotOpt.isEmpty()) {
+                return false;
+            }
+            SlotRef source = slotOpt.get();
+            if (!(source.kind() == SlotRef.Kind.PLAYER_INV && source.outerSlot() == hotbar)) {
+                ReturnPrepResult prep = prepareReturnFirstIfNeeded(mc, hotbar, source, creative, now);
+                if (prep != ReturnPrepResult.NO_ACTION) {
+                    return false;
+                }
+                if (ring.canEnqueue(2) && canAffordActionCost(2)) {
+                    int swapId = nextRequestId();
+                    PendingAction swap = new PendingAction.PendingSwap(swapId, now, source, SlotRef.playerSlot(hotbar));
+                    actionsDispatchedThisTick++;
+                    enqueueAndReplay(mc, swap, creative);
+                    ClientPlayNetworking.send(new PrinterPayloads.SwapItemC2SPayload(
+                            new SwapItemC2S(swapId, source, SlotRef.playerSlot(hotbar))
+                    ));
+                } else if (ring.targetCapacity() < 2 && ring.canEnqueue(1) && canAffordActionCost(1)) {
+                    int swapId = nextRequestId();
+                    PendingAction swap = new PendingAction.PendingSwap(swapId, now, source, SlotRef.playerSlot(hotbar));
+                    actionsDispatchedThisTick++;
+                    enqueueAndReplay(mc, swap, creative);
+                    ClientPlayNetworking.send(new PrinterPayloads.SwapItemC2SPayload(
+                            new SwapItemC2S(swapId, source, SlotRef.playerSlot(hotbar))
+                    ));
+                    return false;
+                } else {
+                    return false;
+                }
+            }
+        }
+
+        if (!ring.canEnqueue(1) || !canAffordActionCost(1)) {
+            return false;
+        }
+        int reqId = nextRequestId();
+        PendingAction action = new PendingAction.PendingInteract(reqId, now, hand, hotbar, pos, expectedEffect);
+        actionsDispatchedThisTick++;
+        enqueueAndReplay(mc, action, creative);
+        ClientPlayNetworking.send(new PrinterPayloads.VerifiedInteractC2SPayload(
+                new VerifiedInteractC2S(reqId, hand, hotbar, pos, face, expectedItemId, expectedBefore, interactFlags)
+        ));
+        return true;
+    }
+
+    public synchronized boolean scheduleInstantBreak(
+            Minecraft mc,
+            byte hotbarSlot,
+            WireBlockPos pos,
+            WireDirection face,
+            WireBlockState expectedState,
+            boolean expectsToolDamage
+    ) {
+        if (mc.player == null || !canScheduleNewRequests() || !canAffordActionCost(1) || isPosOnCooldown(pos)) {
+            return false;
+        }
+        int reqId = nextRequestId();
+        PendingAction action = new PendingAction.PendingInstantBreak(
+                reqId, System.currentTimeMillis(), hotbarSlot, pos, expectsToolDamage
+        );
+        actionsDispatchedThisTick++;
+        enqueueAndReplay(mc, action, mc.player.hasInfiniteMaterials());
+        ClientPlayNetworking.send(new PrinterPayloads.VerifiedInstantBreakC2SPayload(
+                new VerifiedInstantBreakC2S(reqId, hotbarSlot, pos, face, expectedState)
+        ));
+        return true;
+    }
+
+    private enum ReturnPrepResult {
+        NO_ACTION,
+        RETURN_ENQUEUED_WAIT_NEXT_TICK,
+        BLOCKED
+    }
+
+    private boolean enqueueDirectPlace(
+            Minecraft mc,
+            byte hotbar,
+            WireBlockPos pos,
+            String itemId,
+            String blockId,
+            WireBlockState targetState,
+            byte flags,
+            int expectedDelta,
+            boolean useOffhand,
+            boolean creative,
+            long now
+    ) {
+        if (!ring.canEnqueue(1) || !canAffordActionCost(1)) {
+            return false;
+        }
+        int reqId = nextRequestId();
+        PendingAction action = new PendingAction.PendingPlace(
+                reqId, now, hotbar, pos, expectedDelta, useOffhand, itemId, blockId
+        );
+        actionsDispatchedThisTick++;
+        enqueueAndReplay(mc, action, creative);
+        ClientPlayNetworking.send(new PrinterPayloads.VerifiedPlaceC2SPayload(
+                new VerifiedPlaceC2S(reqId, hotbar, pos, itemId, blockId, targetState, flags)
+        ));
+        return true;
+    }
+
+    private boolean enqueueDirectMultiPlace(
+            Minecraft mc,
+            byte hotbar,
+            String itemId,
+            List<PlaceEntry> entries,
+            List<WireBlockPos> positions,
+            int totalExpectedDelta,
+            boolean creative,
+            long now
+    ) {
+        int cost = entries.size();
+        if (!ring.canEnqueue(1) || !canAffordActionCost(cost)) {
+            return false;
+        }
+        int reqId = nextRequestId();
+        PendingAction action = new PendingAction.PendingMultiPlace(reqId, now, hotbar, positions, totalExpectedDelta);
+        actionsDispatchedThisTick += cost;
+        enqueueAndReplay(mc, action, creative);
+        ClientPlayNetworking.send(new PrinterPayloads.VerifiedMultiPlaceC2SPayload(
+                new VerifiedMultiPlaceC2S(reqId, hotbar, itemId, entries)
+        ));
+        return true;
+    }
+
+    private ReturnPrepResult prepareReturnFirstIfNeeded(
+            Minecraft mc,
+            int targetOuterSlot,
+            @Nullable SlotRef plannedSource,
+            boolean creative,
+            long now
+    ) {
+        if (scheduleMode != ScheduleMode.RETURN_FIRST) {
+            return ReturnPrepResult.NO_ACTION;
+        }
+        if (!ring.isEmpty() && ring.referencesOuterSlot(targetOuterSlot)) {
+            return ReturnPrepResult.BLOCKED;
+        }
+        SlotRef returnTarget = optimisticSnapshot.resolveActiveReturnTargetForOuterSlot(targetOuterSlot);
+        if (returnTarget == null && plannedSource != null) {
+            returnTarget = optimisticSnapshot.resolvePreBorrowStashTargetForOuterSlot(targetOuterSlot, plannedSource);
+        }
+        if (returnTarget == null) {
+            return ReturnPrepResult.NO_ACTION;
+        }
+        if (!ring.canEnqueue(1) || !canAffordActionCost(1)) {
+            return ReturnPrepResult.BLOCKED;
+        }
+        enqueueReturnSwap(mc, targetOuterSlot, returnTarget, creative, now);
+        return ReturnPrepResult.RETURN_ENQUEUED_WAIT_NEXT_TICK;
+    }
+
+    private void enqueueReturnSwap(
+            Minecraft mc,
+            int targetOuterSlot,
+            SlotRef returnTarget,
+            boolean creative,
+            long now
+    ) {
+        int swapId = nextRequestId();
+        SlotRef outerRef = SlotRef.playerSlot(targetOuterSlot);
+        PendingAction returnSwap = new PendingAction.PendingSwap(swapId, now, outerRef, returnTarget);
+        actionsDispatchedThisTick++;
+        enqueueAndReplay(mc, returnSwap, creative);
+        ClientPlayNetworking.send(new PrinterPayloads.SwapItemC2SPayload(
+                new SwapItemC2S(swapId, outerRef, returnTarget)
+        ));
+    }
+
+    public synchronized void onVerifiedPlace(Minecraft mc, VerifiedPlaceS2C resp) {
+        PendingAction head = expectHead(mc, resp.requestId());
+        if (!(head instanceof PendingAction.PendingPlace pending)) {
+            if (head != null) {
+                handleUnexpectedResponse(mc, resp.requestId(), head.requestId());
+            }
+            return;
+        }
+        if (resp.status() != PlaceStatus.SUCCESS) {
+            markCooldown(pending.pos());
+            if (resp.status() == PlaceStatus.UNKNOWN_BLOCK) {
+                PrinterServerGuard.get().compatFilter().markRuntimeUnsupportedBlock(pending.blockId());
+            } else if (resp.status() == PlaceStatus.UNKNOWN_ITEM) {
+                PrinterServerGuard.get().compatFilter().markRuntimeUnsupportedItem(pending.itemId());
+            }
+        }
+        confirmedSnapshot.reconcileOuterSlotAuthoritative(pending.targetOuterSlot(), resp.afterHotbarStack());
+        afterReconcile(mc, List.of(pending.targetOuterSlot()));
+    }
+
+    public synchronized void onVerifiedMultiPlace(Minecraft mc, VerifiedMultiPlaceS2C resp) {
+        PendingAction head = expectHead(mc, resp.requestId());
+        if (!(head instanceof PendingAction.PendingMultiPlace pending)) {
+            if (head != null) {
+                handleUnexpectedResponse(mc, resp.requestId(), head.requestId());
+            }
+            return;
+        }
+        long mask = resp.successMask();
+        List<WireBlockPos> positions = pending.positions();
+        for (int i = 0; i < positions.size() && i < 64; i++) {
+            if ((mask & (1L << i)) == 0L) {
+                markCooldown(positions.get(i));
+            }
+        }
+        confirmedSnapshot.reconcileOuterSlotAuthoritative(pending.hotbarSlot(), resp.afterHotbarStack());
+        afterReconcile(mc, List.of((int) pending.hotbarSlot()));
+    }
+
+    public synchronized void onSwapItem(Minecraft mc, SwapItemS2C resp) {
+        PendingAction head = expectHead(mc, resp.requestId());
+        if (!(head instanceof PendingAction.PendingSwap pending)) {
+            if (head != null) {
+                handleUnexpectedResponse(mc, resp.requestId(), head.requestId());
+            }
+            return;
+        }
+        if (resp.status() == SwapStatus.SUCCESS) {
+            confirmedSnapshot.applySwap(pending.slotA(), pending.slotB());
+        } else if (state == SchedulerState.DRAINING_FOR_DISABLE && pendingReturnOnDisable) {
+            if (resp.status() == SwapStatus.RATE_LIMITED
+                    && disableReturnRateLimitRetries < MAX_DISABLE_RATE_LIMIT_RETRIES) {
+                disableReturnRateLimitRetries++;
+                disableReturnRetryDelayTicks = 1;
+            } else {
+                pendingReturnOnDisable = false;
+            }
+        }
+        reconcileSlotRef(pending.slotA(), resp.afterA());
+        reconcileSlotRef(pending.slotB(), resp.afterB());
+        afterReconcile(mc, List.of(pending.slotA().outerSlot(), pending.slotB().outerSlot()));
+    }
+
+    public synchronized void onSwapAndPlace(Minecraft mc, SwapAndPlaceS2C resp) {
+        PendingAction head = expectHead(mc, resp.requestId());
+        if (!(head instanceof PendingAction.PendingSwapAndPlace pending)) {
+            if (head != null) {
+                handleUnexpectedResponse(mc, resp.requestId(), head.requestId());
+            }
+            return;
+        }
+        if (resp.swapStatus() == SwapStatus.SUCCESS) {
+            confirmedSnapshot.applySwap(pending.sourceSlot(), SlotRef.playerSlot(pending.targetOuterSlot()));
+        }
+        if (resp.placeStatus() != PlaceStatus.SUCCESS) {
+            markCooldown(pending.pos());
+            if (resp.placeStatus() == PlaceStatus.UNKNOWN_BLOCK) {
+                PrinterServerGuard.get().compatFilter().markRuntimeUnsupportedBlock(pending.blockId());
+            } else if (resp.placeStatus() == PlaceStatus.UNKNOWN_ITEM) {
+                PrinterServerGuard.get().compatFilter().markRuntimeUnsupportedItem(pending.itemId());
+            }
+        }
+        reconcileSlotRef(pending.sourceSlot(), resp.afterSource());
+        confirmedSnapshot.reconcileOuterSlotAuthoritative(pending.targetOuterSlot(), resp.afterHotbar());
+        afterReconcile(mc, List.of(pending.sourceSlot().outerSlot(), pending.targetOuterSlot()));
+    }
+
+    public synchronized void onSwapAndMultiPlace(Minecraft mc, SwapAndMultiPlaceS2C resp) {
+        PendingAction head = expectHead(mc, resp.requestId());
+        if (!(head instanceof PendingAction.PendingSwapAndMultiPlace pending)) {
+            if (head != null) {
+                handleUnexpectedResponse(mc, resp.requestId(), head.requestId());
+            }
+            return;
+        }
+        if (resp.swapStatus() == SwapStatus.SUCCESS) {
+            confirmedSnapshot.applySwap(pending.sourceSlot(), SlotRef.playerSlot(pending.hotbarSlot()));
+        }
+        long mask = resp.successMask();
+        List<WireBlockPos> positions = pending.positions();
+        for (int i = 0; i < positions.size() && i < 64; i++) {
+            if ((mask & (1L << i)) == 0L) {
+                markCooldown(positions.get(i));
+            }
+        }
+        reconcileSlotRef(pending.sourceSlot(), resp.afterSource());
+        confirmedSnapshot.reconcileOuterSlotAuthoritative(pending.hotbarSlot(), resp.afterHotbar());
+        afterReconcile(mc, List.of(pending.sourceSlot().outerSlot(), (int) pending.hotbarSlot()));
+    }
+
+    public synchronized void onVerifiedInteract(Minecraft mc, VerifiedInteractS2C resp) {
+        PendingAction head = expectHead(mc, resp.requestId());
+        if (!(head instanceof PendingAction.PendingInteract pending)) {
+            if (head != null) {
+                handleUnexpectedResponse(mc, resp.requestId(), head.requestId());
+            }
+            return;
+        }
+        if (resp.status() != InteractStatus.SUCCESS) {
+            markCooldown(pending.pos());
+        }
+        int targetOuter = pending.hand() == WireHand.OFF_HAND ? PrinterConstants.OFFHAND_SLOT : pending.hotbarSlot();
+        confirmedSnapshot.reconcileOuterSlotAuthoritative(targetOuter, resp.afterHandStack());
+        afterReconcile(mc, List.of(targetOuter));
+    }
+
+    public synchronized void onVerifiedInstantBreak(Minecraft mc, VerifiedInstantBreakS2C resp) {
+        PendingAction head = expectHead(mc, resp.requestId());
+        if (!(head instanceof PendingAction.PendingInstantBreak pending)) {
+            if (head != null) {
+                handleUnexpectedResponse(mc, resp.requestId(), head.requestId());
+            }
+            return;
+        }
+        if (resp.status() != BreakStatus.SUCCESS) {
+            markCooldown(pending.pos());
+        }
+        confirmedSnapshot.reconcileOuterSlotAuthoritative(pending.hotbarSlot(), resp.afterHotbarStack());
+        afterReconcile(mc, List.of((int) pending.hotbarSlot()));
+    }
+
+    public synchronized void onServerContainerSetSlot(Minecraft mc, ClientboundContainerSetSlotPacket packet) {
+        if (state == SchedulerState.IDLE || mc.player == null || packet.getContainerId() != 0) {
+            return;
+        }
+        int outerSlot = ClientWireConverter.menuSlotToInventoryOuterSlot(packet.getSlot());
+        if (!SlotRef.isValidOuterSlot(outerSlot)) {
+            return;
+        }
+        handleServerOuterSlotPacket(mc, outerSlot, packet.getItem());
+    }
+
+    public synchronized void onServerSetPlayerInventory(Minecraft mc, ClientboundSetPlayerInventoryPacket packet) {
+        if (state == SchedulerState.IDLE || mc.player == null) {
+            return;
+        }
+        int outerSlot = packet.slot();
+        if (!SlotRef.isValidOuterSlot(outerSlot)) {
+            return;
+        }
+        handleServerOuterSlotPacket(mc, outerSlot, packet.contents());
+    }
+
+    public synchronized void onServerContainerContent(Minecraft mc, ClientboundContainerSetContentPacket packet) {
+        if (state == SchedulerState.IDLE || mc.player == null || packet.containerId() != 0) {
+            return;
+        }
+        if (state == SchedulerState.DRAINING_FOR_DISABLE) {
+            return;
+        }
+        if (ring.isEmpty() && mc.player.containerMenu == mc.player.inventoryMenu && !mc.player.isUsingItem()) {
+            reconcileSnapshotsFromPlayer(mc.player);
+            MissingBlockTracker.get().reconcileFromSnapshot(optimisticSnapshot);
+            if (state == SchedulerState.WAITING_EXTERNAL_END) {
+                state = SchedulerState.ACTIVE;
+            }
+            return;
+        }
+        beginDrainForResync(mc, false, null);
+    }
+
+    private void handleServerOuterSlotPacket(Minecraft mc, int outerSlot, ItemStack nativeStack) {
+        WireItemStack wire = ClientWireConverter.toWireItemStack(nativeStack, true);
+        if (state == SchedulerState.DRAINING_FOR_DISABLE) {
+            if (!ring.isEmpty() && ring.referencesOuterSlot(outerSlot)) {
+                syncDisplayOuterSlots(mc, List.of(outerSlot));
+                return;
+            }
+            if (ring.isEmpty()) {
+                if (!wire.equals(confirmedSnapshot.getPlayerStack(outerSlot))) {
+                    confirmedSnapshot.reconcileOuterSlotAuthoritative(outerSlot, wire);
+                    recomputeOptimistic(mc.player.hasInfiniteMaterials());
+                }
+            }
+            return;
+        }
+        if (state == SchedulerState.ACTIVE
+                && mc.player.containerMenu == mc.player.inventoryMenu
+                && !mc.player.isUsingItem()) {
+            if (!ring.isEmpty() && ring.referencesOuterSlot(outerSlot)) {
+                if (matchesExpectedInFlightOuterSlot(outerSlot, wire, mc.player.hasInfiniteMaterials())) {
+                    syncDisplayOuterSlots(mc, List.of(outerSlot));
+                } else {
+                    beginDrainForResync(mc, false, null);
+                }
+                return;
+            }
+            if (wire.equals(confirmedSnapshot.getPlayerStack(outerSlot))) {
+                return;
+            }
+            confirmedSnapshot.reconcileOuterSlotAuthoritative(outerSlot, wire);
+            recomputeOptimistic(mc.player.hasInfiniteMaterials());
+            MissingBlockTracker.get().reconcileFromSnapshot(optimisticSnapshot);
+            return;
+        }
+        if (state == SchedulerState.DRAINING_FOR_RESYNC || state == SchedulerState.WAITING_EXTERNAL_END) {
+            return;
+        }
+        beginDrainForResync(mc, false, null);
+    }
+
+    private boolean matchesExpectedInFlightOuterSlot(int outerSlot, WireItemStack actual, boolean creativeMode) {
+        InventorySnapshot collectReplay = confirmedSnapshot.deepCopy();
+        Set<Integer> touchedInnerSlots = new HashSet<>();
+        Set<String> candidateItemIds = new HashSet<>();
+        ring.forEachInOrder(action -> {
+            collectTouchedShulkerDetails(collectReplay, action, outerSlot, touchedInnerSlots, candidateItemIds);
+            action.applyOptimistic(collectReplay, creativeMode);
+        });
+
+        if (matchesSimulatedOuterStack(actual, confirmedSnapshot.getPlayerStack(outerSlot), false, touchedInnerSlots, candidateItemIds)) {
+            return true;
+        }
+        final boolean[] matched = {false};
+        InventorySnapshot replay = confirmedSnapshot.deepCopy();
+        ring.forEachInOrder(action -> {
+            if (matched[0]) {
+                return;
+            }
+            if (action instanceof PendingAction.PendingSwapAndPlace swapPlace && action.touchesOuterSlot(outerSlot)) {
+                replay.applySwap(swapPlace.sourceSlot(), SlotRef.playerSlot(swapPlace.targetOuterSlot()));
+                if (matchesSimulatedOuterStack(actual, replay.getPlayerStack(outerSlot), false, touchedInnerSlots, candidateItemIds)) {
+                    matched[0] = true;
+                    return;
+                }
+                replay.applyDecrement(swapPlace.targetOuterSlot(), swapPlace.expectedDelta(), creativeMode);
+                if (matchesSimulatedOuterStack(actual, replay.getPlayerStack(outerSlot), true, touchedInnerSlots, candidateItemIds)) {
+                    matched[0] = true;
+                }
+                return;
+            }
+            if (action instanceof PendingAction.PendingSwapAndMultiPlace swapMulti && action.touchesOuterSlot(outerSlot)) {
+                replay.applySwap(swapMulti.sourceSlot(), SlotRef.playerSlot(swapMulti.hotbarSlot()));
+                if (matchesSimulatedOuterStack(actual, replay.getPlayerStack(outerSlot), false, touchedInnerSlots, candidateItemIds)) {
+                    matched[0] = true;
+                    return;
+                }
+                replay.applyDecrement(swapMulti.hotbarSlot(), swapMulti.totalExpectedDelta(), creativeMode);
+                if (matchesSimulatedOuterStack(actual, replay.getPlayerStack(outerSlot), true, touchedInnerSlots, candidateItemIds)) {
+                    matched[0] = true;
+                }
+                return;
+            }
+            action.applyOptimistic(replay, creativeMode);
+            boolean allowRelaxed = action.touchesOuterSlot(outerSlot)
+                    && !(action instanceof PendingAction.PendingSwap);
+            if (matchesSimulatedOuterStack(actual, replay.getPlayerStack(outerSlot), allowRelaxed, touchedInnerSlots, candidateItemIds)) {
+                matched[0] = true;
+            }
+        });
+        return matched[0];
+    }
+
+    private static void collectTouchedShulkerDetails(
+            InventorySnapshot baseline,
+            PendingAction action,
+            int outerSlot,
+            Set<Integer> touchedInnerSlots,
+            Set<String> candidateItemIds
+    ) {
+        if (!action.touchesOuterSlot(outerSlot)) {
+            return;
+        }
+        switch (action) {
+            case PendingAction.PendingSwap s -> {
+                recordShulkerTouch(baseline, s.slotA(), s.slotB(), outerSlot, touchedInnerSlots, candidateItemIds);
+                recordShulkerTouch(baseline, s.slotB(), s.slotA(), outerSlot, touchedInnerSlots, candidateItemIds);
+            }
+            case PendingAction.PendingSwapAndPlace sp ->
+                    recordShulkerTouch(baseline, sp.sourceSlot(), SlotRef.playerSlot(sp.targetOuterSlot()), outerSlot, touchedInnerSlots, candidateItemIds);
+            case PendingAction.PendingSwapAndMultiPlace sm ->
+                    recordShulkerTouch(baseline, sm.sourceSlot(), SlotRef.playerSlot(sm.hotbarSlot()), outerSlot, touchedInnerSlots, candidateItemIds);
+            default -> {
+            }
+        }
+    }
+
+    private static void recordShulkerTouch(
+            InventorySnapshot baseline,
+            SlotRef maybeShulkerRef,
+            SlotRef peerRef,
+            int outerSlot,
+            Set<Integer> touchedInnerSlots,
+            Set<String> candidateItemIds
+    ) {
+        if (maybeShulkerRef.kind() == SlotRef.Kind.SHULKER_IN_PLAYER && maybeShulkerRef.outerSlot() == outerSlot) {
+            touchedInnerSlots.add(maybeShulkerRef.innerSlot());
+            WireItemStack inner = baseline.getStack(maybeShulkerRef);
+            if (!inner.empty()) {
+                candidateItemIds.add(inner.itemId());
+            }
+            WireItemStack peer = baseline.getStack(peerRef);
+            if (!peer.empty()) {
+                candidateItemIds.add(peer.itemId());
+            }
+        }
+    }
+
+    private static boolean matchesSimulatedOuterStack(
+            WireItemStack actual,
+            WireItemStack expected,
+            boolean allowRelaxedConsumption,
+            Set<Integer> touchedInnerSlots,
+            Set<String> candidateItemIds
+    ) {
+        if (actual.equals(expected)) {
+            return true;
+        }
+        if (ClientWireConverter.isShulkerBoxItemId(expected.itemId())) {
+            if (actual.empty()
+                    || !actual.itemId().equals(expected.itemId())
+                    || actual.count() != expected.count()
+                    || actual.containerItems() == null
+                    || expected.containerItems() == null) {
+                return false;
+            }
+            for (int i = 0; i < PrinterConstants.SHULKER_SLOT_COUNT; i++) {
+                WireItemStack actInner = actual.containerItems().get(i);
+                WireItemStack expInner = expected.containerItems().get(i);
+                if (!touchedInnerSlots.contains(i)) {
+                    if (!actInner.equals(expInner)) {
+                        return false;
+                    }
+                } else {
+                    boolean ok = actInner.equals(expInner)
+                            || actInner.empty()
+                            || (!expInner.empty() && actInner.itemId().equals(expInner.itemId()))
+                            || candidateItemIds.contains(actInner.itemId());
+                    if (!ok) {
+                        return false;
+                    }
+                }
+            }
+            return true;
+        }
+        if (!allowRelaxedConsumption) {
+            return false;
+        }
+        if (actual.empty()) {
+            return true;
+        }
+        if (expected.empty()) {
+            return false;
+        }
+        if (actual.itemId().equals(expected.itemId())) {
+            return true;
+        }
+        if (expected.itemId().endsWith("_bucket") && "minecraft:bucket".equals(actual.itemId())) {
+            return true;
+        }
+        return "minecraft:potion".equals(expected.itemId()) && "minecraft:glass_bottle".equals(actual.itemId());
+    }
+
+    public synchronized void onLocalContainerClick(Minecraft mc, int containerId, int slotNum, Player player) {
+        if (state == SchedulerState.IDLE || mc.player == null || player != mc.player) {
+            return;
+        }
+        if (containerId != 0 || mc.player.containerMenu != mc.player.inventoryMenu) {
+            beginDrainForResync(mc, true, null);
+            return;
+        }
+        int outerSlot = ClientWireConverter.menuSlotToInventoryOuterSlot(slotNum);
+        if (SlotRef.isValidOuterSlot(outerSlot) && !ring.referencesOuterSlot(outerSlot) && ring.isEmpty()) {
+            reconcileSnapshotsFromPlayer(mc.player);
+            MissingBlockTracker.get().reconcileFromSnapshot(optimisticSnapshot);
+            return;
+        }
+        beginDrainForResync(mc, false, null);
+    }
+
+    public synchronized void onClientQuickShulkerBundle(Player player, List<Integer> affectedOuterSlots) {
+        if (state == SchedulerState.IDLE || player == null) {
+            return;
+        }
+        Minecraft mc = Minecraft.getInstance();
+        if (mc.player != player) {
+            return;
+        }
+        boolean conflictsWithRing = false;
+        for (int outer : affectedOuterSlots) {
+            if (SlotRef.isValidOuterSlot(outer) && ring.referencesOuterSlot(outer)) {
+                conflictsWithRing = true;
+                break;
+            }
+        }
+        if (!conflictsWithRing && state == SchedulerState.ACTIVE && player.containerMenu == player.inventoryMenu) {
+            Inventory inv = player.getInventory();
+            for (int outer : affectedOuterSlots) {
+                if (SlotRef.isValidOuterSlot(outer)) {
+                    confirmedSnapshot.updateOuterSlotAuthoritative(
+                            outer, ClientWireConverter.toWireItemStack(inv.getItem(outer), true)
+                    );
+                }
+            }
+            recomputeOptimistic(player.hasInfiniteMaterials());
+            MissingBlockTracker.get().reconcileFromSnapshot(optimisticSnapshot);
+            return;
+        }
+        beginDrainForResync(mc, true, null);
+    }
+
+    public synchronized void requestExternalBarrier(Minecraft mc, @Nullable Runnable deferredAction) {
+        if (state == SchedulerState.IDLE) {
+            if (deferredAction != null) {
+                deferredAction.run();
+            }
+            return;
+        }
+        beginDrainForResync(mc, true, deferredAction);
+    }
+
+    public synchronized void onClientTick(Minecraft mc) {
+        actionsDispatchedThisTick = 0;
+        if (state == SchedulerState.IDLE) {
+            return;
+        }
+        if (mc.player == null || !PrinterServerGuard.get().isReady()) {
+            reset();
+            return;
+        }
+
+        if (ring.isHeadTimedOut(System.currentTimeMillis(), HEAD_TIMEOUT_MS)) {
+            LOGGER.warn("In-flight printer request timed out (size={}); clearing ring and requesting inventory resync", ring.size());
+            ring.clear();
+            sendInventorySyncRequest();
+            rebuildSnapshotsFromPlayer(mc.player);
+            if (state == SchedulerState.DRAINING_FOR_DISABLE) {
+                clearDisableReturnState();
+                itemSlotCache.clear();
+                posCooldownUntilMs.clear();
+                state = SchedulerState.IDLE;
+            } else {
+                state = (mc.player.containerMenu == mc.player.inventoryMenu && !mc.player.isUsingItem())
+                        ? SchedulerState.ACTIVE
+                        : SchedulerState.WAITING_EXTERNAL_END;
+            }
+            return;
+        }
+
+        if (state == SchedulerState.DRAINING_FOR_DISABLE && disableReturnRetryDelayTicks > 0) {
+            disableReturnRetryDelayTicks--;
+        }
+
+        boolean externalBusy = mc.player.containerMenu != mc.player.inventoryMenu || mc.player.isUsingItem();
+        if (state == SchedulerState.ACTIVE && externalBusy) {
+            beginDrainForResync(mc, true, null);
+        }
+
+        advanceBarriers(mc);
+    }
+
+    private void beginDrainForResync(Minecraft mc, boolean requireServerSync, @Nullable Runnable deferredAction) {
+        if (deferredAction != null) {
+            this.deferredExternalAction = deferredAction;
+        }
+        this.resyncAfterExternalEnd = this.resyncAfterExternalEnd || requireServerSync;
+        if (state == SchedulerState.DRAINING_FOR_DISABLE) {
+            return;
+        }
+        state = SchedulerState.DRAINING_FOR_RESYNC;
+        advanceBarriers(mc);
+    }
+
+    private void advanceBarriers(Minecraft mc) {
+        if (mc.player == null) {
+            return;
+        }
+        if (state == SchedulerState.DRAINING_FOR_DISABLE && ring.isEmpty()) {
+            advanceDisable(mc);
+            return;
+        }
+        if (state == SchedulerState.DRAINING_FOR_RESYNC && ring.isEmpty()) {
+            Runnable deferred = this.deferredExternalAction;
+            this.deferredExternalAction = null;
+            if (deferred != null) {
+                deferred.run();
+            }
+            if (mc.player.containerMenu != mc.player.inventoryMenu || mc.player.isUsingItem()) {
+                state = SchedulerState.WAITING_EXTERNAL_END;
+                return;
+            }
+            if (resyncAfterExternalEnd) {
+                sendInventorySyncRequest();
+                resyncAfterExternalEnd = false;
+            }
+            reconcileSnapshotsFromPlayer(mc.player);
+            MissingBlockTracker.get().reconcileFromSnapshot(optimisticSnapshot);
+            state = SchedulerState.ACTIVE;
+            return;
+        }
+        if (state == SchedulerState.WAITING_EXTERNAL_END
+                && mc.player.containerMenu == mc.player.inventoryMenu
+                && !mc.player.isUsingItem()) {
+            if (resyncAfterExternalEnd) {
+                sendInventorySyncRequest();
+                resyncAfterExternalEnd = false;
+            }
+            reconcileSnapshotsFromPlayer(mc.player);
+            MissingBlockTracker.get().reconcileFromSnapshot(optimisticSnapshot);
+            state = SchedulerState.ACTIVE;
+        }
+    }
+
+    private void advanceDisable(Minecraft mc) {
+        if (state != SchedulerState.DRAINING_FOR_DISABLE || !ring.isEmpty()) {
+            return;
+        }
+        if (disableReturnRetryDelayTicks > 0) {
+            return;
+        }
+        if (pendingReturnOnDisable
+                && disableReturnSwapsRemaining > 0
+                && mc.player != null
+                && mc.player.containerMenu == mc.player.inventoryMenu
+                && PrinterServerGuard.get().isReady()) {
+            if (!canAffordActionCost(1)) {
+                return;
+            }
+            boolean enqueued = tryEnqueueDisableReturnSwap(mc, printerHotbarSlot);
+            if (!enqueued) {
+                enqueued = tryEnqueueDisableReturnSwap(mc, PrinterConstants.OFFHAND_SLOT);
+            }
+            if (enqueued) {
+                disableReturnSwapsRemaining--;
+                return;
+            }
+        }
+        finishDisable(mc);
+    }
+
+    private boolean tryEnqueueDisableReturnSwap(Minecraft mc, int outerSlot) {
+        if (mc.player == null || !ring.canEnqueue(1) || !canAffordActionCost(1)) {
+            return false;
+        }
+        SlotRef target = optimisticSnapshot.resolveReturnTargetForOuterSlot(outerSlot);
+        if (target == null) {
+            return false;
+        }
+        SlotRef source = SlotRef.playerSlot(outerSlot);
+        if (source.equals(target)) {
+            return false;
+        }
+        int reqId = nextRequestId();
+        PendingAction swap = new PendingAction.PendingSwap(reqId, System.currentTimeMillis(), source, target);
+        actionsDispatchedThisTick++;
+        enqueueAndReplay(mc, swap, mc.player.hasInfiniteMaterials());
+        ClientPlayNetworking.send(new PrinterPayloads.SwapItemC2SPayload(
+                new SwapItemC2S(reqId, source, target)
+        ));
+        return true;
+    }
+
+    private void finishDisable(Minecraft mc) {
+        clearDisableReturnState();
+        if (refreshInventoryOnDisable
+                && mc.player != null
+                && mc.player.containerMenu == mc.player.inventoryMenu
+                && PrinterServerGuard.get().isReady()) {
+            sendInventorySyncRequest();
+        }
+        ring.clear();
+        itemSlotCache.clear();
+        posCooldownUntilMs.clear();
+        deferredExternalAction = null;
+        resyncAfterExternalEnd = false;
+        state = SchedulerState.IDLE;
+    }
+
+    private void clearDisableReturnState() {
+        pendingReturnOnDisable = false;
+        disableReturnSwapsRemaining = 0;
+        disableReturnRetryDelayTicks = 0;
+        disableReturnRateLimitRetries = 0;
+    }
+
+    private void sendInventorySyncRequest() {
+        if (PrinterServerGuard.get().isReady()) {
+            ClientPlayNetworking.send(new PrinterPayloads.RequestInventorySyncC2SPayload(
+                    new RequestInventorySyncC2S(nextRequestId())
+            ));
+        }
+    }
+
+    private int nextRequestId() {
+        int next = requestIdSeq.getAndIncrement();
+        if (next <= 0) {
+            requestIdSeq.set(1);
+            return 1;
+        }
+        return next;
+    }
+
+    private @Nullable PendingAction expectHead(Minecraft mc, int responseRequestId) {
+        PendingAction head = ring.peekHead();
+        if (head == null) {
+            return null;
+        }
+        if (head.requestId() != responseRequestId) {
+            handleUnexpectedResponse(mc, responseRequestId, head.requestId());
+            return null;
+        }
+        return ring.pollHead();
+    }
+
+    private void handleUnexpectedResponse(Minecraft mc, int receivedId, int expectedId) {
+        LOGGER.warn("Out-of-order response requestId={} (expected head={}); draining and resyncing", receivedId, expectedId);
+        ring.clear();
+        if (mc.player != null) {
+            sendInventorySyncRequest();
+            rebuildSnapshotsFromPlayer(mc.player);
+        }
+        if (state == SchedulerState.DRAINING_FOR_DISABLE) {
+            clearDisableReturnState();
+            itemSlotCache.clear();
+            posCooldownUntilMs.clear();
+            state = SchedulerState.IDLE;
+        } else if (mc.player != null) {
+            state = (mc.player.containerMenu == mc.player.inventoryMenu && !mc.player.isUsingItem())
+                    ? SchedulerState.ACTIVE
+                    : SchedulerState.WAITING_EXTERNAL_END;
+        }
+    }
+
+    private void reconcileSlotRef(SlotRef ref, WireItemStack authoritative) {
+        if (ref.kind() == SlotRef.Kind.PLAYER_INV) {
+            confirmedSnapshot.reconcileOuterSlotAuthoritative(ref.outerSlot(), authoritative);
+        } else {
+            confirmedSnapshot.updateSlotRefAuthoritative(ref, authoritative);
+        }
+    }
+
+    private void enqueueAndReplay(Minecraft mc, PendingAction action, boolean creative) {
+        ring.enqueue(action);
+        recomputeOptimistic(creative);
+        syncDisplayOuterSlots(mc, collectTouchedOuterSlots(action));
+    }
+
+    private void afterReconcile(Minecraft mc, List<Integer> touchedOuterSlots) {
+        if (mc.player == null) {
+            return;
+        }
+        recomputeOptimistic(mc.player.hasInfiniteMaterials());
+        syncDisplayOuterSlots(mc, touchedOuterSlots);
+        advanceBarriers(mc);
+    }
+
+    private void rebuildSnapshotsFromPlayer(Player player) {
+        confirmedSnapshot.rebuildFromPlayerInventory(player.getInventory());
+        recomputeOptimistic(player.hasInfiniteMaterials());
+    }
+
+    private void reconcileSnapshotsFromPlayer(Player player) {
+        confirmedSnapshot.reconcileAllFromPlayerInventory(player.getInventory());
+        recomputeOptimistic(player.hasInfiniteMaterials());
+    }
+
+    private void recomputeOptimistic(boolean creativeMode) {
+        InventorySnapshot replay = confirmedSnapshot.deepCopy();
+        ring.forEachInOrder(action -> action.applyOptimistic(replay, creativeMode));
+        this.optimisticSnapshot = replay;
+        itemSlotCache.rebuild(replay);
+    }
+
+    private void syncDisplayOuterSlots(Minecraft mc, List<Integer> outerSlots) {
+        if (mc.player == null || mc.player.containerMenu != mc.player.inventoryMenu) {
+            return;
+        }
+        Inventory inv = mc.player.getInventory();
+        for (int outer : outerSlots) {
+            if (!SlotRef.isValidOuterSlot(outer)) {
+                continue;
+            }
+            WireItemStack opt = optimisticSnapshot.getPlayerStack(outer);
+            ItemStack existing = inv.getItem(outer);
+            inv.setItem(outer, ClientWireConverter.toClientDisplayStack(existing, opt));
+        }
+    }
+
+    private static List<Integer> collectTouchedOuterSlots(PendingAction action) {
+        return switch (action) {
+            case PendingAction.PendingPlace p -> List.of(p.targetOuterSlot());
+            case PendingAction.PendingMultiPlace p -> List.of((int) p.hotbarSlot());
+            case PendingAction.PendingSwap p -> List.of(p.slotA().outerSlot(), p.slotB().outerSlot());
+            case PendingAction.PendingSwapAndPlace p -> List.of(p.sourceSlot().outerSlot(), p.targetOuterSlot());
+            case PendingAction.PendingSwapAndMultiPlace p -> List.of(p.sourceSlot().outerSlot(), (int) p.hotbarSlot());
+            case PendingAction.PendingInteract p -> List.of(
+                    p.hand() == WireHand.OFF_HAND ? PrinterConstants.OFFHAND_SLOT : (int) p.hotbarSlot()
+            );
+            case PendingAction.PendingInstantBreak p -> List.of((int) p.hotbarSlot());
+        };
+    }
+
+    private void markCooldown(WireBlockPos pos) {
+        posCooldownUntilMs.put(pos, System.currentTimeMillis() + FAILURE_COOLDOWN_MS);
+    }
+}

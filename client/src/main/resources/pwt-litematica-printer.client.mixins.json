@@ -1,0 +1,17 @@
+{
+	"required": true,
+	"minVersion": "0.8",
+	"package": "pwt.litematica.printer.client.mixin",
+	"compatibilityLevel": "JAVA_25",
+	"plugin": "pwt.litematica.printer.client.mixin.ClientMixinPlugin",
+	"client": [
+		"MixinClientPacketListener",
+		"MixinMultiPlayerGameMode",
+		"quickshulker.MixinClientQuickShulkerUtil",
+		"quickshulker.MixinClientBundleHelper",
+		"quickshulker.MixinClientMouseDraggedHandler"
+	],
+	"injectors": {
+		"defaultRequire": 1
+	}
+}

@@ -1,0 +1,521 @@
+package pwt.litematica.printer.client.mode.print;
+
+import net.minecraft.client.Minecraft;
+import net.minecraft.client.multiplayer.ClientLevel;
+import net.minecraft.client.player.LocalPlayer;
+import net.minecraft.core.BlockPos;
+import net.minecraft.core.Direction;
+import net.minecraft.world.item.ItemStack;
+import net.minecraft.world.level.block.AbstractCandleBlock;
+import net.minecraft.world.level.block.Block;
+import net.minecraft.world.level.block.Blocks;
+import net.minecraft.world.level.block.BonemealableBlock;
+import net.minecraft.world.level.block.CampfireBlock;
+import net.minecraft.world.level.block.CandleBlock;
+import net.minecraft.world.level.block.CarvedPumpkinBlock;
+import net.minecraft.world.level.block.ComparatorBlock;
+import net.minecraft.world.level.block.ComposterBlock;
+import net.minecraft.world.level.block.DaylightDetectorBlock;
+import net.minecraft.world.level.block.DoorBlock;
+import net.minecraft.world.level.block.FenceGateBlock;
+import net.minecraft.world.level.block.LayeredCauldronBlock;
+import net.minecraft.world.level.block.LeverBlock;
+import net.minecraft.world.level.block.NoteBlock;
+import net.minecraft.world.level.block.RepeaterBlock;
+import net.minecraft.world.level.block.RespawnAnchorBlock;
+import net.minecraft.world.level.block.TrapDoorBlock;
+import net.minecraft.world.level.block.state.BlockState;
+import net.minecraft.world.level.block.state.properties.BlockStateProperties;
+import net.minecraft.world.level.block.state.properties.IntegerProperty;
+import net.minecraft.world.level.block.state.properties.Property;
+import net.minecraft.world.level.portal.PortalShape;
+import org.jetbrains.annotations.Nullable;
+import pwt.litematica.printer.client.config.PrinterSettings;
+import pwt.litematica.printer.client.mode.ToolEvaluator;
+import pwt.litematica.printer.client.platform.ClientPlatformAdapter;
+import pwt.litematica.printer.client.queue.PendingAction;
+import pwt.litematica.printer.client.scheduler.ItemPredicates;
+import pwt.litematica.printer.client.state.ClientPrinterStateEngine;
+import pwt.litematica.printer.client.state.ClientWireConverter;
+import pwt.litematica.printer.client.state.InventorySnapshot;
+import pwt.litematica.printer.common.PrinterConstants;
+import pwt.litematica.printer.common.wire.WireBlockPos;
+import pwt.litematica.printer.common.wire.WireBlockState;
+import pwt.litematica.printer.common.wire.WireDirection;
+import pwt.litematica.printer.common.wire.WireHand;
+import pwt.litematica.printer.common.wire.WireItemStack;
+
+import java.util.Optional;
+import java.util.function.Predicate;
+
+/**
+ * Automated block/item interactions for Print mode (all disabled by default in {@link PrinterSettings}),
+ * routed through {@code VerifiedInteract} with {@link ExplosionSafetyGuard}.
+ */
+public final class AutoInteractPlanner {
+    private AutoInteractPlanner() {
+    }
+
+    public static boolean tryHandle(
+            Minecraft mc,
+            ClientLevel level,
+            LocalPlayer player,
+            BlockPos pos,
+            BlockState worldState,
+            BlockState schemState
+    ) {
+        PrinterSettings settings = PrinterSettings.get();
+        ClientPrinterStateEngine engine = ClientPrinterStateEngine.get();
+        WireBlockPos wirePos = ClientWireConverter.toWireBlockPos(pos);
+        if (engine.isPosPendingOrCooldown(wirePos) || !engine.canScheduleNewRequests()) {
+            return false;
+        }
+
+        if (settings.cauldronFill() && tryCauldronInteract(mc, level, pos, worldState, schemState, engine)) {
+            return true;
+        }
+        if (settings.autoLightNetherPortal() && tryLightPortal(mc, level, player, pos, worldState, schemState, engine)) {
+            return true;
+        }
+        if (settings.autoIgnite() && tryIgnite(mc, level, player, pos, worldState, schemState, engine)) {
+            return true;
+        }
+        if (settings.autoStripLogs() && tryStripLog(mc, level, player, pos, worldState, schemState, engine)) {
+            return true;
+        }
+        if (settings.autoPathShovelTop() && tryFlattenDirtPath(mc, level, player, pos, worldState, schemState, engine)) {
+            return true;
+        }
+        if (settings.autoCarvePumpkin() && tryCarvePumpkin(mc, level, player, pos, worldState, schemState, engine)) {
+            return true;
+        }
+        if (settings.autoBonemealCrops() && tryBonemeal(mc, level, pos, worldState, schemState, engine)) {
+            return true;
+        }
+        if (settings.autoChargeRespawnAnchor() && tryChargeAnchor(mc, level, pos, worldState, schemState, engine)) {
+            return true;
+        }
+        return tryGenericStateInteract(mc, level, player, pos, worldState, schemState, settings, engine);
+    }
+
+    private static boolean tryCauldronInteract(
+            Minecraft mc,
+            ClientLevel level,
+            BlockPos pos,
+            BlockState worldState,
+            BlockState schemState,
+            ClientPrinterStateEngine engine
+    ) {
+        Block worldBlock = worldState.getBlock();
+        Block schemBlock = schemState.getBlock();
+        if (!isCauldronFamily(worldBlock) || !isCauldronFamily(schemBlock) || worldState.equals(schemState)) {
+            return false;
+        }
+
+        if (schemBlock == Blocks.LAVA_CAULDRON && worldBlock == Blocks.CAULDRON) {
+            return sendInteract(mc, level, pos, worldState, WireDirection.UP, "minecraft:lava_bucket",
+                    (byte) 0, PendingAction.ExpectedInteractEffect.TRANSFORM_TO_BUCKET, ItemPredicates.ANY_NON_EMPTY, engine);
+        }
+        if (schemBlock == Blocks.POWDER_SNOW_CAULDRON && worldBlock == Blocks.CAULDRON
+                && schemState.getValue(LayeredCauldronBlock.LEVEL) == LayeredCauldronBlock.MAX_FILL_LEVEL) {
+            return sendInteract(mc, level, pos, worldState, WireDirection.UP, "minecraft:powder_snow_bucket",
+                    (byte) 0, PendingAction.ExpectedInteractEffect.TRANSFORM_TO_BUCKET, ItemPredicates.ANY_NON_EMPTY, engine);
+        }
+        if (schemBlock == Blocks.WATER_CAULDRON) {
+            int targetLevel = schemState.getValue(LayeredCauldronBlock.LEVEL);
+            int currentLevel = worldBlock == Blocks.WATER_CAULDRON ? worldState.getValue(LayeredCauldronBlock.LEVEL) : 0;
+            if (worldBlock != Blocks.CAULDRON && worldBlock != Blocks.WATER_CAULDRON) {
+                return false;
+            }
+            if (worldBlock == Blocks.CAULDRON && targetLevel == LayeredCauldronBlock.MAX_FILL_LEVEL) {
+                if (sendInteract(mc, level, pos, worldState, WireDirection.UP, "minecraft:water_bucket",
+                        (byte) 0, PendingAction.ExpectedInteractEffect.TRANSFORM_TO_BUCKET, ItemPredicates.ANY_NON_EMPTY, engine)) {
+                    return true;
+                }
+            }
+            if (currentLevel < targetLevel) {
+                return sendInteract(mc, level, pos, worldState, WireDirection.UP, "minecraft:potion",
+                        (byte) 0, PendingAction.ExpectedInteractEffect.TRANSFORM_TO_GLASS_BOTTLE, ItemPredicates.WATER_POTION, engine);
+            }
+            if (currentLevel > targetLevel) {
+                return sendInteract(mc, level, pos, worldState, WireDirection.UP, "minecraft:glass_bottle",
+                        (byte) 0, PendingAction.ExpectedInteractEffect.CONSUME_ONE, ItemPredicates.ANY_NON_EMPTY, engine);
+            }
+        }
+        return false;
+    }
+
+    private static boolean tryLightPortal(
+            Minecraft mc,
+            ClientLevel level,
+            LocalPlayer player,
+            BlockPos pos,
+            BlockState worldState,
+            BlockState schemState,
+            ClientPrinterStateEngine engine
+    ) {
+        if (!schemState.is(Blocks.NETHER_PORTAL) || !worldState.isAir()) {
+            return false;
+        }
+        Direction.Axis axis = schemState.getValue(BlockStateProperties.HORIZONTAL_AXIS);
+        if (PortalShape.findEmptyPortalShape(level, pos, axis).isEmpty()) {
+            return false;
+        }
+        // Obsidian frame sits below or beside the portal air cell.
+        BlockPos[] frameNeighbors = {
+                pos.below(),
+                pos.above(),
+                pos.relative(axis == Direction.Axis.X ? Direction.EAST : Direction.SOUTH),
+                pos.relative(axis == Direction.Axis.X ? Direction.WEST : Direction.NORTH)
+        };
+        for (BlockPos framePos : frameNeighbors) {
+            BlockState frameState = level.getBlockState(framePos);
+            if (frameState.is(Blocks.OBSIDIAN)) {
+                WireDirection face = ClientWireConverter.toWireDirection(Direction.UP);
+                for (Direction d : Direction.values()) {
+                    if (framePos.relative(d).equals(pos)) {
+                        face = ClientWireConverter.toWireDirection(d);
+                        break;
+                    }
+                }
+                return useIgniter(mc, level, player, framePos, frameState, face, engine);
+            }
+        }
+        return false;
+    }
+
+    private static boolean tryIgnite(
+            Minecraft mc,
+            ClientLevel level,
+            LocalPlayer player,
+            BlockPos pos,
+            BlockState worldState,
+            BlockState schemState,
+            ClientPrinterStateEngine engine
+    ) {
+        if ((schemState.is(Blocks.FIRE) || schemState.is(Blocks.SOUL_FIRE)) && worldState.isAir()) {
+            BlockPos below = pos.below();
+            BlockState belowState = level.getBlockState(below);
+            if (!belowState.isAir()) {
+                return useIgniter(mc, level, player, below, belowState, WireDirection.UP, engine);
+            }
+            return false;
+        }
+        if ((worldState.getBlock() instanceof CandleBlock || worldState.getBlock() instanceof CampfireBlock)
+                && worldState.is(schemState.getBlock())
+                && worldState.hasProperty(AbstractCandleBlock.LIT)
+                && !worldState.getValue(AbstractCandleBlock.LIT)
+                && schemState.getValue(AbstractCandleBlock.LIT)
+                && (!worldState.hasProperty(BlockStateProperties.WATERLOGGED)
+                || !worldState.getValue(BlockStateProperties.WATERLOGGED))) {
+            return useIgniter(mc, level, player, pos, worldState, WireDirection.UP, engine);
+        }
+        return false;
+    }
+
+    private static boolean tryStripLog(
+            Minecraft mc,
+            ClientLevel level,
+            LocalPlayer player,
+            BlockPos pos,
+            BlockState worldState,
+            BlockState schemState,
+            ClientPrinterStateEngine engine
+    ) {
+        ClientPlatformAdapter platform = ClientPlatformAdapter.get();
+        if (!platform.isStrippableLogPair(worldState.getBlock(), schemState.getBlock())) {
+            return false;
+        }
+        if (worldState.hasProperty(BlockStateProperties.AXIS) && schemState.hasProperty(BlockStateProperties.AXIS)
+                && worldState.getValue(BlockStateProperties.AXIS) != schemState.getValue(BlockStateProperties.AXIS)) {
+            return false;
+        }
+        ToolEvaluator.ToolCandidate axe = ToolEvaluator.findMatchingTool(
+                player, engine.optimisticSnapshot(), engine.printerHotbarSlot(), platform::isAxe
+        );
+        if (axe == null) {
+            return false;
+        }
+        return sendInteract(mc, level, pos, worldState, WireDirection.UP, axe.itemId(),
+                (byte) 0, PendingAction.ExpectedInteractEffect.DAMAGE_ONE, axe.durabilityPredicate(), engine);
+    }
+
+    private static boolean tryFlattenDirtPath(
+            Minecraft mc,
+            ClientLevel level,
+            LocalPlayer player,
+            BlockPos pos,
+            BlockState worldState,
+            BlockState schemState,
+            ClientPrinterStateEngine engine
+    ) {
+        ClientPlatformAdapter platform = ClientPlatformAdapter.get();
+        if (!platform.isFlattenableToPath(worldState.getBlock())
+                || !platform.isDirtPathBlock(schemState.getBlock())
+                || !level.getBlockState(pos.above()).isAir()) {
+            return false;
+        }
+        ToolEvaluator.ToolCandidate shovel = ToolEvaluator.findMatchingTool(
+                player, engine.optimisticSnapshot(), engine.printerHotbarSlot(), platform::isShovel
+        );
+        if (shovel == null) {
+            return false;
+        }
+        return sendInteract(mc, level, pos, worldState, WireDirection.UP, shovel.itemId(),
+                (byte) 0, PendingAction.ExpectedInteractEffect.DAMAGE_ONE, shovel.durabilityPredicate(), engine);
+    }
+
+    private static boolean tryCarvePumpkin(
+            Minecraft mc,
+            ClientLevel level,
+            LocalPlayer player,
+            BlockPos pos,
+            BlockState worldState,
+            BlockState schemState,
+            ClientPrinterStateEngine engine
+    ) {
+        if (!worldState.is(Blocks.PUMPKIN) || !schemState.is(Blocks.CARVED_PUMPKIN)) {
+            return false;
+        }
+        ToolEvaluator.ToolCandidate shears = ToolEvaluator.findMatchingTool(
+                player, engine.optimisticSnapshot(), engine.printerHotbarSlot(),
+                stack -> ClientWireConverter.getItemId(stack.getItem()).equals("minecraft:shears")
+        );
+        if (shears == null) {
+            return false;
+        }
+        Direction facing = schemState.getValue(CarvedPumpkinBlock.FACING);
+        return sendInteract(mc, level, pos, worldState, ClientWireConverter.toWireDirection(facing),
+                "minecraft:shears", (byte) 0, PendingAction.ExpectedInteractEffect.DAMAGE_ONE,
+                shears.durabilityPredicate(), engine);
+    }
+
+    private static boolean tryBonemeal(
+            Minecraft mc,
+            ClientLevel level,
+            BlockPos pos,
+            BlockState worldState,
+            BlockState schemState,
+            ClientPrinterStateEngine engine
+    ) {
+        if (!worldState.is(schemState.getBlock()) || !(worldState.getBlock() instanceof BonemealableBlock)) {
+            return false;
+        }
+        IntegerProperty ageProp = findAgeProperty(worldState);
+        if (ageProp == null) {
+            return false;
+        }
+        if (worldState.getValue(ageProp) >= schemState.getValue(ageProp)) {
+            return false;
+        }
+        return sendInteract(mc, level, pos, worldState, WireDirection.UP, "minecraft:bone_meal",
+                (byte) 0, PendingAction.ExpectedInteractEffect.CONSUME_ONE, ItemPredicates.ANY_NON_EMPTY, engine);
+    }
+
+    private static boolean tryChargeAnchor(
+            Minecraft mc,
+            ClientLevel level,
+            BlockPos pos,
+            BlockState worldState,
+            BlockState schemState,
+            ClientPrinterStateEngine engine
+    ) {
+        if (!worldState.is(Blocks.RESPAWN_ANCHOR) || !schemState.is(Blocks.RESPAWN_ANCHOR)) {
+            return false;
+        }
+        int cur = worldState.getValue(RespawnAnchorBlock.CHARGE);
+        int target = schemState.getValue(RespawnAnchorBlock.CHARGE);
+        if (cur >= target || cur >= RespawnAnchorBlock.MAX_CHARGES) {
+            return false;
+        }
+        return sendInteract(mc, level, pos, worldState, WireDirection.UP, "minecraft:glowstone",
+                (byte) 0, PendingAction.ExpectedInteractEffect.CONSUME_ONE, ItemPredicates.ANY_NON_EMPTY, engine);
+    }
+
+    private static boolean tryGenericStateInteract(
+            Minecraft mc,
+            ClientLevel level,
+            LocalPlayer player,
+            BlockPos pos,
+            BlockState worldState,
+            BlockState schemState,
+            PrinterSettings settings,
+            ClientPrinterStateEngine engine
+    ) {
+        if (!worldState.is(schemState.getBlock())) {
+            return false;
+        }
+        Block block = worldState.getBlock();
+
+        if (settings.interactRepeater() && block instanceof RepeaterBlock
+                && !worldState.getValue(RepeaterBlock.DELAY).equals(schemState.getValue(RepeaterBlock.DELAY))) {
+            return sendEmptyHandToggle(mc, level, pos, worldState, engine);
+        }
+        if (settings.interactComparator() && block instanceof ComparatorBlock
+                && worldState.getValue(ComparatorBlock.MODE) != schemState.getValue(ComparatorBlock.MODE)) {
+            return sendEmptyHandToggle(mc, level, pos, worldState, engine);
+        }
+        if (settings.interactNoteBlock() && block instanceof NoteBlock
+                && !worldState.getValue(NoteBlock.NOTE).equals(schemState.getValue(NoteBlock.NOTE))
+                && level.getBlockState(pos.above()).isAir()) {
+            return sendEmptyHandToggle(mc, level, pos, worldState, engine);
+        }
+        if (settings.interactDaylightDetector() && block instanceof DaylightDetectorBlock
+                && worldState.getValue(DaylightDetectorBlock.INVERTED) != schemState.getValue(DaylightDetectorBlock.INVERTED)) {
+            return sendEmptyHandToggle(mc, level, pos, worldState, engine);
+        }
+        if (settings.interactOpenables()) {
+            if (block instanceof DoorBlock && !worldState.is(Blocks.IRON_DOOR)
+                    && worldState.getValue(DoorBlock.OPEN) != schemState.getValue(DoorBlock.OPEN)) {
+                return sendEmptyHandToggle(mc, level, pos, worldState, engine);
+            }
+            if (block instanceof TrapDoorBlock && !worldState.is(Blocks.IRON_TRAPDOOR)
+                    && worldState.getValue(TrapDoorBlock.OPEN) != schemState.getValue(TrapDoorBlock.OPEN)) {
+                return sendEmptyHandToggle(mc, level, pos, worldState, engine);
+            }
+            if (block instanceof FenceGateBlock
+                    && worldState.getValue(FenceGateBlock.OPEN) != schemState.getValue(FenceGateBlock.OPEN)) {
+                return sendEmptyHandToggle(mc, level, pos, worldState, engine);
+            }
+            if (block instanceof LeverBlock
+                    && worldState.getValue(LeverBlock.POWERED) != schemState.getValue(LeverBlock.POWERED)) {
+                return sendEmptyHandToggle(mc, level, pos, worldState, engine);
+            }
+        }
+        if (settings.interactExtinguishCandle()) {
+            if (block instanceof CandleBlock
+                    && worldState.getValue(CandleBlock.LIT)
+                    && !schemState.getValue(CandleBlock.LIT)) {
+                return sendEmptyHandToggle(mc, level, pos, worldState, engine);
+            }
+            if (block instanceof CampfireBlock
+                    && worldState.getValue(CampfireBlock.LIT)
+                    && !schemState.getValue(CampfireBlock.LIT)) {
+                ToolEvaluator.ToolCandidate shovel = ToolEvaluator.findMatchingTool(
+                        player, engine.optimisticSnapshot(), engine.printerHotbarSlot(),
+                        ClientPlatformAdapter.get()::isShovel
+                );
+                if (shovel != null) {
+                    return sendInteract(mc, level, pos, worldState, WireDirection.UP, shovel.itemId(),
+                            (byte) 0, PendingAction.ExpectedInteractEffect.DAMAGE_ONE,
+                            shovel.durabilityPredicate(), engine);
+                }
+            }
+        }
+        if (settings.interactComposter() && block instanceof ComposterBlock
+                && worldState.getValue(ComposterBlock.LEVEL) < schemState.getValue(ComposterBlock.LEVEL)
+                && worldState.getValue(ComposterBlock.LEVEL) < ComposterBlock.MAX_LEVEL) {
+            String compostItemId = findFirstCompostableItemId(player, engine.optimisticSnapshot());
+            if (compostItemId != null) {
+                return sendInteract(mc, level, pos, worldState, WireDirection.UP, compostItemId,
+                        (byte) 0, PendingAction.ExpectedInteractEffect.CONSUME_ONE,
+                        ItemPredicates.ANY_NON_EMPTY, engine);
+            }
+        }
+        return false;
+    }
+
+    private static boolean useIgniter(
+            Minecraft mc,
+            ClientLevel level,
+            LocalPlayer player,
+            BlockPos targetPos,
+            BlockState targetState,
+            WireDirection face,
+            ClientPrinterStateEngine engine
+    ) {
+        ToolEvaluator.ToolCandidate flint = ToolEvaluator.findMatchingTool(
+                player, engine.optimisticSnapshot(), engine.printerHotbarSlot(),
+                stack -> "minecraft:flint_and_steel".equals(ClientWireConverter.getItemId(stack.getItem()))
+        );
+        if (flint != null) {
+            return sendInteract(mc, level, targetPos, targetState, face, "minecraft:flint_and_steel",
+                    (byte) 0, PendingAction.ExpectedInteractEffect.DAMAGE_ONE, flint.durabilityPredicate(), engine);
+        }
+        return sendInteract(mc, level, targetPos, targetState, face, "minecraft:fire_charge",
+                (byte) 0, PendingAction.ExpectedInteractEffect.CONSUME_ONE, ItemPredicates.ANY_NON_EMPTY, engine);
+    }
+
+    private static boolean sendEmptyHandToggle(
+            Minecraft mc,
+            ClientLevel level,
+            BlockPos pos,
+            BlockState worldState,
+            ClientPrinterStateEngine engine
+    ) {
+        return sendInteract(
+                mc,
+                level,
+                pos,
+                worldState,
+                WireDirection.UP,
+                "",
+                PrinterConstants.INTERACT_FLAG_EMPTY_HAND_BLOCK_USE,
+                PendingAction.ExpectedInteractEffect.NONE,
+                ItemPredicates.ANY_NON_EMPTY,
+                engine
+        );
+    }
+
+    private static boolean sendInteract(
+            Minecraft mc,
+            ClientLevel level,
+            BlockPos pos,
+            BlockState worldState,
+            WireDirection face,
+            String expectedItemId,
+            byte flags,
+            PendingAction.ExpectedInteractEffect effect,
+            Predicate<WireItemStack> filter,
+            ClientPrinterStateEngine engine
+    ) {
+        if (!ExplosionSafetyGuard.isSafeToInteract(level, pos, worldState, expectedItemId)) {
+            return false;
+        }
+        byte finalFlags = PrinterSettings.get().preventIntentionalGameDesign()
+                ? flags
+                : (byte) (flags | PrinterConstants.INTERACT_FLAG_ALLOW_UNSAFE_EXPLOSIONS);
+        return engine.scheduleInteract(
+                mc,
+                WireHand.MAIN_HAND,
+                ClientWireConverter.toWireBlockPos(pos),
+                face,
+                expectedItemId,
+                ClientWireConverter.toWireBlockState(worldState),
+                finalFlags,
+                effect,
+                filter
+        );
+    }
+
+    private static boolean isCauldronFamily(Block block) {
+        return block == Blocks.CAULDRON
+                || block == Blocks.WATER_CAULDRON
+                || block == Blocks.LAVA_CAULDRON
+                || block == Blocks.POWDER_SNOW_CAULDRON;
+    }
+
+    private static @Nullable IntegerProperty findAgeProperty(BlockState state) {
+        for (Property<?> prop : state.getProperties()) {
+            if (prop instanceof IntegerProperty intProp && "age".equals(prop.getName())) {
+                return intProp;
+            }
+        }
+        return null;
+    }
+
+    private static @Nullable String findFirstCompostableItemId(LocalPlayer player, InventorySnapshot snapshot) {
+        ClientPlatformAdapter platform = ClientPlatformAdapter.get();
+        for (InventorySnapshot.SlotEntry entry : snapshot.allEntries()) {
+            WireItemStack wire = entry.stack();
+            if (wire.empty()) {
+                continue;
+            }
+            ItemStack nativeStack = ToolEvaluator.resolveNativeStack(player.getInventory(), entry.ref(), wire);
+            if (platform.isCompostable(nativeStack)) {
+                return wire.itemId();
+            }
+        }
+        return null;
+    }
+}

@@ -1,0 +1,22 @@
+{
+	"schemaVersion": 1,
+	"id": "${wrapper_mod_id}",
+	"version": "${version}",
+	"name": "${mod_name}",
+	"description": "Universal Fabric client jar-in-jar bundle supporting Minecraft 26.1.2, 26.2, and 26.3 against a 26.1.2 companion server.",
+	"license": "${mod_license}",
+	"icon": "assets/${wrapper_mod_id}/icon.png",
+	"environment": "client",
+	"depends": {
+		"${mod_id}": "*",
+		"fabricloader": ">=${min_loader_version}",
+		"java": ">=25",
+		"fabric-api": "*",
+		"malilib": "*",
+		"litematica": "*"
+	},
+	"suggests": {
+		"quickshulker": "*",
+		"modmenu": "*"
+	}
+}

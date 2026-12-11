@@ -1,0 +1,173 @@
+package pwt.litematica.printer.client.mode;
+
+import net.minecraft.client.Minecraft;
+import pwt.litematica.printer.client.config.PrinterMode;
+import pwt.litematica.printer.client.config.PrinterSettings;
+import pwt.litematica.printer.client.mode.bedrock.BedrockModeHandler;
+import pwt.litematica.printer.client.mode.fill.FillModeHandler;
+import pwt.litematica.printer.client.mode.fluid.FluidModeHandler;
+import pwt.litematica.printer.client.mode.mine.MineModeHandler;
+import pwt.litematica.printer.client.mode.print.PrintModeHandler;
+import pwt.litematica.printer.client.network.PrinterServerGuard;
+import pwt.litematica.printer.client.scan.DirtyRegionTracker;
+import pwt.litematica.printer.client.state.ClientPrinterStateEngine;
+
+import java.util.EnumMap;
+import java.util.Map;
+import java.util.function.Consumer;
+
+/**
+ * Coordinates enabling/disabling the printer, clean mode transitions with zero
+ * residual state, and per-tick execution of the active {@link ModeHandler}.
+ */
+public final class PrinterModeController {
+    private static final PrinterModeController INSTANCE = new PrinterModeController();
+
+    private final Map<PrinterMode, ModeHandler> handlers = new EnumMap<>(PrinterMode.class);
+    private boolean enabled;
+    private PrinterMode runningMode = PrinterMode.NONE;
+    private volatile Consumer<Boolean> enabledStateListener;
+
+    private PrinterModeController() {
+        register(new PrintModeHandler());
+        register(new FluidModeHandler());
+        register(new FillModeHandler());
+        register(new MineModeHandler());
+        register(new BedrockModeHandler());
+    }
+
+    public static PrinterModeController get() {
+        return INSTANCE;
+    }
+
+    private void register(ModeHandler handler) {
+        handlers.put(handler.mode(), handler);
+    }
+
+    public void setEnabledStateListener(Consumer<Boolean> listener) {
+        this.enabledStateListener = listener;
+    }
+
+    private void notifyEnabledState(boolean state) {
+        Consumer<Boolean> listener = this.enabledStateListener;
+        if (listener != null) {
+            listener.accept(state);
+        }
+    }
+
+    public synchronized boolean isEnabled() {
+        return enabled;
+    }
+
+    public synchronized PrinterMode runningMode() {
+        return runningMode;
+    }
+
+    public synchronized boolean toggle(Minecraft mc) {
+        return setEnabled(mc, !enabled);
+    }
+
+    public synchronized boolean setEnabled(Minecraft mc, boolean enable) {
+        if (!enable) {
+            deactivateActiveHandler(mc);
+            enabled = false;
+            runningMode = PrinterMode.NONE;
+            DirtyRegionTracker.get().clear();
+            ClientPrinterStateEngine.get().disable(mc);
+            notifyEnabledState(false);
+            return false;
+        }
+        PrinterMode targetMode = PrinterSettings.get().activeMode();
+        if (targetMode == PrinterMode.NONE) {
+            notifyEnabledState(false);
+            return false;
+        }
+        if (!PrinterServerGuard.get().ensureReadyOrNotify(mc) || mc.player == null || mc.level == null) {
+            notifyEnabledState(false);
+            return false;
+        }
+        if (!ClientPrinterStateEngine.get().isActive() && !ClientPrinterStateEngine.get().enable(mc)) {
+            notifyEnabledState(false);
+            return false;
+        }
+        enabled = true;
+        if (runningMode != targetMode) {
+            deactivateActiveHandler(mc);
+            runningMode = targetMode;
+            ModeHandler handler = handlers.get(runningMode);
+            if (handler != null) {
+                handler.onActivate(mc);
+            }
+        }
+        notifyEnabledState(true);
+        return true;
+    }
+
+    public synchronized void setMode(Minecraft mc, PrinterMode newMode) {
+        PrinterMode normalized = newMode == null ? PrinterMode.NONE : newMode;
+        PrinterSettings.get().setActiveMode(normalized);
+        if (!enabled) {
+            return;
+        }
+        if (normalized == PrinterMode.NONE) {
+            setEnabled(mc, false);
+            return;
+        }
+        if (runningMode != normalized) {
+            deactivateActiveHandler(mc);
+            DirtyRegionTracker.get().clear();
+            runningMode = normalized;
+            ModeHandler handler = handlers.get(runningMode);
+            if (handler != null) {
+                handler.onActivate(mc);
+            }
+        }
+    }
+
+    public synchronized void onDisconnect() {
+        deactivateActiveHandler(Minecraft.getInstance());
+        enabled = false;
+        runningMode = PrinterMode.NONE;
+        DirtyRegionTracker.get().clear();
+        notifyEnabledState(false);
+    }
+
+    public synchronized void onClientTick(Minecraft mc) {
+        if (!enabled) {
+            return;
+        }
+        if (mc.player == null || mc.level == null || !PrinterServerGuard.get().isReady()) {
+            deactivateActiveHandler(mc);
+            enabled = false;
+            runningMode = PrinterMode.NONE;
+            DirtyRegionTracker.get().clear();
+            ClientPrinterStateEngine.get().reset();
+            notifyEnabledState(false);
+            return;
+        }
+        ClientPrinterStateEngine engine = ClientPrinterStateEngine.get();
+        if (!engine.canScheduleNewRequests()) {
+            return;
+        }
+        PrinterMode configured = PrinterSettings.get().activeMode();
+        if (configured != runningMode) {
+            setMode(mc, configured);
+            if (!enabled) {
+                return;
+            }
+        }
+        ModeHandler handler = handlers.get(runningMode);
+        if (handler != null) {
+            handler.onTick(mc);
+        }
+    }
+
+    private void deactivateActiveHandler(Minecraft mc) {
+        if (runningMode != PrinterMode.NONE) {
+            ModeHandler active = handlers.get(runningMode);
+            if (active != null) {
+                active.onDeactivate(mc);
+            }
+        }
+    }
+}

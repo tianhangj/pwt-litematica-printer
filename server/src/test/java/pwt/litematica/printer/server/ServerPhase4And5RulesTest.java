@@ -1,0 +1,170 @@
+package pwt.litematica.printer.server;
+
+import net.minecraft.SharedConstants;
+import net.minecraft.core.BlockPos;
+import net.minecraft.core.Direction;
+import net.minecraft.core.component.DataComponentInitializers;
+import net.minecraft.core.registries.BuiltInRegistries;
+import net.minecraft.data.registries.VanillaRegistries;
+import net.minecraft.network.chat.CommonComponents;
+import net.minecraft.network.chat.Component;
+import net.minecraft.network.chat.Style;
+import net.minecraft.server.Bootstrap;
+import net.minecraft.server.network.FilteredText;
+import net.minecraft.world.item.DyeColor;
+import net.minecraft.world.level.EmptyBlockGetter;
+import net.minecraft.world.level.block.Block;
+import net.minecraft.world.level.block.Blocks;
+import net.minecraft.world.level.block.CarvedPumpkinBlock;
+import net.minecraft.world.level.block.FallingBlock;
+import net.minecraft.world.level.block.LayeredCauldronBlock;
+import net.minecraft.world.level.block.RespawnAnchorBlock;
+import net.minecraft.world.level.block.ScaffoldingBlock;
+import net.minecraft.world.level.block.SupportType;
+import net.minecraft.world.level.block.entity.SignText;
+import net.minecraft.world.level.block.piston.PistonBaseBlock;
+import net.minecraft.world.level.block.state.BlockState;
+import org.junit.jupiter.api.BeforeAll;
+import org.junit.jupiter.api.Test;
+import pwt.litematica.printer.common.PrinterConstants;
+import pwt.litematica.printer.common.wire.WireBlockState;
+import pwt.litematica.printer.server.executor.VerifiedSignUpdateExecutor;
+import pwt.litematica.printer.server.protocol.ServerWireConverter;
+
+import java.util.List;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNotEquals;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+
+class ServerPhase4And5RulesTest {
+    @BeforeAll
+    static void bootstrapRegistry() {
+        SharedConstants.tryDetectVersion();
+        Bootstrap.bootStrap();
+        BuiltInRegistries.DATA_COMPONENT_INITIALIZERS
+                .build(VanillaRegistries.createLookup())
+                .forEach(DataComponentInitializers.PendingComponents::apply);
+    }
+
+    private static boolean isValidFloatingCandleTempSupport(Block block) {
+        BlockState state = block.defaultBlockState();
+        return !state.isAir()
+                && state.getFluidState().isEmpty()
+                && !(block instanceof ScaffoldingBlock)
+                && !(block instanceof FallingBlock)
+                && block.defaultDestroyTime() == 0.0F
+                && state.isFaceSturdy(EmptyBlockGetter.INSTANCE, BlockPos.ZERO, Direction.UP, SupportType.CENTER);
+    }
+
+    @Test
+    void validatesFloatingCandleTempSupportDualCriteria() {
+        assertTrue(isValidFloatingCandleTempSupport(Blocks.SLIME_BLOCK));
+        assertTrue(isValidFloatingCandleTempSupport(Blocks.TNT));
+        assertFalse(isValidFloatingCandleTempSupport(Blocks.HONEY_BLOCK));
+        assertFalse(isValidFloatingCandleTempSupport(Blocks.SCAFFOLDING));
+        assertFalse(isValidFloatingCandleTempSupport(Blocks.DANDELION));
+        assertFalse(isValidFloatingCandleTempSupport(Blocks.TORCH));
+        assertFalse(isValidFloatingCandleTempSupport(Blocks.STONE));
+        assertFalse(isValidFloatingCandleTempSupport(Blocks.AIR));
+    }
+
+    @Test
+    void verifiesDistinctProtocolFlagBitsAndWireResolutionForPhase4And5() {
+        assertNotEquals(0, PrinterConstants.PLACE_FLAG_USE_OFFHAND);
+        assertNotEquals(0, PrinterConstants.INTERACT_FLAG_ALLOW_UNSAFE_EXPLOSIONS);
+        assertNotEquals(0, PrinterConstants.INTERACT_FLAG_EMPTY_HAND_BLOCK_USE);
+        assertEquals(0, PrinterConstants.INTERACT_FLAG_ALLOW_UNSAFE_EXPLOSIONS & PrinterConstants.INTERACT_FLAG_EMPTY_HAND_BLOCK_USE);
+
+        WireBlockState pistonDown = ServerWireConverter.toWireBlockState(
+                Blocks.PISTON.defaultBlockState().setValue(PistonBaseBlock.FACING, Direction.DOWN)
+        );
+        var pistonResolved = ServerWireConverter.resolveBlockState(pistonDown);
+        assertTrue(pistonResolved instanceof ServerWireConverter.BlockStateResolution.Resolved);
+        assertEquals(
+                Direction.DOWN,
+                ((ServerWireConverter.BlockStateResolution.Resolved) pistonResolved).state().getValue(PistonBaseBlock.FACING)
+        );
+
+        WireBlockState pumpkinNorth = ServerWireConverter.toWireBlockState(
+                Blocks.CARVED_PUMPKIN.defaultBlockState().setValue(CarvedPumpkinBlock.FACING, Direction.NORTH)
+        );
+        var pumpkinResolved = ServerWireConverter.resolveBlockState(pumpkinNorth);
+        assertTrue(pumpkinResolved instanceof ServerWireConverter.BlockStateResolution.Resolved);
+        assertEquals(
+                Direction.NORTH,
+                ((ServerWireConverter.BlockStateResolution.Resolved) pumpkinResolved).state().getValue(CarvedPumpkinBlock.FACING)
+        );
+
+        WireBlockState cauldron2 = ServerWireConverter.toWireBlockState(
+                Blocks.WATER_CAULDRON.defaultBlockState().setValue(LayeredCauldronBlock.LEVEL, 2)
+        );
+        var cauldronResolved = ServerWireConverter.resolveBlockState(cauldron2);
+        assertTrue(cauldronResolved instanceof ServerWireConverter.BlockStateResolution.Resolved);
+        assertEquals(
+                2,
+                ((ServerWireConverter.BlockStateResolution.Resolved) cauldronResolved).state().getValue(LayeredCauldronBlock.LEVEL)
+        );
+
+        WireBlockState anchor3 = ServerWireConverter.toWireBlockState(
+                Blocks.RESPAWN_ANCHOR.defaultBlockState().setValue(RespawnAnchorBlock.CHARGE, 3)
+        );
+        var anchorResolved = ServerWireConverter.resolveBlockState(anchor3);
+        assertTrue(anchorResolved instanceof ServerWireConverter.BlockStateResolution.Resolved);
+        assertEquals(
+                3,
+                ((ServerWireConverter.BlockStateResolution.Resolved) anchorResolved).state().getValue(RespawnAnchorBlock.CHARGE)
+        );
+    }
+
+    @Test
+    void verifiesSignTextSanitizationPlainTextCheckAndStylePreservation() {
+        assertEquals("", VerifiedSignUpdateExecutor.sanitizeLine(null));
+        assertEquals("Hello World", VerifiedSignUpdateExecutor.sanitizeLine("§aHello §lWorld"));
+        assertEquals(
+                PrinterConstants.SIGN_MAX_LINE_LENGTH,
+                VerifiedSignUpdateExecutor.sanitizeLine("a".repeat(PrinterConstants.SIGN_MAX_LINE_LENGTH + 20)).length()
+        );
+
+        Style redStyle = Style.EMPTY.withColor(0xFF5555);
+        SignText styledPlain = new SignText(
+                new Component[]{
+                        Component.literal("old0").setStyle(redStyle),
+                        CommonComponents.EMPTY,
+                        Component.literal("old2"),
+                        CommonComponents.EMPTY
+                },
+                new Component[]{
+                        Component.literal("old0").setStyle(redStyle),
+                        CommonComponents.EMPTY,
+                        Component.literal("old2"),
+                        CommonComponents.EMPTY
+                },
+                DyeColor.BLACK,
+                false
+        );
+        assertTrue(VerifiedSignUpdateExecutor.hasEditablePlainText(styledPlain, false));
+        assertTrue(VerifiedSignUpdateExecutor.alreadyMatches(styledPlain, List.of("old0", "", "old2", ""), false));
+        assertFalse(VerifiedSignUpdateExecutor.alreadyMatches(styledPlain, List.of("new0", "", "old2", ""), false));
+
+        SignText nonPlain = styledPlain.setMessage(1, Component.translatable("block.minecraft.stone"));
+        assertFalse(VerifiedSignUpdateExecutor.hasEditablePlainText(nonPlain, false));
+
+        SignText updated = VerifiedSignUpdateExecutor.applyLines(
+                styledPlain,
+                List.of(
+                        FilteredText.passThrough("第一行"),
+                        FilteredText.passThrough("Line 2"),
+                        FilteredText.passThrough(""),
+                        FilteredText.passThrough("Line 4")
+                ),
+                false
+        );
+        assertEquals("第一行", updated.getMessage(0, false).getString());
+        assertEquals(redStyle, updated.getMessage(0, false).getStyle());
+        assertEquals("Line 2", updated.getMessage(1, false).getString());
+        assertEquals("", updated.getMessage(2, false).getString());
+        assertEquals("Line 4", updated.getMessage(3, false).getString());
+    }
+}

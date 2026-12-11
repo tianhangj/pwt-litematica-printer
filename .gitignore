@@ -1,0 +1,67 @@
+# Gradle
+.gradle/
+build/
+out/
+classes/
+gradle-app.setting
+
+# Java / JVM
+*.class
+*.jar
+!gradle/wrapper/gradle-wrapper.jar
+*.war
+*.ear
+hs_err_pid*
+hs_err_*.log
+replay_pid*
+replay_*.log
+*.hprof
+*.jfr
+
+# Fabric / Minecraft / Loom / Mixin
+run/
+logs/
+crash-reports/
+.fabric/
+.mixin.out/
+remappedSrc/
+*.log
+
+# IntelliJ IDEA
+.idea/
+*.iml
+*.ipr
+*.iws
+
+# Eclipse
+.settings/
+.classpath
+.project
+*.launch
+bin/
+
+# VS Code
+.vscode/
+
+# Editor temp files
+*.swp
+*.swo
+*~
+*.tmp
+*.bak
+
+# OS
+.DS_Store
+*.DS_Store
+.AppleDouble
+.LSOverride
+Thumbs.db
+ehthumbs.db
+Desktop.ini
+
+# Local-only project config & references
+AGENTS-local.md
+refs/
+local.properties
+.env
+.env.*

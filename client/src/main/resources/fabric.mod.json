@@ -1,0 +1,41 @@
+{
+	"schemaVersion": 1,
+	"id": "${mod_id}",
+	"version": "${version}",
+	"name": "${mod_name}",
+	"description": "Cross-version client for PWT Litematica Printer supporting 26.1.2 / 26.2 / 26.3 against a 26.1.2 companion server.",
+	"license": "${mod_license}",
+	"icon": "assets/pwt-litematica-printer/icon.png",
+	"environment": "client",
+	"entrypoints": {
+		"client": [
+			"pwt.litematica.printer.client.PwtPrinterClientMod"
+		],
+		"modmenu": [
+			"pwt.litematica.printer.client.compat.modmenu.PrinterModMenuApiImpl"
+		]
+	},
+	"mixins": [
+		{
+			"config": "pwt-litematica-printer.client.mixins.json",
+			"environment": "client"
+		}
+	],
+	"depends": {
+		"fabricloader": ">=${min_loader_version}",
+		"minecraft": "${minecraft_dependency}",
+		"java": ">=25",
+		"fabric-api": "*",
+		"malilib": "*",
+		"litematica": "*"
+	},
+	"suggests": {
+		"quickshulker": "*",
+		"modmenu": "*"
+	},
+	"custom": {
+		"modmenu": {
+			"parent": "${wrapper_mod_id}"
+		}
+	}
+}

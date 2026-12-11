@@ -1,0 +1,12 @@
+{
+	"schemaVersion": 1,
+	"id": "${common_mod_id}",
+	"version": "${version}",
+	"name": "PWT Litematica Printer Common",
+	"description": "Version-agnostic wire protocol and shared models for PWT Litematica Printer.",
+	"license": "${mod_license}",
+	"environment": "*",
+	"custom": {
+		"fabric-loom:generated": true
+	}
+}
