@@ -3,6 +3,7 @@ package pwt.litematica.printer.client.network;
 import net.minecraft.client.Minecraft;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import pwt.litematica.printer.client.compat.EasyPlaceServerProtocolHandler;
 import pwt.litematica.printer.client.mode.print.SignTextSyncPlanner;
 import pwt.litematica.printer.client.state.ClientPrinterStateEngine;
 import pwt.litematica.printer.common.PrinterConstants;
@@ -30,6 +31,9 @@ public final class ClientResponseDispatcher {
     }
 
     public static void onVerifiedPlace(Minecraft mc, VerifiedPlaceS2C resp) {
+        if (EasyPlaceServerProtocolHandler.get().onVerifiedPlace(mc, resp)) {
+            return;
+        }
         if (resp.status() == PlaceStatus.UNKNOWN_BLOCK) {
             LOGGER.debug("Server reported UNKNOWN_BLOCK for requestId={}", resp.requestId());
         }
@@ -45,6 +49,9 @@ public final class ClientResponseDispatcher {
     }
 
     public static void onSwapAndPlace(Minecraft mc, SwapAndPlaceS2C resp) {
+        if (EasyPlaceServerProtocolHandler.get().onSwapAndPlace(mc, resp)) {
+            return;
+        }
         ClientPrinterStateEngine.get().onSwapAndPlace(mc, resp);
     }
 

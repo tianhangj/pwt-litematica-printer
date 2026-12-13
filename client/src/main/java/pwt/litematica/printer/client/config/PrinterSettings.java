@@ -50,6 +50,7 @@ public final class PrinterSettings {
     private volatile double scanTimeBudgetMs = 2.5;
     private volatile int multiPlaceBatchSize = 32;
     private volatile boolean respectRenderLayer = true;
+    private volatile boolean easyPlaceUseServerProtocol = false;
     private volatile int toolMinRemainingDurability = 10;
 
     // Special placement & safety
@@ -167,6 +168,14 @@ public final class PrinterSettings {
 
     public void setRespectRenderLayer(boolean respectRenderLayer) {
         this.respectRenderLayer = respectRenderLayer;
+    }
+
+    public boolean easyPlaceUseServerProtocol() {
+        return easyPlaceUseServerProtocol;
+    }
+
+    public void setEasyPlaceUseServerProtocol(boolean easyPlaceUseServerProtocol) {
+        this.easyPlaceUseServerProtocol = easyPlaceUseServerProtocol;
     }
 
     public int toolMinRemainingDurability() {

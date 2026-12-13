@@ -5,8 +5,10 @@ import net.minecraft.client.gui.screens.Screen;
 import net.minecraft.client.input.KeyEvent;
 import net.minecraft.client.input.MouseButtonEvent;
 import net.minecraft.client.multiplayer.ClientLevel;
+import net.minecraft.client.player.LocalPlayer;
 import net.minecraft.core.BlockPos;
 import net.minecraft.network.chat.Component;
+import net.minecraft.world.InteractionHand;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.level.Level;
 import net.minecraft.world.level.block.Block;
@@ -91,4 +93,6 @@ public interface ClientPlatformAdapter {
     boolean isConfirmKey(@Nullable KeyEvent event);
 
     boolean isBackspaceKey(@Nullable KeyEvent event);
+
+    void swingHand(LocalPlayer player, InteractionHand hand);
 }

@@ -4,6 +4,7 @@ import net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientTickEvents;
 import net.fabricmc.fabric.api.client.networking.v1.ClientPlayConnectionEvents;
 import net.fabricmc.fabric.api.client.networking.v1.ClientPlayNetworking;
 import net.minecraft.client.Minecraft;
+import pwt.litematica.printer.client.compat.EasyPlaceServerProtocolHandler;
 import pwt.litematica.printer.client.mode.PrinterModeController;
 import pwt.litematica.printer.client.mode.print.SignTextSyncPlanner;
 import pwt.litematica.printer.client.state.ClientPrinterStateEngine;
@@ -35,6 +36,7 @@ public final class ClientNetworkHandler {
             ClientPrinterStateEngine.get().reset();
             MissingBlockTracker.get().clear();
             SignTextSyncPlanner.get().clear();
+            EasyPlaceServerProtocolHandler.get().clear();
             PrinterServerGuard.get().onJoinServer();
             if (Boolean.getBoolean(SMOKE_CHECK_GUARD_PROP)) {
                 smokeTicksRemaining = 40;
@@ -47,6 +49,7 @@ public final class ClientNetworkHandler {
             ClientPrinterStateEngine.get().reset();
             MissingBlockTracker.get().clear();
             SignTextSyncPlanner.get().clear();
+            EasyPlaceServerProtocolHandler.get().clear();
             PrinterServerGuard.get().onDisconnect();
         });
 
@@ -58,6 +61,7 @@ public final class ClientNetworkHandler {
                 }
             }
             ClientPrinterStateEngine.get().onClientTick(mc);
+            EasyPlaceServerProtocolHandler.get().onClientTick();
             MissingBlockTracker.get().onClientTick(mc);
             PrinterModeController.get().onClientTick(mc);
         });

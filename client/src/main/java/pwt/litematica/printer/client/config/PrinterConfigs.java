@@ -64,6 +64,11 @@ public final class PrinterConfigs implements IConfigHandler {
     public static final ConfigDouble SCAN_TIME_BUDGET_MS = dbl("scanTimeBudgetMs", 2.5, 0.5, 20.0, "scan_time_budget_ms");
     public static final ConfigInteger MULTI_PLACE_BATCH_SIZE = integer("multiPlaceBatchSize", 32, 1, PrinterConstants.MAX_BATCH_SIZE, "multi_place_batch_size");
     public static final ConfigBoolean RESPECT_RENDER_LAYER = bool("respectRenderLayer", true, "respect_render_layer");
+    public static final ConfigBoolean EASY_PLACE_USE_SERVER_PROTOCOL = bool(
+            "easyPlaceUseServerProtocol",
+            false,
+            "easy_place_use_server_protocol"
+    );
     public static final ConfigInteger TOOL_MIN_REMAINING_DURABILITY = integer("toolMinRemainingDurability", 10, 0, 1000, "tool_min_remaining_durability");
 
     public static final ImmutableList<IConfigBase> CORE_OPTIONS = ImmutableList.of(
@@ -73,6 +78,7 @@ public final class PrinterConfigs implements IConfigHandler {
             SCAN_TIME_BUDGET_MS,
             MULTI_PLACE_BATCH_SIZE,
             RESPECT_RENDER_LAYER,
+            EASY_PLACE_USE_SERVER_PROTOCOL,
             TOOL_MIN_REMAINING_DURABILITY
     );
 
@@ -502,6 +508,7 @@ public final class PrinterConfigs implements IConfigHandler {
         settings.setScanTimeBudgetMs(SCAN_TIME_BUDGET_MS.getDoubleValue());
         settings.setMultiPlaceBatchSize(MULTI_PLACE_BATCH_SIZE.getIntegerValue());
         settings.setRespectRenderLayer(RESPECT_RENDER_LAYER.getBooleanValue());
+        settings.setEasyPlaceUseServerProtocol(EASY_PLACE_USE_SERVER_PROTOCOL.getBooleanValue());
         settings.setToolMinRemainingDurability(TOOL_MIN_REMAINING_DURABILITY.getIntegerValue());
 
         // Queue & slots

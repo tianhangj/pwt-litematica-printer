@@ -101,6 +101,8 @@
   "pwt_printer.config.comment.multi_place_batch_size": "单个 VerifiedMultiPlace 包打包的最大坐标数（1..64）。",
   "pwt_printer.config.name.respect_render_layer": "遵循渲染层",
   "pwt_printer.config.comment.respect_render_layer": "将扫描与放置限制在投影当前渲染层范围内。",
+  "pwt_printer.config.name.easy_place_use_server_protocol": "投影轻松放置也使用服务端打印机协议",
+  "pwt_printer.config.comment.easy_place_use_server_protocol": "开启后，在已连接兼容伴生服务端时接管 Litematica 轻松放置，改用服务端打印机数据包进行放置（默认关闭，不依赖自动打印机总开关）。",
   "pwt_printer.config.name.tool_min_remaining_durability": "工具最低保留耐久",
   "pwt_printer.config.comment.tool_min_remaining_durability": "工具剩余耐久低于该值时自动停止使用或切换备用工具。",
 

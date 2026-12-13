@@ -14,11 +14,13 @@ import net.minecraft.client.gui.screens.Screen;
 import net.minecraft.client.input.KeyEvent;
 import net.minecraft.client.input.MouseButtonEvent;
 import net.minecraft.client.multiplayer.ClientLevel;
+import net.minecraft.client.player.LocalPlayer;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.component.DataComponents;
 import net.minecraft.network.chat.Component;
 import net.minecraft.tags.BlockTags;
 import net.minecraft.tags.ItemTags;
+import net.minecraft.world.InteractionHand;
 import net.minecraft.world.attribute.EnvironmentAttributes;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.level.Level;
@@ -349,6 +351,15 @@ public final class ClientPlatformAdapterImpl implements ClientPlatformAdapter {
     @Override
     public boolean isBackspaceKey(@Nullable KeyEvent event) {
         return event != null && event.key() == InputConstants.KEY_BACKSPACE;
+    }
+
+    @Override
+    public void swingHand(LocalPlayer player, InteractionHand hand) {
+        //#if MC >= 260300
+        //$$ player.swing(hand, net.minecraft.world.item.component.SwingAnimation.DEFAULT, true);
+        //#else
+        player.swing(hand);
+        //#endif
     }
 
     private static @Nullable ScanBox toScanBox(@Nullable Box box) {
