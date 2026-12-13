@@ -1,6 +1,7 @@
 package pwt.litematica.printer.common;
 
 import org.junit.jupiter.api.Test;
+import pwt.litematica.printer.common.logic.CandleCakeCatalog;
 import pwt.litematica.printer.common.logic.FloatingCandleColumnPolicy;
 import pwt.litematica.printer.common.logic.ScanBox;
 import pwt.litematica.printer.common.logic.StrippableBlocksCatalog;
@@ -69,5 +70,29 @@ class Phase4And5LogicTest {
         assertTrue(StrippableBlocksCatalog.isFlattenableToPath("minecraft:grass_block"));
         assertTrue(StrippableBlocksCatalog.isFlattenableToPath("minecraft:rooted_dirt"));
         assertFalse(StrippableBlocksCatalog.isFlattenableToPath("minecraft:stone"));
+
+        assertTrue(StrippableBlocksCatalog.isTillableToFarmland("minecraft:grass_block"));
+        assertTrue(StrippableBlocksCatalog.isTillableToFarmland("minecraft:dirt"));
+        assertTrue(StrippableBlocksCatalog.isTillableToFarmland("minecraft:dirt_path"));
+        assertTrue(StrippableBlocksCatalog.isTillableToFarmland("minecraft:coarse_dirt"));
+        assertTrue(StrippableBlocksCatalog.isTillableToFarmland("minecraft:rooted_dirt"));
+        assertFalse(StrippableBlocksCatalog.isTillableToFarmland("minecraft:podzol"));
+        assertFalse(StrippableBlocksCatalog.isTillableToFarmland("minecraft:mycelium"));
+        assertFalse(StrippableBlocksCatalog.isTillableToFarmland("minecraft:farmland"));
+        assertFalse(StrippableBlocksCatalog.isTillableToFarmland("minecraft:stone"));
+    }
+
+    @Test
+    void candleCakeCatalogMapsAllVanillaVariantsToCandleItems() {
+        assertEquals(17, CandleCakeCatalog.allCandleCakes().size());
+        assertEquals("minecraft:candle", CandleCakeCatalog.getCandleItemId("minecraft:candle_cake").orElseThrow());
+        assertEquals("minecraft:white_candle", CandleCakeCatalog.getCandleItemId("minecraft:white_candle_cake").orElseThrow());
+        assertEquals("minecraft:light_blue_candle", CandleCakeCatalog.getCandleItemId("minecraft:light_blue_candle_cake").orElseThrow());
+        assertEquals("minecraft:black_candle", CandleCakeCatalog.getCandleItemId("minecraft:black_candle_cake").orElseThrow());
+        assertEquals("custom:gold_candle", CandleCakeCatalog.getCandleItemId("custom:gold_candle_cake").orElseThrow());
+        assertTrue(CandleCakeCatalog.isCandleCakeBlockId("minecraft:red_candle_cake"));
+        assertFalse(CandleCakeCatalog.isCandleCakeBlockId("minecraft:cake"));
+        assertFalse(CandleCakeCatalog.isCandleCakeBlockId("minecraft:candle"));
+        assertFalse(CandleCakeCatalog.isCandleCakeBlockId("minecraft:stone"));
     }
 }

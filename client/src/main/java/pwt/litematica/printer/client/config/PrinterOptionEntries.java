@@ -182,7 +182,7 @@ public final class PrinterOptionEntries {
                     }
                 }
             }
-            return RENDER_LAYER;
+            return ENTIRE_SCHEMATIC;
         }
     }
 

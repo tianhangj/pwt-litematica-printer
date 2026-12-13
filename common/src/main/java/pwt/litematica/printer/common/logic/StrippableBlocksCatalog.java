@@ -5,9 +5,9 @@ import java.util.Optional;
 import java.util.Set;
 
 /**
- * Data-driven-safe vanilla 26.1.2 catalog for axe-strippable logs/woods/stems/hyphae/bamboo
- * and shovel-flattenable dirt-path blocks.
- * Avoids importing {@code AxeItem} or {@code ShovelItem}, which were removed in Minecraft 26.3.
+ * Data-driven-safe vanilla 26.1.2 catalog for axe-strippable logs/woods/stems/hyphae/bamboo,
+ * shovel-flattenable dirt-path blocks, and hoe-tillable farmland blocks.
+ * Avoids importing {@code AxeItem}, {@code ShovelItem}, or {@code HoeItem}, which were removed in Minecraft 26.3.
  */
 public final class StrippableBlocksCatalog {
     private static final Map<String, String> STRIPPABLES = Map.ofEntries(
@@ -45,6 +45,14 @@ public final class StrippableBlocksCatalog {
             "minecraft:rooted_dirt"
     );
 
+    private static final Set<String> TILLABLE_TO_FARMLAND = Set.of(
+            "minecraft:grass_block",
+            "minecraft:dirt",
+            "minecraft:dirt_path",
+            "minecraft:coarse_dirt",
+            "minecraft:rooted_dirt"
+    );
+
     private StrippableBlocksCatalog() {
     }
 
@@ -75,6 +83,10 @@ public final class StrippableBlocksCatalog {
 
     public static boolean isFlattenableToPath(String blockId) {
         return blockId != null && FLATTENABLE_TO_DIRT_PATH.contains(blockId);
+    }
+
+    public static boolean isTillableToFarmland(String blockId) {
+        return blockId != null && TILLABLE_TO_FARMLAND.contains(blockId);
     }
 
     public static Map<String, String> allStrippables() {

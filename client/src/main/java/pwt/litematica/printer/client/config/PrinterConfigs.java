@@ -102,7 +102,7 @@ public final class PrinterConfigs implements IConfigHandler {
     // ==================== Print & Special Placement ====================
     public static final ConfigBoolean FLOATING_CANDLES_ENABLED = bool("floatingCandlesEnabled", false, "floating_candles_enabled");
     public static final ConfigString FLOATING_CANDLE_TEMP_BLOCK = str("floatingCandleTempBlock", "minecraft:slime_block", "floating_candle_temp_block");
-    public static final ConfigOptionList FLOATING_CANDLE_SCAN_SCOPE = optionList("floatingCandleScanScope", PrinterOptionEntries.FloatingCandleScopeEntry.RENDER_LAYER, "floating_candle_scan_scope");
+    public static final ConfigOptionList FLOATING_CANDLE_SCAN_SCOPE = optionList("floatingCandleScanScope", PrinterOptionEntries.FloatingCandleScopeEntry.ENTIRE_SCHEMATIC, "floating_candle_scan_scope");
     public static final ConfigBoolean EMPTY_SHULKER_BOX_ONLY = bool("emptyShulkerBoxOnly", true, "empty_shulker_box_only");
     public static final ConfigBoolean PLACE_WATER_WITH_BUCKET = bool("placeWaterWithBucket", false, "place_water_with_bucket");
     public static final ConfigBoolean PLACE_LAVA_WITH_BUCKET = bool("placeLavaWithBucket", false, "place_lava_with_bucket");
@@ -128,6 +128,7 @@ public final class PrinterConfigs implements IConfigHandler {
     public static final ConfigBoolean AUTO_IGNITE = bool("autoIgnite", false, "auto_ignite");
     public static final ConfigBoolean AUTO_STRIP_LOGS = bool("autoStripLogs", false, "auto_strip_logs");
     public static final ConfigBoolean AUTO_PATH_SHOVEL_TOP = bool("autoPathShovelTop", false, "auto_path_shovel_top");
+    public static final ConfigBoolean AUTO_TILL_FARMLAND = bool("autoTillFarmland", false, "auto_till_farmland");
     public static final ConfigBoolean AUTO_CARVE_PUMPKIN = bool("autoCarvePumpkin", false, "auto_carve_pumpkin");
     public static final ConfigBoolean AUTO_BONEMEAL_CROPS = bool("autoBonemealCrops", false, "auto_bonemeal_crops");
     public static final ConfigBoolean AUTO_CHARGE_RESPAWN_ANCHOR = bool("autoChargeRespawnAnchor", false, "auto_charge_respawn_anchor");
@@ -146,6 +147,7 @@ public final class PrinterConfigs implements IConfigHandler {
             AUTO_IGNITE,
             AUTO_STRIP_LOGS,
             AUTO_PATH_SHOVEL_TOP,
+            AUTO_TILL_FARMLAND,
             AUTO_CARVE_PUMPKIN,
             AUTO_BONEMEAL_CROPS,
             AUTO_CHARGE_RESPAWN_ANCHOR,
@@ -162,11 +164,7 @@ public final class PrinterConfigs implements IConfigHandler {
     // ==================== Mode-Specific ====================
     public static final ConfigBoolean FLUID_INCLUDE_FLOWING = bool("fluidIncludeFlowing", false, "fluid_include_flowing");
     public static final ConfigStringList FLUID_REPLACEMENT_BLOCKS = strList("fluidReplacementBlocks", ImmutableList.of(
-            "minecraft:sponge",
-            "minecraft:slime_block",
-            "minecraft:sand",
-            "minecraft:dirt",
-            "minecraft:netherrack"
+            "minecraft:sand"
     ), "fluid_replacement_blocks");
     public static final ConfigOptionList FILL_SOURCE_MODE = optionList("fillSourceMode", PrinterOptionEntries.FillSourceEntry.HELD_ITEM, "fill_source_mode");
     public static final ConfigStringList FILL_BLOCKS = strList("fillBlocks", ImmutableList.of(), "fill_blocks");
@@ -232,7 +230,7 @@ public final class PrinterConfigs implements IConfigHandler {
     );
 
     // ==================== Hotkeys ====================
-    public static final ConfigHotkey OPEN_CONFIG_GUI = hotkey("openConfigGui", "P,C", "open_config_gui");
+    public static final ConfigHotkey OPEN_CONFIG_GUI = hotkey("openConfigGui", "Z,Y", "open_config_gui");
     public static final ConfigHotkey CLOSE_ALL_MODES = hotkey("closeAllModes", "", "close_all_modes");
     public static final ConfigHotkey CYCLE_MODE = hotkey("cycleMode", "", "cycle_mode");
     public static final ConfigHotkey CLEAR_MISSING_BLOCKS = hotkey("clearMissingBlocks", "", "clear_missing_blocks");
@@ -531,6 +529,7 @@ public final class PrinterConfigs implements IConfigHandler {
         settings.setAutoIgnite(AUTO_IGNITE.getBooleanValue());
         settings.setAutoStripLogs(AUTO_STRIP_LOGS.getBooleanValue());
         settings.setAutoPathShovelTop(AUTO_PATH_SHOVEL_TOP.getBooleanValue());
+        settings.setAutoTillFarmland(AUTO_TILL_FARMLAND.getBooleanValue());
         settings.setAutoCarvePumpkin(AUTO_CARVE_PUMPKIN.getBooleanValue());
         settings.setAutoBonemealCrops(AUTO_BONEMEAL_CROPS.getBooleanValue());
         settings.setAutoChargeRespawnAnchor(AUTO_CHARGE_RESPAWN_ANCHOR.getBooleanValue());

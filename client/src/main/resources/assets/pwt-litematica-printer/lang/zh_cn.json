@@ -146,6 +146,8 @@
   "pwt_printer.config.comment.auto_strip_logs": "使用斧头对原木/木头/菌柄/竹块去皮以匹配投影（默认关闭）。",
   "pwt_printer.config.name.auto_path_shovel_top": "自动铲顶（草径）",
   "pwt_printer.config.comment.auto_path_shovel_top": "使用锹将草方块/泥土类铲平为草径（默认关闭）。",
+  "pwt_printer.config.name.auto_till_farmland": "自动锄地",
+  "pwt_printer.config.comment.auto_till_farmland": "使用锄将草方块/泥土/草径/砂土/缠根泥土转化为耕地（默认关闭）。",
   "pwt_printer.config.name.auto_carve_pumpkin": "自动去籽（南瓜）",
   "pwt_printer.config.comment.auto_carve_pumpkin": "使用剪刀将普通南瓜雕刻为雕刻南瓜（默认关闭）。",
   "pwt_printer.config.name.auto_bonemeal_crops": "自动催熟（作物）",

@@ -11,6 +11,7 @@ import net.minecraft.world.level.Level;
 import net.minecraft.world.level.block.BedBlock;
 import net.minecraft.world.level.block.Block;
 import net.minecraft.world.level.block.Blocks;
+import net.minecraft.world.level.block.CandleCakeBlock;
 import net.minecraft.world.level.block.DoorBlock;
 import net.minecraft.world.level.block.DoublePlantBlock;
 import net.minecraft.world.level.block.ShulkerBoxBlock;
@@ -228,7 +229,13 @@ public final class PrintModeHandler implements ModeHandler {
 
             Block placementBlock = targetBlock;
             BlockState placementState = schemState;
-            if (settings.interactDeadCoralWithLive() && DEAD_CORAL_TO_LIVE.containsKey(targetBlock)) {
+            if (targetBlock instanceof CandleCakeBlock) {
+                if (!compat.isBlockSupported(Blocks.CAKE)) {
+                    return true;
+                }
+                placementBlock = Blocks.CAKE;
+                placementState = Blocks.CAKE.defaultBlockState();
+            } else if (settings.interactDeadCoralWithLive() && DEAD_CORAL_TO_LIVE.containsKey(targetBlock)) {
                 Block liveBlock = DEAD_CORAL_TO_LIVE.get(targetBlock);
                 if (liveBlock != null && compat.isBlockSupported(liveBlock)) {
                     placementBlock = liveBlock;

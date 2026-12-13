@@ -58,9 +58,13 @@ public interface ClientPlatformAdapter {
 
     boolean isFlattenableToPath(Block block);
 
+    boolean isTillableToFarmland(Block block);
+
     boolean isAxe(ItemStack stack);
 
     boolean isShovel(ItemStack stack);
+
+    boolean isHoe(ItemStack stack);
 
     boolean isPickaxe(ItemStack stack);
 

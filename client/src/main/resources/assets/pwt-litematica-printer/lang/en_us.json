@@ -146,6 +146,8 @@
   "pwt_printer.config.comment.auto_strip_logs": "Strips logs/stems/bamboo blocks with an axe to match stripped schematic blocks.",
   "pwt_printer.config.name.auto_path_shovel_top": "Auto Shovel Path",
   "pwt_printer.config.comment.auto_path_shovel_top": "Flattens grass/dirt variants with a shovel to match dirt_path.",
+  "pwt_printer.config.name.auto_till_farmland": "Auto Till Farmland",
+  "pwt_printer.config.comment.auto_till_farmland": "Uses a hoe to till grass/dirt/dirt path/coarse dirt/rooted dirt into farmland.",
   "pwt_printer.config.name.auto_carve_pumpkin": "Auto Carve Pumpkin",
   "pwt_printer.config.comment.auto_carve_pumpkin": "Carves pumpkins with shears to match carved_pumpkin.",
   "pwt_printer.config.name.auto_bonemeal_crops": "Auto Bonemeal Crops",

@@ -10,8 +10,9 @@ import net.minecraft.world.level.block.AbstractCandleBlock;
 import net.minecraft.world.level.block.Block;
 import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.level.block.BonemealableBlock;
+import net.minecraft.world.level.block.CakeBlock;
 import net.minecraft.world.level.block.CampfireBlock;
-import net.minecraft.world.level.block.CandleBlock;
+import net.minecraft.world.level.block.CandleCakeBlock;
 import net.minecraft.world.level.block.CarvedPumpkinBlock;
 import net.minecraft.world.level.block.ComparatorBlock;
 import net.minecraft.world.level.block.ComposterBlock;
@@ -32,13 +33,17 @@ import net.minecraft.world.level.portal.PortalShape;
 import org.jetbrains.annotations.Nullable;
 import pwt.litematica.printer.client.config.PrinterSettings;
 import pwt.litematica.printer.client.mode.ToolEvaluator;
+import pwt.litematica.printer.client.network.PrinterServerGuard;
 import pwt.litematica.printer.client.platform.ClientPlatformAdapter;
 import pwt.litematica.printer.client.queue.PendingAction;
 import pwt.litematica.printer.client.scheduler.ItemPredicates;
 import pwt.litematica.printer.client.state.ClientPrinterStateEngine;
 import pwt.litematica.printer.client.state.ClientWireConverter;
 import pwt.litematica.printer.client.state.InventorySnapshot;
+import pwt.litematica.printer.client.state.MissingBlockTracker;
 import pwt.litematica.printer.common.PrinterConstants;
+import pwt.litematica.printer.common.logic.CandleCakeCatalog;
+import pwt.litematica.printer.common.logic.MissingItemTrackerCore;
 import pwt.litematica.printer.common.wire.WireBlockPos;
 import pwt.litematica.printer.common.wire.WireBlockState;
 import pwt.litematica.printer.common.wire.WireDirection;
@@ -49,8 +54,9 @@ import java.util.Optional;
 import java.util.function.Predicate;
 
 /**
- * Automated block/item interactions for Print mode (all disabled by default in {@link PrinterSettings}),
- * routed through {@code VerifiedInteract} with {@link ExplosionSafetyGuard}.
+ * Automated block/item interactions for Print mode (optional interactions default to {@code false} in
+ * {@link PrinterSettings}, while candle-on-cake insertion is always enabled), routed through
+ * {@code VerifiedInteract} with {@link ExplosionSafetyGuard}.
  */
 public final class AutoInteractPlanner {
     private AutoInteractPlanner() {
@@ -71,6 +77,9 @@ public final class AutoInteractPlanner {
             return false;
         }
 
+        if (tryPlaceCandleOnCake(mc, level, player, pos, worldState, schemState, engine)) {
+            return true;
+        }
         if (settings.cauldronFill() && tryCauldronInteract(mc, level, pos, worldState, schemState, engine)) {
             return true;
         }
@@ -84,6 +93,9 @@ public final class AutoInteractPlanner {
             return true;
         }
         if (settings.autoPathShovelTop() && tryFlattenDirtPath(mc, level, player, pos, worldState, schemState, engine)) {
+            return true;
+        }
+        if (settings.autoTillFarmland() && tryTillFarmland(mc, level, player, pos, worldState, schemState, engine)) {
             return true;
         }
         if (settings.autoCarvePumpkin() && tryCarvePumpkin(mc, level, player, pos, worldState, schemState, engine)) {
@@ -201,7 +213,7 @@ public final class AutoInteractPlanner {
             }
             return false;
         }
-        if ((worldState.getBlock() instanceof CandleBlock || worldState.getBlock() instanceof CampfireBlock)
+        if ((worldState.getBlock() instanceof AbstractCandleBlock || worldState.getBlock() instanceof CampfireBlock)
                 && worldState.is(schemState.getBlock())
                 && worldState.hasProperty(AbstractCandleBlock.LIT)
                 && !worldState.getValue(AbstractCandleBlock.LIT)
@@ -240,6 +252,55 @@ public final class AutoInteractPlanner {
                 (byte) 0, PendingAction.ExpectedInteractEffect.DAMAGE_ONE, axe.durabilityPredicate(), engine);
     }
 
+    private static boolean tryPlaceCandleOnCake(
+            Minecraft mc,
+            ClientLevel level,
+            LocalPlayer player,
+            BlockPos pos,
+            BlockState worldState,
+            BlockState schemState,
+            ClientPrinterStateEngine engine
+    ) {
+        if (!worldState.is(Blocks.CAKE)
+                || worldState.getValue(CakeBlock.BITES) != 0
+                || !(schemState.getBlock() instanceof CandleCakeBlock)) {
+            return false;
+        }
+        if (player.isSecondaryUseActive()) {
+            return false;
+        }
+        String schemBlockId = ClientWireConverter.getBlockId(schemState.getBlock());
+        Optional<String> candleItemOpt = CandleCakeCatalog.getCandleItemId(schemBlockId);
+        if (candleItemOpt.isEmpty()) {
+            return false;
+        }
+        String candleItemId = candleItemOpt.get();
+        if (!PrinterServerGuard.get().compatFilter().isItemSupportedById(candleItemId)) {
+            return false;
+        }
+        InventorySnapshot optimistic = engine.optimisticSnapshot();
+        if (!hasItemAvailable(optimistic, candleItemId)) {
+            if (!player.hasInfiniteMaterials() && MissingBlockTracker.get().isWithinReach(player, pos)) {
+                MissingBlockTracker.get().recordMissingFromOptimistic(
+                        candleItemId, MissingItemTrackerCore.RequirementKind.ANY, optimistic
+                );
+            }
+            return false;
+        }
+        return sendInteract(
+                mc,
+                level,
+                pos,
+                worldState,
+                WireDirection.UP,
+                candleItemId,
+                (byte) 0,
+                PendingAction.ExpectedInteractEffect.CONSUME_ONE,
+                ItemPredicates.ANY_NON_EMPTY,
+                engine
+        );
+    }
+
     private static boolean tryFlattenDirtPath(
             Minecraft mc,
             ClientLevel level,
@@ -263,6 +324,31 @@ public final class AutoInteractPlanner {
         }
         return sendInteract(mc, level, pos, worldState, WireDirection.UP, shovel.itemId(),
                 (byte) 0, PendingAction.ExpectedInteractEffect.DAMAGE_ONE, shovel.durabilityPredicate(), engine);
+    }
+
+    private static boolean tryTillFarmland(
+            Minecraft mc,
+            ClientLevel level,
+            LocalPlayer player,
+            BlockPos pos,
+            BlockState worldState,
+            BlockState schemState,
+            ClientPrinterStateEngine engine
+    ) {
+        ClientPlatformAdapter platform = ClientPlatformAdapter.get();
+        if (!schemState.is(Blocks.FARMLAND)
+                || !platform.isTillableToFarmland(worldState.getBlock())
+                || !level.getBlockState(pos.above()).isAir()) {
+            return false;
+        }
+        ToolEvaluator.ToolCandidate hoe = ToolEvaluator.findMatchingTool(
+                player, engine.optimisticSnapshot(), engine.printerHotbarSlot(), platform::isHoe
+        );
+        if (hoe == null) {
+            return false;
+        }
+        return sendInteract(mc, level, pos, worldState, WireDirection.UP, hoe.itemId(),
+                (byte) 0, PendingAction.ExpectedInteractEffect.DAMAGE_ONE, hoe.durabilityPredicate(), engine);
     }
 
     private static boolean tryCarvePumpkin(
@@ -383,9 +469,9 @@ public final class AutoInteractPlanner {
             }
         }
         if (settings.interactExtinguishCandle()) {
-            if (block instanceof CandleBlock
-                    && worldState.getValue(CandleBlock.LIT)
-                    && !schemState.getValue(CandleBlock.LIT)) {
+            if (block instanceof AbstractCandleBlock
+                    && worldState.getValue(AbstractCandleBlock.LIT)
+                    && !schemState.getValue(AbstractCandleBlock.LIT)) {
                 return sendEmptyHandToggle(mc, level, pos, worldState, engine);
             }
             if (block instanceof CampfireBlock
@@ -502,6 +588,16 @@ public final class AutoInteractPlanner {
             }
         }
         return null;
+    }
+
+    private static boolean hasItemAvailable(InventorySnapshot snapshot, String itemId) {
+        for (InventorySnapshot.SlotEntry entry : snapshot.allEntries()) {
+            WireItemStack stack = entry.stack();
+            if (!stack.empty() && itemId.equals(stack.itemId())) {
+                return true;
+            }
+        }
+        return false;
     }
 
     private static @Nullable String findFirstCompostableItemId(LocalPlayer player, InventorySnapshot snapshot) {

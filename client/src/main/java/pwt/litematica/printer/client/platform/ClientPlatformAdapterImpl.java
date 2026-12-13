@@ -234,6 +234,11 @@ public final class ClientPlatformAdapterImpl implements ClientPlatformAdapter {
     }
 
     @Override
+    public boolean isTillableToFarmland(Block block) {
+        return StrippableBlocksCatalog.isTillableToFarmland(ClientWireConverter.getBlockId(block));
+    }
+
+    @Override
     public boolean isAxe(ItemStack stack) {
         return !stack.isEmpty() && stack.is(ItemTags.AXES);
     }
@@ -241,6 +246,11 @@ public final class ClientPlatformAdapterImpl implements ClientPlatformAdapter {
     @Override
     public boolean isShovel(ItemStack stack) {
         return !stack.isEmpty() && stack.is(ItemTags.SHOVELS);
+    }
+
+    @Override
+    public boolean isHoe(ItemStack stack) {
+        return !stack.isEmpty() && stack.is(ItemTags.HOES);
     }
 
     @Override

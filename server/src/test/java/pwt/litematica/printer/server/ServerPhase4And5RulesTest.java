@@ -12,9 +12,14 @@ import net.minecraft.network.chat.Style;
 import net.minecraft.server.Bootstrap;
 import net.minecraft.server.network.FilteredText;
 import net.minecraft.world.item.DyeColor;
+import net.minecraft.world.item.Item;
+import net.minecraft.world.item.Items;
 import net.minecraft.world.level.EmptyBlockGetter;
 import net.minecraft.world.level.block.Block;
 import net.minecraft.world.level.block.Blocks;
+import net.minecraft.world.level.block.CakeBlock;
+import net.minecraft.world.level.block.CandleBlock;
+import net.minecraft.world.level.block.CandleCakeBlock;
 import net.minecraft.world.level.block.CarvedPumpkinBlock;
 import net.minecraft.world.level.block.FallingBlock;
 import net.minecraft.world.level.block.LayeredCauldronBlock;
@@ -27,7 +32,9 @@ import net.minecraft.world.level.block.state.BlockState;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
 import pwt.litematica.printer.common.PrinterConstants;
+import pwt.litematica.printer.common.logic.CandleCakeCatalog;
 import pwt.litematica.printer.common.wire.WireBlockState;
+import pwt.litematica.printer.server.executor.BlockStateSanitizer;
 import pwt.litematica.printer.server.executor.VerifiedSignUpdateExecutor;
 import pwt.litematica.printer.server.protocol.ServerWireConverter;
 
@@ -166,5 +173,25 @@ class ServerPhase4And5RulesTest {
         assertEquals("Line 2", updated.getMessage(1, false).getString());
         assertEquals("", updated.getMessage(2, false).getString());
         assertEquals("Line 4", updated.getMessage(3, false).getString());
+    }
+
+    @Test
+    void verifiesCandleCakeCatalogAndCakePlacementSanitization() {
+        int candleCakeCount = 0;
+        for (Block block : BuiltInRegistries.BLOCK) {
+            if (block instanceof CandleCakeBlock) {
+                candleCakeCount++;
+                String blockId = BuiltInRegistries.BLOCK.getKey(block).toString();
+                String candleItemId = CandleCakeCatalog.getCandleItemId(blockId).orElseThrow();
+                Item candleItem = ServerWireConverter.resolveItem(candleItemId).orElseThrow();
+                assertTrue(Block.byItem(candleItem) instanceof CandleBlock);
+            }
+        }
+        assertEquals(17, candleCakeCount);
+
+        assertTrue(BlockStateSanitizer.isValidItemForBlock(Items.CAKE, Blocks.CAKE));
+        var cakeSanitize = BlockStateSanitizer.sanitizeForPlacement(null, null, Blocks.CAKE.defaultBlockState());
+        assertTrue(cakeSanitize.valid());
+        assertEquals(0, cakeSanitize.sanitizedState().getValue(CakeBlock.BITES));
     }
 }

@@ -55,7 +55,7 @@ public final class PrinterSettings {
     // Special placement & safety
     private volatile boolean floatingCandlesEnabled = false;
     private volatile String floatingCandleTempBlockId = "minecraft:slime_block";
-    private volatile FloatingCandleScanScope floatingCandleScanScope = FloatingCandleScanScope.RENDER_LAYER;
+    private volatile FloatingCandleScanScope floatingCandleScanScope = FloatingCandleScanScope.ENTIRE_SCHEMATIC;
     private volatile boolean emptyShulkerBoxOnly = true;
     private volatile boolean placeWaterWithBucket = false;
     private volatile boolean placeLavaWithBucket = false;
@@ -69,6 +69,7 @@ public final class PrinterSettings {
     private volatile boolean autoIgnite = false;
     private volatile boolean autoStripLogs = false;
     private volatile boolean autoPathShovelTop = false;
+    private volatile boolean autoTillFarmland = false;
     private volatile boolean autoCarvePumpkin = false;
     private volatile boolean autoBonemealCrops = false;
     private volatile boolean autoChargeRespawnAnchor = false;
@@ -84,11 +85,7 @@ public final class PrinterSettings {
     // Fluid mode
     private volatile boolean fluidIncludeFlowing = false;
     private final List<String> fluidReplacementBlockIds = new ArrayList<>(List.of(
-            "minecraft:sponge",
-            "minecraft:slime_block",
-            "minecraft:sand",
-            "minecraft:dirt",
-            "minecraft:netherrack"
+            "minecraft:sand"
     ));
 
     // Fill mode
@@ -203,7 +200,7 @@ public final class PrinterSettings {
     }
 
     public void setFloatingCandleScanScope(FloatingCandleScanScope scope) {
-        this.floatingCandleScanScope = scope == null ? FloatingCandleScanScope.RENDER_LAYER : scope;
+        this.floatingCandleScanScope = scope == null ? FloatingCandleScanScope.ENTIRE_SCHEMATIC : scope;
     }
 
     public boolean emptyShulkerBoxOnly() {
@@ -292,6 +289,14 @@ public final class PrinterSettings {
 
     public void setAutoPathShovelTop(boolean autoPathShovelTop) {
         this.autoPathShovelTop = autoPathShovelTop;
+    }
+
+    public boolean autoTillFarmland() {
+        return autoTillFarmland;
+    }
+
+    public void setAutoTillFarmland(boolean autoTillFarmland) {
+        this.autoTillFarmland = autoTillFarmland;
     }
 
     public boolean autoCarvePumpkin() {
