@@ -50,6 +50,18 @@ public final class MultiItemStackingHelper {
     private MultiItemStackingHelper() {
     }
 
+    public static boolean isMultiItemBlock(Block block) {
+        return block instanceof CandleBlock
+                || block instanceof SeaPickleBlock
+                || block instanceof TurtleEggBlock
+                || block instanceof SlabBlock
+                || block instanceof FlowerBedBlock
+                || block instanceof LeafLitterBlock
+                || block instanceof SnowLayerBlock
+                || block instanceof MultifaceBlock
+                || block instanceof VineBlock;
+    }
+
     public static StackingPlan compute(BlockState currentState, BlockState sanitizedTarget) {
         Block block = sanitizedTarget.getBlock();
         boolean sameBlock = currentState.is(block);

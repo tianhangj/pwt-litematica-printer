@@ -185,27 +185,11 @@ public final class VerifiedPlaceExecutor {
             return PlaceStatus.ITEM_MISMATCH;
         }
 
-        BlockStateSanitizer.SanitizeResult sanitizeResult = BlockStateSanitizer.sanitizeForPlacement(level, pos, requestedState);
-        if (!sanitizeResult.valid() || sanitizeResult.sanitizedState() == null) {
-            return sanitizeResult.failStatus() != null ? sanitizeResult.failStatus() : PlaceStatus.INVALID_STATE;
-        }
-        BlockState sanitizedTarget = sanitizeResult.sanitizedState();
-
+        InteractionHand hand = useOffhand ? InteractionHand.OFF_HAND : InteractionHand.MAIN_HAND;
         BlockState currentState = level.getBlockState(pos);
-        MultiItemStackingHelper.StackingPlan plan = MultiItemStackingHelper.compute(currentState, sanitizedTarget);
-        if (!plan.valid()) {
-            return plan.failStatus();
-        }
-        BlockState finalState = plan.finalState();
-
-        if (!player.hasInfiniteMaterials() && heldStack.getCount() < plan.delta()) {
-            return PlaceStatus.INSUFFICIENT_ITEMS;
-        }
-
-        BlockPlaceContext placeContext = createSyntheticContext(
-                level, player, heldStack, pos, useOffhand ? InteractionHand.OFF_HAND : InteractionHand.MAIN_HAND
-        );
-        if (!plan.replacingSameBlock()) {
+        BlockPlaceContext placeContext = createSyntheticContext(level, player, heldStack, pos, hand);
+        boolean stackableSameBlock = currentState.is(targetBlock) && MultiItemStackingHelper.isMultiItemBlock(targetBlock);
+        if (!stackableSameBlock) {
             if (!currentState.canBeReplaced(placeContext)) {
                 return PlaceStatus.NOT_REPLACEABLE;
             }
@@ -214,6 +198,25 @@ public final class VerifiedPlaceExecutor {
                     return PlaceStatus.CANNOT_SURVIVE;
                 }
             }
+        }
+
+        BlockStateSanitizer.SanitizeResult sanitizeResult = BlockStateSanitizer.resolveForPlacement(
+                level, player, hand, heldStack, pos, currentState, requestedState
+        );
+        if (!sanitizeResult.valid() || sanitizeResult.sanitizedState() == null) {
+            return sanitizeResult.failStatus() != null ? sanitizeResult.failStatus() : PlaceStatus.INVALID_STATE;
+        }
+        BlockState sanitizedTarget = sanitizeResult.sanitizedState();
+
+        MultiItemStackingHelper.StackingPlan plan = MultiItemStackingHelper.compute(currentState, sanitizedTarget);
+        if (!plan.valid()) {
+            return plan.failStatus();
+        }
+        BlockState finalState = plan.finalState();
+        Block finalBlock = finalState.getBlock();
+
+        if (!player.hasInfiniteMaterials() && heldStack.getCount() < plan.delta()) {
+            return PlaceStatus.INSUFFICIENT_ITEMS;
         }
 
         PlaceStatus survivalAndPairStatus = checkSurvivalAndMultiBlockSpace(
@@ -229,12 +232,12 @@ public final class VerifiedPlaceExecutor {
         if (!level.isUnobstructed(finalState, pos, collisionContext)) {
             return PlaceStatus.OBSTRUCTED;
         }
-        if (targetBlock instanceof BedBlock) {
+        if (finalBlock instanceof BedBlock) {
             BlockPos headPos = pos.relative(finalState.getValue(BedBlock.FACING));
             if (!level.isUnobstructed(finalState.setValue(BedBlock.PART, BedPart.HEAD), headPos, collisionContext)) {
                 return PlaceStatus.OBSTRUCTED;
             }
-        } else if (targetBlock instanceof DoorBlock) {
+        } else if (finalBlock instanceof DoorBlock) {
             if (!level.isUnobstructed(finalState.setValue(DoorBlock.HALF, DoubleBlockHalf.UPPER), pos.above(), collisionContext)) {
                 return PlaceStatus.OBSTRUCTED;
             }
@@ -246,14 +249,14 @@ public final class VerifiedPlaceExecutor {
         }
 
         BlockState placedState = level.getBlockState(pos);
-        if (placedState.is(targetBlock)) {
+        if (placedState.is(finalBlock)) {
             BlockItem.updateCustomBlockEntityTag(level, player, pos, heldStack);
             BlockEntity be = level.getBlockEntity(pos);
             if (be != null) {
                 be.applyComponentsFromItemStack(heldStack);
                 be.setChanged();
             }
-            if (!(targetBlock instanceof BedBlock) && !(targetBlock instanceof DoorBlock) && !(targetBlock instanceof DoublePlantBlock)) {
+            if (!(finalBlock instanceof BedBlock) && !(finalBlock instanceof DoorBlock) && !(finalBlock instanceof DoublePlantBlock)) {
                 placedState.getBlock().setPlacedBy(level, pos, placedState, player, heldStack);
             }
             CriteriaTriggers.PLACED_BLOCK.trigger(player, pos, heldStack);

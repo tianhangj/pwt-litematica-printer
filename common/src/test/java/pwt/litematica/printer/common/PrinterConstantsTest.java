@@ -16,7 +16,7 @@ class PrinterConstantsTest {
                 PrinterConstants.MAX_BATCH_SIZE
         );
 
-        assertEquals(3, info.protocolVersion());
+        assertEquals(4, info.protocolVersion());
         assertEquals("26.1.2", info.serverMcVersion());
         assertEquals(4790, info.serverDataVersion());
         assertEquals(64, info.maxBatchSize());
