@@ -19,6 +19,45 @@ jobs:
         with:
           java-version: '25'
           distribution: 'microsoft'
+      - name: setup gradle
+        uses: gradle/actions/setup-gradle@v6
+      - name: configure maven central mirror for CI
+        run: |
+          init_dir="${GRADLE_USER_HOME:-$HOME/.gradle}/init.d"
+          mkdir -p "$init_dir"
+          cat <<'EOF' > "$init_dir/ci-maven-central-mirror.init.gradle.kts"
+          import org.gradle.api.artifacts.dsl.RepositoryHandler
+
+          val googleCentralMirror = "https://maven-central.storage-download.googleapis.com/maven2/"
+
+          fun RepositoryHandler.prependGoogleMavenCentralMirror() {
+              val mirror = maven {
+                  name = "GoogleMavenCentralMirror"
+                  url = uri(googleCentralMirror)
+                  content {
+                      excludeGroupByRegex("net\\.fabricmc(\\..+)?")
+                      excludeGroupByRegex("com\\.github\\..+")
+                      excludeGroupByRegex("fi\\.dy\\.masa(\\..+)?")
+                      excludeGroup("net.kyrptonaught")
+                      excludeGroup("me.fallenbreath")
+                      excludeGroup("maven.modrinth")
+                      excludeGroup("com.terraformersmc")
+                  }
+              }
+              remove(mirror)
+              addFirst(mirror)
+          }
+
+          beforeSettings {
+              pluginManagement.repositories.prependGoogleMavenCentralMirror()
+              dependencyResolutionManagement.repositories.prependGoogleMavenCentralMirror()
+          }
+
+          beforeProject {
+              buildscript.repositories.prependGoogleMavenCentralMirror()
+              repositories.prependGoogleMavenCentralMirror()
+          }
+          EOF
       - name: make gradle wrapper executable
         run: chmod +x ./gradlew
       - name: build
