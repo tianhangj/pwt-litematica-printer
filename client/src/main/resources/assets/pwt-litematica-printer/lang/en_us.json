@@ -75,6 +75,9 @@
   "pwt_printer.message.invalid_candle_temp_block": "[PWT Printer] Non-compliant floating candle temp block %s (%s); will warn and skip at runtime.",
   "pwt_printer.message.missing_blocks_cleared": "[PWT Printer] Cleared missing blocks list.",
   "pwt_printer.message.missing_blocks_already_empty": "[PWT Printer] Missing blocks list is already empty.",
+  "pwt_printer.message.player_head_given_name": "[PWT Printer] Received player head for %s.",
+  "pwt_printer.message.player_head_given_texture": "[PWT Printer] Received textured player head.",
+  "pwt_printer.message.player_head_failed": "[PWT Printer] Failed to obtain player head: %s",
 
   "pwt_printer.hud.state_on": "ON",
   "pwt_printer.hud.state_off": "OFF",
@@ -105,6 +108,8 @@
   "pwt_printer.config.comment.respect_render_layer": "Restrict scanning and execution to Litematica's active render layer.",
   "pwt_printer.config.name.easy_place_use_server_protocol": "Easy Place Uses Server Printer Protocol",
   "pwt_printer.config.comment.easy_place_use_server_protocol": "When enabled on a compatible companion server, takes over Litematica Easy Place to place blocks via server printer protocol packets (off by default; works even when auto-printer is disabled).",
+  "pwt_printer.config.name.ctrl_middle_click_player_head": "Ctrl+Middle-Click Player Head",
+  "pwt_printer.config.comment.ctrl_middle_click_player_head": "When enabled on a compatible companion server, Ctrl+Middle-Clicking a player, world player head, or schematic player head requests the matching player head from the server (enabled by default).",
   "pwt_printer.config.name.tool_min_remaining_durability": "Min Tool Durability",
   "pwt_printer.config.comment.tool_min_remaining_durability": "Minimum remaining durability preserved before switching or stopping tool usage.",
 

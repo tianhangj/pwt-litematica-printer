@@ -6,6 +6,8 @@ import net.minecraft.network.codec.StreamCodec;
 import net.minecraft.network.protocol.common.custom.CustomPacketPayload;
 import net.minecraft.resources.Identifier;
 import pwt.litematica.printer.common.PrinterConstants;
+import pwt.litematica.printer.common.protocol.GivePlayerHeadC2S;
+import pwt.litematica.printer.common.protocol.GivePlayerHeadS2C;
 import pwt.litematica.printer.common.protocol.ProtocolHelloS2C;
 import pwt.litematica.printer.common.protocol.RequestInventorySyncC2S;
 import pwt.litematica.printer.common.protocol.SwapAndMultiPlaceC2S;
@@ -72,6 +74,7 @@ public final class PrinterPayloads {
         c2s.register(VerifiedInstantBreakC2SPayload.TYPE, VerifiedInstantBreakC2SPayload.CODEC);
         c2s.register(RequestInventorySyncC2SPayload.TYPE, RequestInventorySyncC2SPayload.CODEC);
         c2s.register(VerifiedSignUpdateC2SPayload.TYPE, VerifiedSignUpdateC2SPayload.CODEC);
+        c2s.register(GivePlayerHeadC2SPayload.TYPE, GivePlayerHeadC2SPayload.CODEC);
 
         PayloadTypeRegistry<RegistryFriendlyByteBuf> s2c = PayloadTypeRegistry.clientboundPlay();
         s2c.register(ProtocolHelloS2CPayload.TYPE, ProtocolHelloS2CPayload.CODEC);
@@ -83,6 +86,7 @@ public final class PrinterPayloads {
         s2c.register(VerifiedInteractS2CPayload.TYPE, VerifiedInteractS2CPayload.CODEC);
         s2c.register(VerifiedInstantBreakS2CPayload.TYPE, VerifiedInstantBreakS2CPayload.CODEC);
         s2c.register(VerifiedSignUpdateS2CPayload.TYPE, VerifiedSignUpdateS2CPayload.CODEC);
+        s2c.register(GivePlayerHeadS2CPayload.TYPE, GivePlayerHeadS2CPayload.CODEC);
     }
 
     public record ProtocolHelloS2CPayload(ProtocolHelloS2C data) implements CustomPacketPayload {
@@ -293,6 +297,30 @@ public final class PrinterPayloads {
         public static final Type<VerifiedSignUpdateS2CPayload> TYPE = new Type<>(channelId(PrinterConstants.CHANNEL_VERIFIED_SIGN_UPDATE_S2C));
         public static final StreamCodec<RegistryFriendlyByteBuf, VerifiedSignUpdateS2CPayload> CODEC = codec(
                 VerifiedSignUpdateS2CPayload::data, VerifiedSignUpdateS2CPayload::new, VerifiedSignUpdateS2C::encode, VerifiedSignUpdateS2C::decode
+        );
+
+        @Override
+        public Type<? extends CustomPacketPayload> type() {
+            return TYPE;
+        }
+    }
+
+    public record GivePlayerHeadC2SPayload(GivePlayerHeadC2S data) implements CustomPacketPayload {
+        public static final Type<GivePlayerHeadC2SPayload> TYPE = new Type<>(channelId(PrinterConstants.CHANNEL_GIVE_PLAYER_HEAD_C2S));
+        public static final StreamCodec<RegistryFriendlyByteBuf, GivePlayerHeadC2SPayload> CODEC = codec(
+                GivePlayerHeadC2SPayload::data, GivePlayerHeadC2SPayload::new, GivePlayerHeadC2S::encode, GivePlayerHeadC2S::decode
+        );
+
+        @Override
+        public Type<? extends CustomPacketPayload> type() {
+            return TYPE;
+        }
+    }
+
+    public record GivePlayerHeadS2CPayload(GivePlayerHeadS2C data) implements CustomPacketPayload {
+        public static final Type<GivePlayerHeadS2CPayload> TYPE = new Type<>(channelId(PrinterConstants.CHANNEL_GIVE_PLAYER_HEAD_S2C));
+        public static final StreamCodec<RegistryFriendlyByteBuf, GivePlayerHeadS2CPayload> CODEC = codec(
+                GivePlayerHeadS2CPayload::data, GivePlayerHeadS2CPayload::new, GivePlayerHeadS2C::encode, GivePlayerHeadS2C::decode
         );
 
         @Override

@@ -1,5 +1,6 @@
 package pwt.litematica.printer.server.network;
 
+import net.fabricmc.fabric.api.command.v2.CommandRegistrationCallback;
 import net.fabricmc.fabric.api.event.lifecycle.v1.ServerTickEvents;
 import net.fabricmc.fabric.api.networking.v1.ServerPlayConnectionEvents;
 import net.fabricmc.fabric.api.networking.v1.ServerPlayNetworking;
@@ -14,8 +15,10 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import pwt.litematica.printer.common.PrinterConstants;
 import pwt.litematica.printer.common.protocol.BreakStatus;
+import pwt.litematica.printer.common.protocol.GivePlayerHeadS2C;
 import pwt.litematica.printer.common.protocol.InteractStatus;
 import pwt.litematica.printer.common.protocol.PlaceStatus;
+import pwt.litematica.printer.common.protocol.PlayerHeadStatus;
 import pwt.litematica.printer.common.protocol.ProtocolHelloS2C;
 import pwt.litematica.printer.common.protocol.SwapAndMultiPlaceS2C;
 import pwt.litematica.printer.common.protocol.SwapAndPlaceS2C;
@@ -31,6 +34,8 @@ import pwt.litematica.printer.common.wire.WireBlockState;
 import pwt.litematica.printer.common.wire.WireHand;
 import pwt.litematica.printer.common.wire.WireItemStack;
 import pwt.litematica.printer.mcnet.PrinterPayloads;
+import pwt.litematica.printer.server.command.PlayerHeadCommand;
+import pwt.litematica.printer.server.executor.GivePlayerHeadExecutor;
 import pwt.litematica.printer.server.executor.SlotSwapExecutor;
 import pwt.litematica.printer.server.executor.VerifiedInstantBreakExecutor;
 import pwt.litematica.printer.server.executor.VerifiedInteractExecutor;
@@ -64,6 +69,9 @@ public final class ServerNetworkHandler {
         PrinterPayloads.registerAll();
 
         ServerTickEvents.END_SERVER_TICK.register(server -> RATE_LIMITER.resetTick());
+
+        CommandRegistrationCallback.EVENT.register((dispatcher, registryAccess, environment) ->
+                PlayerHeadCommand.register(dispatcher, SECURITY_GUARD));
 
         ServerPlayConnectionEvents.JOIN.register((handler, sender, server) -> {
             ServerPlayer player = handler.getPlayer();
@@ -302,6 +310,21 @@ public final class ServerNetworkHandler {
                     ));
                 }
             }));
+        });
+
+        ServerPlayNetworking.registerGlobalReceiver(PrinterPayloads.GivePlayerHeadC2SPayload.TYPE, (payload, context) -> {
+            var req = payload.data();
+            ServerPlayer player = context.player();
+            context.server().execute(() -> {
+                PlayerHeadStatus status = GivePlayerHeadExecutor.execute(
+                        player, SECURITY_GUARD, req.mode(), req.value(), 1
+                );
+                if (!player.isRemoved() && player.connection != null) {
+                    ServerPlayNetworking.send(player, new PrinterPayloads.GivePlayerHeadS2CPayload(
+                            new GivePlayerHeadS2C(req.requestId(), status)
+                    ));
+                }
+            });
         });
     }
 

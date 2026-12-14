@@ -80,6 +80,20 @@ public final class ServerSecurityGuard {
         return PreCheckResult.OK;
     }
 
+    /**
+     * Checks only player validity (alive, non-spectator, not removed) and rate limiting,
+     * allowing all players regardless of permission nodes or open containers.
+     */
+    public PreCheckResult checkPlayerAliveAndBudget(ServerPlayer player, int actionCost) {
+        if (!player.isAlive() || player.isSpectator() || player.isRemoved()) {
+            return PreCheckResult.PLAYER_INVALID;
+        }
+        if (!rateLimiter.tryConsume(player.getUUID(), actionCost, maxActionsPerTick)) {
+            return PreCheckResult.RATE_LIMITED;
+        }
+        return PreCheckResult.OK;
+    }
+
     public PreCheckResult checkWorldPos(MinecraftServer server, ServerPlayer player, ServerLevel level, BlockPos pos) {
         if (!player.isWithinBlockInteractionRange(pos, INTERACTION_RANGE_BUFFER)) {
             return PreCheckResult.OUT_OF_RANGE;

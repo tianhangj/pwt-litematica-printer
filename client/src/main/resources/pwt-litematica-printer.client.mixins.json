@@ -6,6 +6,7 @@
 	"plugin": "pwt.litematica.printer.client.mixin.ClientMixinPlugin",
 	"client": [
 		"MixinClientPacketListener",
+		"MixinMinecraft",
 		"MixinMultiPlayerGameMode",
 		"MixinLitematicaWorldUtils",
 		"MixinLitematicaEasyPlaceUtils",

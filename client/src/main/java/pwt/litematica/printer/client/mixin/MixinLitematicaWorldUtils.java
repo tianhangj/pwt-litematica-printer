@@ -8,6 +8,7 @@ import org.spongepowered.asm.mixin.injection.At;
 import org.spongepowered.asm.mixin.injection.Inject;
 import org.spongepowered.asm.mixin.injection.callback.CallbackInfoReturnable;
 import pwt.litematica.printer.client.compat.EasyPlaceServerProtocolHandler;
+import pwt.litematica.printer.client.compat.PlayerHeadPickHandler;
 
 /**
  * Intercepts legacy Litematica Easy Place ({@code WorldUtils#doEasyPlaceAction}) when
@@ -20,6 +21,17 @@ public abstract class MixinLitematicaWorldUtils {
         InteractionResult result = EasyPlaceServerProtocolHandler.get().tryHandleEasyPlace(mc, false);
         if (result != null) {
             cir.setReturnValue(result);
+        }
+    }
+
+    @Inject(method = "doSchematicWorldPickBlock", at = @At("HEAD"), cancellable = true, remap = false)
+    private static void pwt$onDoSchematicWorldPickBlock(
+            boolean closest,
+            Minecraft mc,
+            CallbackInfoReturnable<Boolean> cir
+    ) {
+        if (closest && PlayerHeadPickHandler.get().tryHandleCtrlMiddleClick(mc)) {
+            cir.setReturnValue(true);
         }
     }
 }

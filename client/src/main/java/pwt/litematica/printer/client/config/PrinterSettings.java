@@ -52,6 +52,7 @@ public final class PrinterSettings {
     private volatile int multiPlaceBatchSize = 32;
     private volatile boolean respectRenderLayer = true;
     private volatile boolean easyPlaceUseServerProtocol = false;
+    private volatile boolean ctrlMiddleClickPlayerHead = true;
     private volatile int toolMinRemainingDurability = 10;
 
     // Special placement & safety
@@ -185,6 +186,14 @@ public final class PrinterSettings {
 
     public void setEasyPlaceUseServerProtocol(boolean easyPlaceUseServerProtocol) {
         this.easyPlaceUseServerProtocol = easyPlaceUseServerProtocol;
+    }
+
+    public boolean ctrlMiddleClickPlayerHead() {
+        return ctrlMiddleClickPlayerHead;
+    }
+
+    public void setCtrlMiddleClickPlayerHead(boolean ctrlMiddleClickPlayerHead) {
+        this.ctrlMiddleClickPlayerHead = ctrlMiddleClickPlayerHead;
     }
 
     public int toolMinRemainingDurability() {

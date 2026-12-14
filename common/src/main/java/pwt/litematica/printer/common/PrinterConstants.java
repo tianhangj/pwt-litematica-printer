@@ -11,13 +11,16 @@ public final class PrinterConstants {
     /**
      * Handshake protocol version, tracking the MINOR component of MAJOR.MINOR.PATCH (see AGENTS.md).
      */
-    public static final int PROTOCOL_VERSION = 1;
+    public static final int PROTOCOL_VERSION = 2;
     public static final String TARGET_SERVER_MC_VERSION = "26.1.2";
     public static final int TARGET_SERVER_DATA_VERSION = 4790;
     public static final int MAX_BATCH_SIZE = 64;
     public static final int DEFAULT_MAX_ACTIONS_PER_TICK = 128;
     public static final int SIGN_LINE_COUNT = 4;
     public static final int SIGN_MAX_LINE_LENGTH = 384;
+    public static final int PLAYER_HEAD_MAX_NAME_LENGTH = 16;
+    public static final int PLAYER_HEAD_MAX_TEXTURE_LENGTH = 1024;
+    public static final int PLAYER_HEAD_MAX_COMMAND_COUNT = 64;
 
     public static final int CAPABILITY_QUICKSHULKER_SYNC = 1 << 0;
 
@@ -48,6 +51,8 @@ public final class PrinterConstants {
     public static final String CHANNEL_REQUEST_INVENTORY_SYNC_C2S = "request_inventory_sync_c2s";
     public static final String CHANNEL_VERIFIED_SIGN_UPDATE_C2S = "verified_sign_update_c2s";
     public static final String CHANNEL_VERIFIED_SIGN_UPDATE_S2C = "verified_sign_update_s2c";
+    public static final String CHANNEL_GIVE_PLAYER_HEAD_C2S = "give_player_head_c2s";
+    public static final String CHANNEL_GIVE_PLAYER_HEAD_S2C = "give_player_head_s2c";
 
     private PrinterConstants() {
     }

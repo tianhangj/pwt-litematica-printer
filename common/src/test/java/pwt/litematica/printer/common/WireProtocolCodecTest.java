@@ -2,9 +2,14 @@ package pwt.litematica.printer.common;
 
 import org.junit.jupiter.api.Test;
 import pwt.litematica.printer.common.compat.Vanilla2612Catalog;
+import pwt.litematica.printer.common.logic.PlayerHeadValidation;
 import pwt.litematica.printer.common.protocol.BreakStatus;
+import pwt.litematica.printer.common.protocol.GivePlayerHeadC2S;
+import pwt.litematica.printer.common.protocol.GivePlayerHeadS2C;
 import pwt.litematica.printer.common.protocol.InteractStatus;
 import pwt.litematica.printer.common.protocol.PlaceStatus;
+import pwt.litematica.printer.common.protocol.PlayerHeadMode;
+import pwt.litematica.printer.common.protocol.PlayerHeadStatus;
 import pwt.litematica.printer.common.protocol.ProtocolHelloS2C;
 import pwt.litematica.printer.common.protocol.RequestInventorySyncC2S;
 import pwt.litematica.printer.common.protocol.SignUpdateStatus;
@@ -46,6 +51,8 @@ import java.util.function.Function;
 import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -184,6 +191,48 @@ class WireProtocolCodecTest {
             VerifiedSignUpdateS2C signS2C = new VerifiedSignUpdateS2C(111, pos, status.ordinal() % 2 == 0, status);
             assertEquals(signS2C, roundTrip(signS2C, VerifiedSignUpdateS2C::encode, VerifiedSignUpdateS2C::decode));
         }
+
+        String sampleTexture = "eyJ0ZXh0dXJlcyI6eyJTS0lOIjp7InVybCI6Imh0dHA6Ly90ZXh0dXJlcy5taW5lY3JhZnQubmV0L3RleHR1cmUvZDQyODhlOGIzZTgxNmRmZmYxZjMxYThmNDRjNzgwNTNiNmJlNGI5MmVmODY4OGI0NTNkM2U1NTk3ZmFmNjdmMiJ9fX0=";
+        GivePlayerHeadC2S headNameC2S = new GivePlayerHeadC2S(112, PlayerHeadMode.PLAYER_NAME, "NCHacker");
+        assertEquals(headNameC2S, roundTrip(headNameC2S, GivePlayerHeadC2S::encode, GivePlayerHeadC2S::decode));
+
+        GivePlayerHeadC2S headTextureC2S = new GivePlayerHeadC2S(113, PlayerHeadMode.TEXTURE, sampleTexture);
+        assertEquals(headTextureC2S, roundTrip(headTextureC2S, GivePlayerHeadC2S::encode, GivePlayerHeadC2S::decode));
+
+        for (PlayerHeadStatus status : PlayerHeadStatus.values()) {
+            GivePlayerHeadS2C headS2C = new GivePlayerHeadS2C(114, status);
+            assertEquals(headS2C, roundTrip(headS2C, GivePlayerHeadS2C::encode, GivePlayerHeadS2C::decode));
+        }
+    }
+
+    @Test
+    void validatesPlayerHeadNamesTexturesAndCommandParsing() {
+        String sampleTexture = "eyJ0ZXh0dXJlcyI6eyJTS0lOIjp7InVybCI6Imh0dHA6Ly90ZXh0dXJlcy5taW5lY3JhZnQubmV0L3RleHR1cmUvZDQyODhlOGIzZTgxNmRmZmYxZjMxYThmNDRjNzgwNTNiNmJlNGI5MmVmODY4OGI0NTNkM2U1NTk3ZmFmNjdmMiJ9fX0=";
+
+        assertTrue(PlayerHeadValidation.isValidPlayerName("NCHacker"));
+        assertFalse(PlayerHeadValidation.isValidPlayerName(""));
+        assertFalse(PlayerHeadValidation.isValidPlayerName("TooLongPlayerName17"));
+        assertFalse(PlayerHeadValidation.isValidPlayerName("Bad Name"));
+
+        assertTrue(PlayerHeadValidation.isValidTextureValue(sampleTexture));
+        assertFalse(PlayerHeadValidation.isValidTextureValue(""));
+        assertFalse(PlayerHeadValidation.isValidTextureValue("not-json-base64!"));
+        assertFalse(PlayerHeadValidation.isValidTextureValue("aGVsbG8=")); // "hello"
+
+        var parsedSingle = PlayerHeadValidation.parseTextureCommandArg(sampleTexture);
+        assertNotNull(parsedSingle);
+        assertEquals(sampleTexture, parsedSingle.textureValue());
+        assertEquals(1, parsedSingle.count());
+
+        var parsedQuotedWithCount = PlayerHeadValidation.parseTextureCommandArg("\"" + sampleTexture + "\" 16");
+        assertNotNull(parsedQuotedWithCount);
+        assertEquals(sampleTexture, parsedQuotedWithCount.textureValue());
+        assertEquals(16, parsedQuotedWithCount.count());
+
+        assertNull(PlayerHeadValidation.parseTextureCommandArg(sampleTexture + " 0"));
+        assertNull(PlayerHeadValidation.parseTextureCommandArg(sampleTexture + " 65"));
+        assertNull(PlayerHeadValidation.parseTextureCommandArg(sampleTexture + " 1 extra"));
+        assertNull(PlayerHeadValidation.parseTextureCommandArg("invalid_base64"));
     }
 
     @Test
@@ -217,6 +266,12 @@ class WireProtocolCodecTest {
         assertThrows(IllegalArgumentException.class,
                 () -> new VerifiedSignUpdateC2S(1, new WireBlockPos(0, 64, 0), true,
                         List.of("x".repeat(PrinterConstants.SIGN_MAX_LINE_LENGTH + 1), "", "", "")));
+        assertThrows(IllegalArgumentException.class,
+                () -> new GivePlayerHeadC2S(1, PlayerHeadMode.PLAYER_NAME, ""));
+        assertThrows(IllegalArgumentException.class,
+                () -> new GivePlayerHeadC2S(1, PlayerHeadMode.PLAYER_NAME, "x".repeat(PrinterConstants.PLAYER_HEAD_MAX_NAME_LENGTH + 1)));
+        assertThrows(IllegalArgumentException.class,
+                () -> new GivePlayerHeadC2S(1, PlayerHeadMode.TEXTURE, "x".repeat(PrinterConstants.PLAYER_HEAD_MAX_TEXTURE_LENGTH + 1)));
     }
 
     @Test

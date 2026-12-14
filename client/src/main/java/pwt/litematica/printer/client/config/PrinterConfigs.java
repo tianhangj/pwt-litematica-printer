@@ -70,6 +70,11 @@ public final class PrinterConfigs implements IConfigHandler {
             false,
             "easy_place_use_server_protocol"
     );
+    public static final ConfigBoolean CTRL_MIDDLE_CLICK_PLAYER_HEAD = bool(
+            "ctrlMiddleClickPlayerHead",
+            true,
+            "ctrl_middle_click_player_head"
+    );
     public static final ConfigInteger TOOL_MIN_REMAINING_DURABILITY = integer("toolMinRemainingDurability", 10, 0, 1000, "tool_min_remaining_durability");
 
     public static final ImmutableList<IConfigBase> CORE_OPTIONS = ImmutableList.of(
@@ -81,6 +86,7 @@ public final class PrinterConfigs implements IConfigHandler {
             MULTI_PLACE_BATCH_SIZE,
             RESPECT_RENDER_LAYER,
             EASY_PLACE_USE_SERVER_PROTOCOL,
+            CTRL_MIDDLE_CLICK_PLAYER_HEAD,
             TOOL_MIN_REMAINING_DURABILITY
     );
 
@@ -512,6 +518,7 @@ public final class PrinterConfigs implements IConfigHandler {
         settings.setMultiPlaceBatchSize(MULTI_PLACE_BATCH_SIZE.getIntegerValue());
         settings.setRespectRenderLayer(RESPECT_RENDER_LAYER.getBooleanValue());
         settings.setEasyPlaceUseServerProtocol(EASY_PLACE_USE_SERVER_PROTOCOL.getBooleanValue());
+        settings.setCtrlMiddleClickPlayerHead(CTRL_MIDDLE_CLICK_PLAYER_HEAD.getBooleanValue());
         settings.setToolMinRemainingDurability(TOOL_MIN_REMAINING_DURABILITY.getIntegerValue());
 
         // Queue & slots

@@ -4,10 +4,12 @@ import net.minecraft.client.Minecraft;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import pwt.litematica.printer.client.compat.EasyPlaceServerProtocolHandler;
+import pwt.litematica.printer.client.compat.PlayerHeadPickHandler;
 import pwt.litematica.printer.client.mode.print.SignTextSyncPlanner;
 import pwt.litematica.printer.client.state.ClientPrinterStateEngine;
 import pwt.litematica.printer.common.PrinterConstants;
 import pwt.litematica.printer.common.protocol.BreakStatus;
+import pwt.litematica.printer.common.protocol.GivePlayerHeadS2C;
 import pwt.litematica.printer.common.protocol.InteractStatus;
 import pwt.litematica.printer.common.protocol.PlaceStatus;
 import pwt.litematica.printer.common.protocol.SignUpdateStatus;
@@ -78,5 +80,9 @@ public final class ClientResponseDispatcher {
             LOGGER.debug("Server reported {} for sign update requestId={} at {}", resp.status(), resp.requestId(), resp.pos());
         }
         SignTextSyncPlanner.get().onServerResponse(resp);
+    }
+
+    public static void onGivePlayerHead(Minecraft mc, GivePlayerHeadS2C resp) {
+        PlayerHeadPickHandler.get().onServerResponse(mc, resp);
     }
 }

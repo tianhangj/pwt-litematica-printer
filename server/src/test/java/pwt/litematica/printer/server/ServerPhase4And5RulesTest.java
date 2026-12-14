@@ -4,8 +4,12 @@ import net.minecraft.SharedConstants;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
 import net.minecraft.core.component.DataComponentInitializers;
+import net.minecraft.core.component.DataComponents;
 import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.data.registries.VanillaRegistries;
+import net.minecraft.nbt.CompoundTag;
+import net.minecraft.nbt.NbtOps;
+import net.minecraft.nbt.Tag;
 import net.minecraft.network.chat.CommonComponents;
 import net.minecraft.network.chat.Component;
 import net.minecraft.network.chat.Style;
@@ -13,7 +17,9 @@ import net.minecraft.server.Bootstrap;
 import net.minecraft.server.network.FilteredText;
 import net.minecraft.world.item.DyeColor;
 import net.minecraft.world.item.Item;
+import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.Items;
+import net.minecraft.world.item.component.ResolvableProfile;
 import net.minecraft.world.level.EmptyBlockGetter;
 import net.minecraft.world.level.block.Block;
 import net.minecraft.world.level.block.Blocks;
@@ -33,12 +39,15 @@ import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
 import pwt.litematica.printer.common.PrinterConstants;
 import pwt.litematica.printer.common.logic.CandleCakeCatalog;
+import pwt.litematica.printer.common.protocol.PlayerHeadMode;
 import pwt.litematica.printer.common.wire.WireBlockState;
 import pwt.litematica.printer.server.executor.BlockStateSanitizer;
+import pwt.litematica.printer.server.executor.GivePlayerHeadExecutor;
 import pwt.litematica.printer.server.executor.VerifiedSignUpdateExecutor;
 import pwt.litematica.printer.server.protocol.ServerWireConverter;
 
 import java.util.List;
+import java.util.Optional;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
@@ -193,5 +202,38 @@ class ServerPhase4And5RulesTest {
         var cakeSanitize = BlockStateSanitizer.sanitizeForPlacement(null, null, Blocks.CAKE.defaultBlockState());
         assertTrue(cakeSanitize.valid());
         assertEquals(0, cakeSanitize.sanitizedState().getValue(CakeBlock.BITES));
+    }
+
+    @Test
+    void verifiesGivePlayerHeadCreationForNameAndTexture() {
+        ItemStack namedHead = GivePlayerHeadExecutor.createPlayerHeadStack(PlayerHeadMode.PLAYER_NAME, "NCHacker")
+                .orElseThrow();
+        assertTrue(namedHead.is(Items.PLAYER_HEAD));
+        ResolvableProfile namedProfile = namedHead.get(DataComponents.PROFILE);
+        assertTrue(namedProfile != null);
+        assertEquals(Optional.of("NCHacker"), namedProfile.name());
+        Tag encodedNamed = ResolvableProfile.CODEC.encodeStart(NbtOps.INSTANCE, namedProfile).getOrThrow();
+        assertTrue(encodedNamed instanceof CompoundTag namedTag && "NCHacker".equals(namedTag.getStringOr("name", "")));
+
+        String sampleTexture = "eyJ0ZXh0dXJlcyI6eyJTS0lOIjp7InVybCI6Imh0dHA6Ly90ZXh0dXJlcy5taW5lY3JhZnQubmV0L3RleHR1cmUvZDQyODhlOGIzZTgxNmRmZmYxZjMxYThmNDRjNzgwNTNiNmJlNGI5MmVmODY4OGI0NTNkM2U1NTk3ZmFmNjdmMiJ9fX0=";
+        ItemStack texturedHead = GivePlayerHeadExecutor.createPlayerHeadStack(PlayerHeadMode.TEXTURE, sampleTexture)
+                .orElseThrow();
+        assertTrue(texturedHead.is(Items.PLAYER_HEAD));
+        ResolvableProfile textureProfile = texturedHead.get(DataComponents.PROFILE);
+        assertTrue(textureProfile != null);
+        assertEquals(Optional.empty(), textureProfile.name());
+        var props = textureProfile.partialProfile().properties().get("textures");
+        assertEquals(1, props.size());
+        assertEquals(sampleTexture, props.iterator().next().value());
+        Tag encodedTexture = ResolvableProfile.CODEC.encodeStart(NbtOps.INSTANCE, textureProfile).getOrThrow();
+        assertTrue(encodedTexture instanceof CompoundTag texTag);
+        CompoundTag texCompound = (CompoundTag) encodedTexture;
+        assertFalse(texCompound.contains("name"));
+        assertFalse(texCompound.contains("id"));
+        assertTrue(texCompound.getList("properties").isPresent());
+        assertEquals(sampleTexture, texCompound.getListOrEmpty("properties").getCompoundOrEmpty(0).getStringOr("value", ""));
+
+        assertTrue(GivePlayerHeadExecutor.createPlayerHeadStack(PlayerHeadMode.PLAYER_NAME, "Invalid Name").isEmpty());
+        assertTrue(GivePlayerHeadExecutor.createPlayerHeadStack(PlayerHeadMode.TEXTURE, "not-valid-base64!").isEmpty());
     }
 }
