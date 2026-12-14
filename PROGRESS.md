@@ -155,3 +155,9 @@
     - 在 `MixinLitematicaWorldUtils.pwt$onDoSchematicWorldPickBlock` 中移除 `mc.options.keyPickItem.isDown()` 条件，保留 `closest` 守卫以兼容 `PICK_BLOCK_FIRST` 并避开右键触发的 `PICK_BLOCK_LAST`。
     - 在 `PlayerHeadPickHandler.extractFromLevel` 补充 `skull.components().get(DataComponents.PROFILE)` 回退读取，并将 `gradle.properties` 的 `mod_version` 升至 `1.2.1`（仅客户端 PATCH 变更，协议版本保持 `2`）。
     - 验证结果：`:common:test` 37/37 通过（0 失败/0 跳过）、`:server:test` 14/14 通过（0 失败/0 跳过），全版本 `assemble`（`26.1.2 / 26.2 / 26.3` + `server` + `client-wrapper`）编译打包成功，`build/libs/` 产物为 `pwt-litematica-printer-server-1.2+mc26.1.2.jar` 与 `pwt-litematica-printer-client-1.2.1.jar`。
+  - 盆栽（`FlowerPotBlock`）两步放置与自动插花支持（`1.2.2` / `PROTOCOL_VERSION = 2`）：
+    - 在 `PrinterConfigs`（「自动化交互」标签页）与 `PrinterSettings` 新增 `autoPotPlants`（`AUTO_POT_PLANTS`，默认 `false`），并在 `zh_cn.json` / `en_us.json` 补充中英文本地化（名称「自动插花 / Auto Pot Plants」，描述「自动将植物放入花盆 / Automatically places plants into flower pots.」）。
+    - 在 `PrintModeHandler` 与 `EasyPlaceServerProtocolHandler` 对所有非空 `FlowerPotBlock`（`potBlock.getPotted() != Blocks.AIR`，涵盖花朵、树苗、红树胎生苗、蕨、蘑菇、诡异/绯红菌类与菌索、枯萎的灌木、仙人掌、竹子、杜鹃花丛、眼眸花等全部可盆栽植物）先放置空花盆 `minecraft:flower_pot`（同时保留高版本服务端兼容跳过检查）。
+    - 在 `AutoInteractPlanner.tryPotPlant` 中实现「自动插花」交互：当世界方块为空花盆 `minecraft:flower_pot`、投影为非空 `FlowerPotBlock` 且玩家未潜行时，通过 `FlowerPotBlock#getPotted().asItem()` 校验 `BlockItem` 与服务端兼容性，并在 `autoPotPlants` 开启时通过 `VerifiedInteract` 自动将对应植物放入花盆（缺料时接入 `MissingBlockTracker`）。
+    - 在 `ServerPhase4And5RulesTest` 新增 `verifiesAllPottedFlowerPotBlocksAndFlowerPotSanitization` 单元测试，并将 `gradle.properties` 的 `mod_version` 升至 `1.2.2`（仅客户端 PATCH 变更，协议版本保持 `2`）。
+    - 验证结果：`:common:test` 37/37 通过（0 失败/0 跳过）、`:server:test` 15/15 通过（0 失败/0 跳过），全版本 `assemble`（`26.1.2 / 26.2 / 26.3` + `server` + `client-wrapper`）编译打包成功，`build/libs/` 产物为 `pwt-litematica-printer-server-1.2+mc26.1.2.jar` 与 `pwt-litematica-printer-client-1.2.2.jar`。

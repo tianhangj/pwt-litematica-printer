@@ -5,7 +5,10 @@ import net.minecraft.client.multiplayer.ClientLevel;
 import net.minecraft.client.player.LocalPlayer;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
+import net.minecraft.world.item.BlockItem;
+import net.minecraft.world.item.Item;
 import net.minecraft.world.item.ItemStack;
+import net.minecraft.world.item.Items;
 import net.minecraft.world.level.block.AbstractCandleBlock;
 import net.minecraft.world.level.block.Block;
 import net.minecraft.world.level.block.Blocks;
@@ -19,6 +22,7 @@ import net.minecraft.world.level.block.ComposterBlock;
 import net.minecraft.world.level.block.DaylightDetectorBlock;
 import net.minecraft.world.level.block.DoorBlock;
 import net.minecraft.world.level.block.FenceGateBlock;
+import net.minecraft.world.level.block.FlowerPotBlock;
 import net.minecraft.world.level.block.LayeredCauldronBlock;
 import net.minecraft.world.level.block.LeverBlock;
 import net.minecraft.world.level.block.NoteBlock;
@@ -105,6 +109,9 @@ public final class AutoInteractPlanner {
             return true;
         }
         if (settings.autoChargeRespawnAnchor() && tryChargeAnchor(mc, level, pos, worldState, schemState, engine)) {
+            return true;
+        }
+        if (settings.autoPotPlants() && tryPotPlant(mc, level, player, pos, worldState, schemState, engine)) {
             return true;
         }
         return tryGenericStateInteract(mc, level, player, pos, worldState, schemState, settings, engine);
@@ -416,6 +423,53 @@ public final class AutoInteractPlanner {
         }
         return sendInteract(mc, level, pos, worldState, WireDirection.UP, "minecraft:glowstone",
                 (byte) 0, PendingAction.ExpectedInteractEffect.CONSUME_ONE, ItemPredicates.ANY_NON_EMPTY, engine);
+    }
+
+    private static boolean tryPotPlant(
+            Minecraft mc,
+            ClientLevel level,
+            LocalPlayer player,
+            BlockPos pos,
+            BlockState worldState,
+            BlockState schemState,
+            ClientPrinterStateEngine engine
+    ) {
+        if (!worldState.is(Blocks.FLOWER_POT) || !(schemState.getBlock() instanceof FlowerPotBlock potBlock)) {
+            return false;
+        }
+        Block pottedBlock = potBlock.getPotted();
+        if (pottedBlock == Blocks.AIR || player.isSecondaryUseActive()) {
+            return false;
+        }
+        Item plantItem = pottedBlock.asItem();
+        if (plantItem == Items.AIR || !(plantItem instanceof BlockItem blockItem) || blockItem.getBlock() != pottedBlock) {
+            return false;
+        }
+        if (!PrinterServerGuard.get().compatFilter().isItemSupported(plantItem)) {
+            return false;
+        }
+        String plantItemId = ClientWireConverter.getItemId(plantItem);
+        InventorySnapshot optimistic = engine.optimisticSnapshot();
+        if (!hasItemAvailable(optimistic, plantItemId)) {
+            if (!player.hasInfiniteMaterials() && MissingBlockTracker.get().isWithinReach(player, pos)) {
+                MissingBlockTracker.get().recordMissingFromOptimistic(
+                        plantItemId, MissingItemTrackerCore.RequirementKind.ANY, optimistic
+                );
+            }
+            return false;
+        }
+        return sendInteract(
+                mc,
+                level,
+                pos,
+                worldState,
+                WireDirection.UP,
+                plantItemId,
+                (byte) 0,
+                PendingAction.ExpectedInteractEffect.CONSUME_ONE,
+                ItemPredicates.ANY_NON_EMPTY,
+                engine
+        );
     }
 
     private static boolean tryGenericStateInteract(

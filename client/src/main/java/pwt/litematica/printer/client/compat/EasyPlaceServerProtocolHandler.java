@@ -33,6 +33,7 @@ import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.level.block.CandleCakeBlock;
 import net.minecraft.world.level.block.DoorBlock;
 import net.minecraft.world.level.block.DoublePlantBlock;
+import net.minecraft.world.level.block.FlowerPotBlock;
 import net.minecraft.world.level.block.ShulkerBoxBlock;
 import net.minecraft.world.level.block.SoundType;
 import net.minecraft.world.level.block.state.BlockState;
@@ -172,6 +173,7 @@ public final class EasyPlaceServerProtocolHandler {
             return InteractionResult.FAIL;
         }
 
+        var compat = PrinterServerGuard.get().compatFilter();
         Block placementBlock = schemState.getBlock();
         BlockState placementState = schemState;
         if (placementBlock instanceof CandleCakeBlock) {
@@ -180,6 +182,16 @@ public final class EasyPlaceServerProtocolHandler {
             }
             placementBlock = Blocks.CAKE;
             placementState = Blocks.CAKE.defaultBlockState();
+        } else if (placementBlock instanceof FlowerPotBlock potBlock && potBlock.getPotted() != Blocks.AIR) {
+            if (!compat.isBlockSupported(potBlock)) {
+                notifyUnsupportedOnce(mc, ClientWireConverter.getBlockId(potBlock));
+                return InteractionResult.FAIL;
+            }
+            if (!worldState.isAir() && !worldState.canBeReplaced()) {
+                return InteractionResult.FAIL;
+            }
+            placementBlock = Blocks.FLOWER_POT;
+            placementState = Blocks.FLOWER_POT.defaultBlockState();
         } else if (placementBlock == Blocks.WATER_CAULDRON
                 || placementBlock == Blocks.LAVA_CAULDRON
                 || placementBlock == Blocks.POWDER_SNOW_CAULDRON) {
@@ -192,7 +204,6 @@ public final class EasyPlaceServerProtocolHandler {
             return InteractionResult.FAIL;
         }
 
-        var compat = PrinterServerGuard.get().compatFilter();
         if (!compat.isBlockSupported(placementBlock)) {
             notifyUnsupportedOnce(mc, ClientWireConverter.getBlockId(placementBlock));
             return InteractionResult.FAIL;

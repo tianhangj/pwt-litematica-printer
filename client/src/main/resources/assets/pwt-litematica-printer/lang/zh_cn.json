@@ -163,6 +163,8 @@
   "pwt_printer.config.comment.auto_bonemeal_crops": "使用骨粉催熟作物至投影所需生长阶段（默认关闭）。",
   "pwt_printer.config.name.auto_charge_respawn_anchor": "自动充能重生锚",
   "pwt_printer.config.comment.auto_charge_respawn_anchor": "使用萤石为重生锚充能至投影目标值（默认关闭）。",
+  "pwt_printer.config.name.auto_pot_plants": "自动插花",
+  "pwt_printer.config.comment.auto_pot_plants": "自动将植物放入花盆",
   "pwt_printer.config.name.interact_repeater": "交互中继器",
   "pwt_printer.config.comment.interact_repeater": "自动调节红石中继器档位（默认关闭）。",
   "pwt_printer.config.name.interact_comparator": "交互比较器",

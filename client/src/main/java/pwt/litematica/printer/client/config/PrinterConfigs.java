@@ -146,6 +146,7 @@ public final class PrinterConfigs implements IConfigHandler {
     public static final ConfigBoolean AUTO_CARVE_PUMPKIN = bool("autoCarvePumpkin", false, "auto_carve_pumpkin");
     public static final ConfigBoolean AUTO_BONEMEAL_CROPS = bool("autoBonemealCrops", false, "auto_bonemeal_crops");
     public static final ConfigBoolean AUTO_CHARGE_RESPAWN_ANCHOR = bool("autoChargeRespawnAnchor", false, "auto_charge_respawn_anchor");
+    public static final ConfigBoolean AUTO_POT_PLANTS = bool("autoPotPlants", false, "auto_pot_plants");
     public static final ConfigBoolean INTERACT_REPEATER = bool("interactRepeater", false, "interact_repeater");
     public static final ConfigBoolean INTERACT_COMPARATOR = bool("interactComparator", false, "interact_comparator");
     public static final ConfigBoolean INTERACT_NOTE_BLOCK = bool("interactNoteBlock", false, "interact_note_block");
@@ -165,6 +166,7 @@ public final class PrinterConfigs implements IConfigHandler {
             AUTO_CARVE_PUMPKIN,
             AUTO_BONEMEAL_CROPS,
             AUTO_CHARGE_RESPAWN_ANCHOR,
+            AUTO_POT_PLANTS,
             INTERACT_REPEATER,
             INTERACT_COMPARATOR,
             INTERACT_NOTE_BLOCK,
@@ -550,6 +552,7 @@ public final class PrinterConfigs implements IConfigHandler {
         settings.setAutoCarvePumpkin(AUTO_CARVE_PUMPKIN.getBooleanValue());
         settings.setAutoBonemealCrops(AUTO_BONEMEAL_CROPS.getBooleanValue());
         settings.setAutoChargeRespawnAnchor(AUTO_CHARGE_RESPAWN_ANCHOR.getBooleanValue());
+        settings.setAutoPotPlants(AUTO_POT_PLANTS.getBooleanValue());
         settings.setInteractRepeater(INTERACT_REPEATER.getBooleanValue());
         settings.setInteractComparator(INTERACT_COMPARATOR.getBooleanValue());
         settings.setInteractNoteBlock(INTERACT_NOTE_BLOCK.getBooleanValue());

@@ -163,6 +163,8 @@
   "pwt_printer.config.comment.auto_bonemeal_crops": "Applies bone meal to grow crops/plants toward schematic age.",
   "pwt_printer.config.name.auto_charge_respawn_anchor": "Auto Charge Respawn Anchor",
   "pwt_printer.config.comment.auto_charge_respawn_anchor": "Charges respawn anchors with glowstone up to schematic charge (guarded by anti-explosion).",
+  "pwt_printer.config.name.auto_pot_plants": "Auto Pot Plants",
+  "pwt_printer.config.comment.auto_pot_plants": "Automatically places plants into flower pots.",
   "pwt_printer.config.name.interact_repeater": "Interact Repeater",
   "pwt_printer.config.comment.interact_repeater": "Adjusts repeater delay to match schematic.",
   "pwt_printer.config.name.interact_comparator": "Interact Comparator",

@@ -15,6 +15,7 @@ import net.minecraft.network.chat.Component;
 import net.minecraft.network.chat.Style;
 import net.minecraft.server.Bootstrap;
 import net.minecraft.server.network.FilteredText;
+import net.minecraft.world.item.BlockItem;
 import net.minecraft.world.item.DyeColor;
 import net.minecraft.world.item.Item;
 import net.minecraft.world.item.ItemStack;
@@ -28,6 +29,7 @@ import net.minecraft.world.level.block.CandleBlock;
 import net.minecraft.world.level.block.CandleCakeBlock;
 import net.minecraft.world.level.block.CarvedPumpkinBlock;
 import net.minecraft.world.level.block.FallingBlock;
+import net.minecraft.world.level.block.FlowerPotBlock;
 import net.minecraft.world.level.block.LayeredCauldronBlock;
 import net.minecraft.world.level.block.RespawnAnchorBlock;
 import net.minecraft.world.level.block.ScaffoldingBlock;
@@ -202,6 +204,52 @@ class ServerPhase4And5RulesTest {
         var cakeSanitize = BlockStateSanitizer.sanitizeForPlacement(null, null, Blocks.CAKE.defaultBlockState());
         assertTrue(cakeSanitize.valid());
         assertEquals(0, cakeSanitize.sanitizedState().getValue(CakeBlock.BITES));
+    }
+
+    @Test
+    void verifiesAllPottedFlowerPotBlocksAndFlowerPotSanitization() {
+        int pottedCount = 0;
+        for (Block block : BuiltInRegistries.BLOCK) {
+            if (block instanceof FlowerPotBlock pot && pot.getPotted() != Blocks.AIR) {
+                pottedCount++;
+                assertEquals(Items.AIR, pot.asItem());
+                Item pottedItem = pot.getPotted().asItem();
+                assertTrue(pottedItem instanceof BlockItem);
+                BlockItem blockItem = (BlockItem) pottedItem;
+                assertEquals(pot.getPotted(), blockItem.getBlock());
+                String itemId = BuiltInRegistries.ITEM.getKey(blockItem).toString();
+                assertTrue(ServerWireConverter.resolveItem(itemId).isPresent());
+                assertFalse(BlockStateSanitizer.isValidItemForBlock(blockItem, pot));
+            }
+        }
+        assertTrue(pottedCount >= 38);
+
+        assertTrue(BlockStateSanitizer.isValidItemForBlock(Items.FLOWER_POT, Blocks.FLOWER_POT));
+        assertTrue(BlockStateSanitizer.sanitizeForPlacement(null, null, Blocks.FLOWER_POT.defaultBlockState()).valid());
+
+        List<Block> nonFlowerPots = List.of(
+                Blocks.POTTED_OAK_SAPLING,
+                Blocks.POTTED_MANGROVE_PROPAGULE,
+                Blocks.POTTED_FERN,
+                Blocks.POTTED_RED_MUSHROOM,
+                Blocks.POTTED_BROWN_MUSHROOM,
+                Blocks.POTTED_DEAD_BUSH,
+                Blocks.POTTED_CACTUS,
+                Blocks.POTTED_BAMBOO,
+                Blocks.POTTED_CRIMSON_FUNGUS,
+                Blocks.POTTED_WARPED_FUNGUS,
+                Blocks.POTTED_CRIMSON_ROOTS,
+                Blocks.POTTED_WARPED_ROOTS,
+                Blocks.POTTED_AZALEA,
+                Blocks.POTTED_FLOWERING_AZALEA,
+                Blocks.POTTED_OPEN_EYEBLOSSOM,
+                Blocks.POTTED_CLOSED_EYEBLOSSOM
+        );
+        for (Block potBlock : nonFlowerPots) {
+            assertTrue(potBlock instanceof FlowerPotBlock);
+            FlowerPotBlock pot = (FlowerPotBlock) potBlock;
+            assertTrue(pot.getPotted().asItem() instanceof BlockItem blockItem && blockItem.getBlock() == pot.getPotted());
+        }
     }
 
     @Test

@@ -76,6 +76,7 @@ public final class PrinterSettings {
     private volatile boolean autoCarvePumpkin = false;
     private volatile boolean autoBonemealCrops = false;
     private volatile boolean autoChargeRespawnAnchor = false;
+    private volatile boolean autoPotPlants = false;
     private volatile boolean interactRepeater = false;
     private volatile boolean interactComparator = false;
     private volatile boolean interactNoteBlock = false;
@@ -348,6 +349,14 @@ public final class PrinterSettings {
 
     public void setAutoChargeRespawnAnchor(boolean autoChargeRespawnAnchor) {
         this.autoChargeRespawnAnchor = autoChargeRespawnAnchor;
+    }
+
+    public boolean autoPotPlants() {
+        return autoPotPlants;
+    }
+
+    public void setAutoPotPlants(boolean autoPotPlants) {
+        this.autoPotPlants = autoPotPlants;
     }
 
     public boolean interactRepeater() {
