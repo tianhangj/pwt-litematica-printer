@@ -178,7 +178,12 @@ public final class PrinterConfigs implements IConfigHandler {
     );
 
     // ==================== Mode-Specific ====================
-    public static final ConfigBoolean FLUID_INCLUDE_FLOWING = bool("fluidIncludeFlowing", false, "fluid_include_flowing");
+    public static final ConfigBooleanHotkeyed FLUID_INCLUDE_FLOWING = boolHotkey(
+            "fluidIncludeFlowing",
+            false,
+            "",
+            "fluid_include_flowing"
+    );
     public static final ConfigStringList FLUID_REPLACEMENT_BLOCKS = strList("fluidReplacementBlocks", ImmutableList.of(
             "minecraft:sand"
     ), "fluid_replacement_blocks");
@@ -270,6 +275,7 @@ public final class PrinterConfigs implements IConfigHandler {
 
     public static final ImmutableList<IHotkey> ALL_HOTKEYS = ImmutableList.of(
             CORE_ENABLED,
+            FLUID_INCLUDE_FLOWING,
             OPEN_CONFIG_GUI,
             CLOSE_ALL_MODES,
             CYCLE_MODE,
