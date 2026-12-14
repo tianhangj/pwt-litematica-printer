@@ -48,6 +48,7 @@ import pwt.litematica.printer.client.platform.ClientPlatformAdapter;
 import pwt.litematica.printer.client.scheduler.ItemPredicates;
 import pwt.litematica.printer.client.state.ClientPrinterStateEngine;
 import pwt.litematica.printer.client.state.ClientWireConverter;
+import pwt.litematica.printer.client.state.OptimisticBlockPlacementTracker;
 import pwt.litematica.printer.common.PrinterConstants;
 import pwt.litematica.printer.common.logic.EasyPlacePendingTracker;
 import pwt.litematica.printer.common.protocol.PlaceStatus;
@@ -289,7 +290,9 @@ public final class EasyPlaceServerProtocolHandler {
             Predicate<WireItemStack> itemFilter
     ) {
         long now = System.currentTimeMillis();
-        tracker.pruneExpired(now, EasyPlacePendingTracker.DEFAULT_TIMEOUT_MS);
+        for (int expiredId : tracker.pruneExpiredAndReturnIds(now, EasyPlacePendingTracker.DEFAULT_TIMEOUT_MS)) {
+            OptimisticBlockPlacementTracker.get().rollbackRequest(mc, expiredId);
+        }
         if (tracker.isPosInFlightOrCooldown(wirePos, now)) {
             return InteractionResult.FAIL;
         }
@@ -311,6 +314,7 @@ public final class EasyPlaceServerProtocolHandler {
             int pickedSlot = inv.getSelectedSlot();
             if (pickedSlot >= 0 && pickedSlot < PrinterConstants.HOTBAR_SLOT_COUNT && inv.getItem(pickedSlot).is(item)) {
                 return sendVerifiedPlace(
+                        mc,
                         player,
                         (byte) pickedSlot,
                         pickedSlot,
@@ -331,6 +335,7 @@ public final class EasyPlaceServerProtocolHandler {
         ItemStack mainStack = inv.getItem(selectedSlot);
         if (hasUsableStack(mainStack, item, requireEmptyShulker, itemFilter, expectedDelta, selectedSlot, creative)) {
             return sendVerifiedPlace(
+                    mc,
                     player,
                     (byte) selectedSlot,
                     selectedSlot,
@@ -349,6 +354,7 @@ public final class EasyPlaceServerProtocolHandler {
         ItemStack offhandStack = inv.getItem(PrinterConstants.OFFHAND_SLOT);
         if (hasUsableStack(offhandStack, item, requireEmptyShulker, itemFilter, expectedDelta, PrinterConstants.OFFHAND_SLOT, creative)) {
             return sendVerifiedPlace(
+                    mc,
                     player,
                     (byte) selectedSlot,
                     PrinterConstants.OFFHAND_SLOT,
@@ -372,6 +378,7 @@ public final class EasyPlaceServerProtocolHandler {
             if (hasUsableStack(candidate, item, requireEmptyShulker, itemFilter, expectedDelta, slot, creative)) {
                 inv.setSelectedSlot(slot);
                 return sendVerifiedPlace(
+                        mc,
                         player,
                         (byte) slot,
                         slot,
@@ -399,6 +406,7 @@ public final class EasyPlaceServerProtocolHandler {
                     if (destHotbar >= 0) {
                         inv.setSelectedSlot(destHotbar);
                         return sendSwapAndPlace(
+                                mc,
                                 player,
                                 SlotRef.playerSlot(slot),
                                 slot,
@@ -437,6 +445,7 @@ public final class EasyPlaceServerProtocolHandler {
                         if (destHotbar >= 0) {
                             inv.setSelectedSlot(destHotbar);
                             return sendSwapAndPlace(
+                                    mc,
                                     player,
                                     SlotRef.shulkerSlot(outerSlot, innerSlot),
                                     outerSlot,
@@ -460,6 +469,7 @@ public final class EasyPlaceServerProtocolHandler {
             int pickedSlot = inv.getSelectedSlot();
             if (pickedSlot >= 0 && pickedSlot < PrinterConstants.HOTBAR_SLOT_COUNT && inv.getItem(pickedSlot).is(item)) {
                 return sendVerifiedPlace(
+                        mc,
                         player,
                         (byte) pickedSlot,
                         pickedSlot,
@@ -487,6 +497,7 @@ public final class EasyPlaceServerProtocolHandler {
         if (pending == null) {
             return false;
         }
+        OptimisticBlockPlacementTracker.get().completeSingle(mc, resp.requestId(), resp.status() == PlaceStatus.SUCCESS);
         handlePlacementOutcome(mc, pending, resp.status());
         return true;
     }
@@ -501,12 +512,18 @@ public final class EasyPlaceServerProtocolHandler {
         if (pending == null) {
             return false;
         }
+        OptimisticBlockPlacementTracker.get().completeSingle(mc, resp.requestId(), success);
         handlePlacementOutcome(mc, pending, resp.placeStatus());
         return true;
     }
 
-    public synchronized void onClientTick() {
-        tracker.pruneExpired(System.currentTimeMillis(), EasyPlacePendingTracker.DEFAULT_TIMEOUT_MS);
+    public synchronized void onClientTick(Minecraft mc) {
+        for (int expiredId : tracker.pruneExpiredAndReturnIds(
+                System.currentTimeMillis(),
+                EasyPlacePendingTracker.DEFAULT_TIMEOUT_MS
+        )) {
+            OptimisticBlockPlacementTracker.get().rollbackRequest(mc, expiredId);
+        }
     }
 
     public synchronized void clear() {
@@ -555,6 +572,7 @@ public final class EasyPlaceServerProtocolHandler {
     }
 
     private InteractionResult sendVerifiedPlace(
+            Minecraft mc,
             LocalPlayer player,
             byte hotbarSlot,
             int targetOuterSlot,
@@ -574,11 +592,13 @@ public final class EasyPlaceServerProtocolHandler {
         ClientPlayNetworking.send(new PrinterPayloads.VerifiedPlaceC2SPayload(
                 new VerifiedPlaceC2S(reqId, hotbarSlot, wirePos, itemId, blockId, wireTarget, flags)
         ));
+        OptimisticBlockPlacementTracker.get().predictSingle(mc, reqId, itemId, wirePos, wireTarget, now);
         swingHandIfEnabled(player, swingHand);
         return InteractionResult.SUCCESS;
     }
 
     private InteractionResult sendSwapAndPlace(
+            Minecraft mc,
             LocalPlayer player,
             SlotRef sourceSlot,
             int sourceOuterSlot,
@@ -597,6 +617,7 @@ public final class EasyPlaceServerProtocolHandler {
         ClientPlayNetworking.send(new PrinterPayloads.SwapAndPlaceC2SPayload(
                 new SwapAndPlaceC2S(reqId, sourceSlot, destHotbar, wirePos, itemId, wireTarget, (byte) 0)
         ));
+        OptimisticBlockPlacementTracker.get().predictSingle(mc, reqId, itemId, wirePos, wireTarget, now);
         swingHandIfEnabled(player, InteractionHand.MAIN_HAND);
         return InteractionResult.SUCCESS;
     }

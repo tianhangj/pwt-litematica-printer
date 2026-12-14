@@ -22,7 +22,9 @@ import net.minecraft.world.level.block.Block;
 import net.minecraft.world.level.block.ShulkerBoxBlock;
 import net.minecraft.world.level.block.entity.BlockEntityType;
 import net.minecraft.world.level.block.state.BlockState;
+import net.minecraft.world.level.block.state.StateDefinition;
 import net.minecraft.world.level.block.state.properties.Property;
+import org.jetbrains.annotations.Nullable;
 import pwt.litematica.printer.common.PrinterConstants;
 import pwt.litematica.printer.common.wire.WireBlockPos;
 import pwt.litematica.printer.common.wire.WireBlockState;
@@ -79,6 +81,48 @@ public final class ClientWireConverter {
             return Optional.empty();
         }
         return BuiltInRegistries.ITEM.getOptional(id);
+    }
+
+    public static Optional<Block> resolveBlock(String blockId) {
+        Identifier id = Identifier.tryParse(blockId);
+        if (id == null || !BuiltInRegistries.BLOCK.containsKey(id)) {
+            return Optional.empty();
+        }
+        return BuiltInRegistries.BLOCK.getOptional(id);
+    }
+
+    public static Optional<BlockState> resolveBlockState(WireBlockState wire) {
+        if (wire == null) {
+            return Optional.empty();
+        }
+        Optional<Block> blockOpt = resolveBlock(wire.blockId());
+        if (blockOpt.isEmpty()) {
+            return Optional.empty();
+        }
+        Block block = blockOpt.get();
+        BlockState state = block.defaultBlockState();
+        StateDefinition<Block, BlockState> definition = block.getStateDefinition();
+        for (Map.Entry<String, String> entry : wire.nonDefaultProperties().entrySet()) {
+            Property<?> property = definition.getProperty(entry.getKey());
+            if (property == null) {
+                return Optional.empty();
+            }
+            BlockState updated = applyProperty(state, property, entry.getValue());
+            if (updated == null) {
+                return Optional.empty();
+            }
+            state = updated;
+        }
+        return Optional.of(state);
+    }
+
+    private static <T extends Comparable<T>> @Nullable BlockState applyProperty(
+            BlockState state,
+            Property<T> property,
+            String rawValue
+    ) {
+        Optional<T> parsed = property.getValue(rawValue);
+        return parsed.map(v -> state.setValue(property, v)).orElse(null);
     }
 
     public static WireBlockState toWireBlockState(BlockState state) {

@@ -10,6 +10,7 @@ import pwt.litematica.printer.client.mode.PrinterModeController;
 import pwt.litematica.printer.client.mode.print.SignTextSyncPlanner;
 import pwt.litematica.printer.client.state.ClientPrinterStateEngine;
 import pwt.litematica.printer.client.state.MissingBlockTracker;
+import pwt.litematica.printer.client.state.OptimisticBlockPlacementTracker;
 import pwt.litematica.printer.mcnet.PrinterPayloads;
 
 import java.util.concurrent.atomic.AtomicBoolean;
@@ -35,6 +36,7 @@ public final class ClientNetworkHandler {
         ClientPlayConnectionEvents.JOIN.register((handler, sender, client) -> {
             PrinterModeController.get().onDisconnect();
             ClientPrinterStateEngine.get().reset();
+            OptimisticBlockPlacementTracker.get().clearWithoutRollback();
             MissingBlockTracker.get().clear();
             SignTextSyncPlanner.get().clear();
             EasyPlaceServerProtocolHandler.get().clear();
@@ -49,6 +51,7 @@ public final class ClientNetworkHandler {
             smokeTicksRemaining = -1;
             PrinterModeController.get().onDisconnect();
             ClientPrinterStateEngine.get().reset();
+            OptimisticBlockPlacementTracker.get().clearWithoutRollback();
             MissingBlockTracker.get().clear();
             SignTextSyncPlanner.get().clear();
             EasyPlaceServerProtocolHandler.get().clear();
@@ -64,7 +67,8 @@ public final class ClientNetworkHandler {
                 }
             }
             ClientPrinterStateEngine.get().onClientTick(mc);
-            EasyPlaceServerProtocolHandler.get().onClientTick();
+            OptimisticBlockPlacementTracker.get().onClientTick(mc);
+            EasyPlaceServerProtocolHandler.get().onClientTick(mc);
             MissingBlockTracker.get().onClientTick(mc);
             PrinterModeController.get().onClientTick(mc);
         });

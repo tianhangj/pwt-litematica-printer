@@ -51,6 +51,7 @@ public final class PrinterSettings {
     private volatile double scanTimeBudgetMs = 2.5;
     private volatile int multiPlaceBatchSize = 32;
     private volatile boolean respectRenderLayer = true;
+    private volatile boolean optimisticBlockPlacement = false;
     private volatile boolean easyPlaceUseServerProtocol = false;
     private volatile boolean ctrlMiddleClickPlayerHead = true;
     private volatile int toolMinRemainingDurability = 10;
@@ -179,6 +180,14 @@ public final class PrinterSettings {
 
     public void setRespectRenderLayer(boolean respectRenderLayer) {
         this.respectRenderLayer = respectRenderLayer;
+    }
+
+    public boolean optimisticBlockPlacement() {
+        return optimisticBlockPlacement;
+    }
+
+    public void setOptimisticBlockPlacement(boolean optimisticBlockPlacement) {
+        this.optimisticBlockPlacement = optimisticBlockPlacement;
     }
 
     public boolean easyPlaceUseServerProtocol() {

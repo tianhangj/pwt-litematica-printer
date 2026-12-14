@@ -298,6 +298,7 @@ public final class ClientPrinterStateEngine {
 
     public synchronized void reset() {
         ring.clear();
+        OptimisticBlockPlacementTracker.get().clearWithoutRollback();
         itemSlotCache.clear();
         posCooldownUntilMs.clear();
         deferredExternalAction = null;
@@ -314,6 +315,7 @@ public final class ClientPrinterStateEngine {
             return;
         }
         ring.clear();
+        OptimisticBlockPlacementTracker.get().clearWithoutRollback();
         itemSlotCache.clear();
         posCooldownUntilMs.clear();
         deferredExternalAction = null;
@@ -422,6 +424,7 @@ public final class ClientPrinterStateEngine {
         ClientPlayNetworking.send(new PrinterPayloads.SwapAndPlaceC2SPayload(
                 new SwapAndPlaceC2S(reqId, source, hotbar, pos, itemId, targetState, flags)
         ));
+        OptimisticBlockPlacementTracker.get().predictSingle(mc, reqId, itemId, pos, targetState, now);
         return true;
     }
 
@@ -483,6 +486,7 @@ public final class ClientPrinterStateEngine {
         ClientPlayNetworking.send(new PrinterPayloads.SwapAndPlaceC2SPayload(
                 new SwapAndPlaceC2S(reqId, source, hotbar, pos, itemId, targetState, flags)
         ));
+        OptimisticBlockPlacementTracker.get().predictSingle(mc, reqId, itemId, pos, targetState, now);
         return true;
     }
 
@@ -633,6 +637,7 @@ public final class ClientPrinterStateEngine {
         ClientPlayNetworking.send(new PrinterPayloads.SwapAndMultiPlaceC2SPayload(
                 new SwapAndMultiPlaceC2S(reqId, source, hotbar, itemId, entries)
         ));
+        OptimisticBlockPlacementTracker.get().predictBatch(mc, reqId, itemId, entries, now);
         return true;
     }
 
@@ -799,6 +804,7 @@ public final class ClientPrinterStateEngine {
         ClientPlayNetworking.send(new PrinterPayloads.VerifiedPlaceC2SPayload(
                 new VerifiedPlaceC2S(reqId, hotbar, pos, itemId, blockId, targetState, flags)
         ));
+        OptimisticBlockPlacementTracker.get().predictSingle(mc, reqId, itemId, pos, targetState, now);
         return true;
     }
 
@@ -823,6 +829,7 @@ public final class ClientPrinterStateEngine {
         ClientPlayNetworking.send(new PrinterPayloads.VerifiedMultiPlaceC2SPayload(
                 new VerifiedMultiPlaceC2S(reqId, hotbar, itemId, entries)
         ));
+        OptimisticBlockPlacementTracker.get().predictBatch(mc, reqId, itemId, entries, now);
         return true;
     }
 
@@ -979,6 +986,7 @@ public final class ClientPrinterStateEngine {
                 PrinterServerGuard.get().compatFilter().markRuntimeUnsupportedItem(pending.itemId());
             }
         }
+        OptimisticBlockPlacementTracker.get().completeSingle(mc, resp.requestId(), resp.status() == PlaceStatus.SUCCESS);
         confirmedSnapshot.reconcileOuterSlotAuthoritative(pending.targetOuterSlot(), resp.afterHotbarStack());
         afterReconcile(mc, List.of(pending.targetOuterSlot()));
     }
@@ -992,6 +1000,7 @@ public final class ClientPrinterStateEngine {
             return;
         }
         long mask = resp.successMask();
+        OptimisticBlockPlacementTracker.get().completeMask(mc, resp.requestId(), mask);
         List<WireBlockPos> positions = pending.positions();
         for (int i = 0; i < positions.size() && i < 64; i++) {
             if ((mask & (1L << i)) == 0L) {
@@ -1045,6 +1054,11 @@ public final class ClientPrinterStateEngine {
                 PrinterServerGuard.get().compatFilter().markRuntimeUnsupportedItem(pending.itemId());
             }
         }
+        OptimisticBlockPlacementTracker.get().completeSingle(
+                mc,
+                resp.requestId(),
+                resp.swapStatus() == SwapStatus.SUCCESS && resp.placeStatus() == PlaceStatus.SUCCESS
+        );
         reconcileSlotRef(pending.sourceSlot(), resp.afterSource());
         confirmedSnapshot.reconcileOuterSlotAuthoritative(pending.targetOuterSlot(), resp.afterHotbar());
         afterReconcile(mc, List.of(pending.sourceSlot().outerSlot(), pending.targetOuterSlot()));
@@ -1062,6 +1076,11 @@ public final class ClientPrinterStateEngine {
             confirmedSnapshot.applySwap(pending.sourceSlot(), SlotRef.playerSlot(pending.hotbarSlot()));
         }
         long mask = resp.successMask();
+        OptimisticBlockPlacementTracker.get().completeMask(
+                mc,
+                resp.requestId(),
+                resp.swapStatus() == SwapStatus.SUCCESS ? mask : 0L
+        );
         List<WireBlockPos> positions = pending.positions();
         for (int i = 0; i < positions.size() && i < 64; i++) {
             if ((mask & (1L << i)) == 0L) {
@@ -1468,6 +1487,7 @@ public final class ClientPrinterStateEngine {
         if (ring.isHeadTimedOut(System.currentTimeMillis(), HEAD_TIMEOUT_MS)) {
             LOGGER.warn("In-flight printer request timed out (size={}); clearing ring and requesting inventory resync", ring.size());
             ring.clear();
+            OptimisticBlockPlacementTracker.get().rollbackEngineRequests(mc);
             sendInventorySyncRequest();
             rebuildSnapshotsFromPlayer(mc.player);
             if (state == SchedulerState.DRAINING_FOR_DISABLE) {
@@ -1606,6 +1626,7 @@ public final class ClientPrinterStateEngine {
             sendInventorySyncRequest();
         }
         ring.clear();
+        OptimisticBlockPlacementTracker.get().clearWithoutRollback();
         itemSlotCache.clear();
         posCooldownUntilMs.clear();
         deferredExternalAction = null;
@@ -1652,6 +1673,7 @@ public final class ClientPrinterStateEngine {
     private void handleUnexpectedResponse(Minecraft mc, int receivedId, int expectedId) {
         LOGGER.warn("Out-of-order response requestId={} (expected head={}); draining and resyncing", receivedId, expectedId);
         ring.clear();
+        OptimisticBlockPlacementTracker.get().rollbackEngineRequests(mc);
         if (mc.player != null) {
             sendInventorySyncRequest();
             rebuildSnapshotsFromPlayer(mc.player);

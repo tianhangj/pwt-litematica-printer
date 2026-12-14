@@ -11,6 +11,7 @@ import pwt.litematica.printer.client.config.PrinterSettings;
 import pwt.litematica.printer.client.network.PrinterServerGuard;
 import pwt.litematica.printer.client.platform.ClientPlatformAdapter;
 import pwt.litematica.printer.client.state.ClientWireConverter;
+import pwt.litematica.printer.client.state.OptimisticBlockPlacementTracker;
 import pwt.litematica.printer.common.PrinterConstants;
 import pwt.litematica.printer.common.protocol.VerifiedSignUpdateC2S;
 import pwt.litematica.printer.common.protocol.VerifiedSignUpdateS2C;
@@ -52,7 +53,8 @@ public final class SignTextSyncPlanner {
     public void trySync(Minecraft mc, ClientLevel clientLevel, Level schematicWorld, BlockPos pos) {
         if (!PrinterSettings.get().copySignText()
                 || !PrinterServerGuard.get().isReady()
-                || mc.getConnection() == null) {
+                || mc.getConnection() == null
+                || OptimisticBlockPlacementTracker.get().hasPendingAt(pos)) {
             return;
         }
         BlockEntity worldBe = clientLevel.getBlockEntity(pos);

@@ -17,6 +17,7 @@ import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
 import pwt.litematica.printer.client.mode.PrinterModeController;
 import pwt.litematica.printer.client.scan.DirtyRegionTracker;
 import pwt.litematica.printer.client.state.ClientPrinterStateEngine;
+import pwt.litematica.printer.client.state.OptimisticBlockPlacementTracker;
 
 /**
  * Observes authoritative server inventory packets for dual-branch Fast Path vs Barrier Sync reconciliation.
@@ -51,19 +52,27 @@ public abstract class MixinClientPacketListener {
     @Inject(method = "handleBlockUpdate", at = @At("TAIL"))
     private void pwt$onHandleBlockUpdate(ClientboundBlockUpdatePacket packet, CallbackInfo ci) {
         DirtyRegionTracker.get().markBlockDirty(packet.getPos());
+        OptimisticBlockPlacementTracker.get().onServerBlockUpdate(packet.getPos(), packet.getBlockState());
     }
 
     @Inject(method = "handleChunkBlocksUpdate", at = @At("TAIL"))
     private void pwt$onHandleChunkBlocksUpdate(ClientboundSectionBlocksUpdatePacket packet, CallbackInfo ci) {
-        packet.runUpdates((pos, state) -> DirtyRegionTracker.get().markBlockDirty(pos));
+        packet.runUpdates((pos, state) -> {
+            DirtyRegionTracker.get().markBlockDirty(pos);
+            OptimisticBlockPlacementTracker.get().onServerBlockUpdate(pos, state);
+        });
     }
 
     @Inject(method = "handleLevelChunkWithLight", at = @At("TAIL"))
     private void pwt$onHandleLevelChunkWithLight(ClientboundLevelChunkWithLightPacket packet, CallbackInfo ci) {
         //#if MC >= 260300
-        //$$ DirtyRegionTracker.get().markChunkDirty(packet.x(), packet.z());
+        //$$ int chunkX = packet.x();
+        //$$ int chunkZ = packet.z();
         //#else
-        DirtyRegionTracker.get().markChunkDirty(packet.getX(), packet.getZ());
+        int chunkX = packet.getX();
+        int chunkZ = packet.getZ();
         //#endif
+        DirtyRegionTracker.get().markChunkDirty(chunkX, chunkZ);
+        OptimisticBlockPlacementTracker.get().onServerChunkLoad(chunkX, chunkZ);
     }
 }

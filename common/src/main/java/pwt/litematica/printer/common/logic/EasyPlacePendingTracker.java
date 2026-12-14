@@ -2,8 +2,10 @@ package pwt.litematica.printer.common.logic;
 
 import pwt.litematica.printer.common.wire.WireBlockPos;
 
+import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.Iterator;
+import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 
@@ -123,11 +125,20 @@ public final class EasyPlacePendingTracker {
     }
 
     public synchronized void pruneExpired(long nowMs, long timeoutMs) {
+        pruneExpiredAndReturnIds(nowMs, timeoutMs);
+    }
+
+    public synchronized List<Integer> pruneExpiredAndReturnIds(long nowMs, long timeoutMs) {
+        List<Integer> expiredIds = List.of();
         if (timeoutMs > 0L && !pendingByRequestId.isEmpty()) {
             Iterator<Map.Entry<Integer, PendingRequest>> it = pendingByRequestId.entrySet().iterator();
             while (it.hasNext()) {
                 PendingRequest req = it.next().getValue();
                 if (nowMs - req.sentAtMs() >= timeoutMs) {
+                    if (expiredIds.isEmpty()) {
+                        expiredIds = new ArrayList<>();
+                    }
+                    expiredIds.add(req.requestId());
                     it.remove();
                     decrementInFlightPos(req.pos());
                 }
@@ -136,6 +147,7 @@ public final class EasyPlacePendingTracker {
         if (!cooldownUntilMs.isEmpty()) {
             cooldownUntilMs.entrySet().removeIf(entry -> nowMs >= entry.getValue());
         }
+        return expiredIds;
     }
 
     public synchronized void clear() {

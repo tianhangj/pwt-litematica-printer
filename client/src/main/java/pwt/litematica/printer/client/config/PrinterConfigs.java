@@ -65,6 +65,11 @@ public final class PrinterConfigs implements IConfigHandler {
     public static final ConfigDouble SCAN_TIME_BUDGET_MS = dbl("scanTimeBudgetMs", 2.5, 0.5, 20.0, "scan_time_budget_ms");
     public static final ConfigInteger MULTI_PLACE_BATCH_SIZE = integer("multiPlaceBatchSize", 32, 1, PrinterConstants.MAX_BATCH_SIZE, "multi_place_batch_size");
     public static final ConfigBoolean RESPECT_RENDER_LAYER = bool("respectRenderLayer", true, "respect_render_layer");
+    public static final ConfigBoolean OPTIMISTIC_BLOCK_PLACEMENT = bool(
+            "optimisticBlockPlacement",
+            false,
+            "optimistic_block_placement"
+    );
     public static final ConfigBoolean EASY_PLACE_USE_SERVER_PROTOCOL = bool(
             "easyPlaceUseServerProtocol",
             false,
@@ -85,6 +90,7 @@ public final class PrinterConfigs implements IConfigHandler {
             SCAN_TIME_BUDGET_MS,
             MULTI_PLACE_BATCH_SIZE,
             RESPECT_RENDER_LAYER,
+            OPTIMISTIC_BLOCK_PLACEMENT,
             EASY_PLACE_USE_SERVER_PROTOCOL,
             CTRL_MIDDLE_CLICK_PLAYER_HEAD,
             TOOL_MIN_REMAINING_DURABILITY
@@ -525,6 +531,7 @@ public final class PrinterConfigs implements IConfigHandler {
         settings.setScanTimeBudgetMs(SCAN_TIME_BUDGET_MS.getDoubleValue());
         settings.setMultiPlaceBatchSize(MULTI_PLACE_BATCH_SIZE.getIntegerValue());
         settings.setRespectRenderLayer(RESPECT_RENDER_LAYER.getBooleanValue());
+        settings.setOptimisticBlockPlacement(OPTIMISTIC_BLOCK_PLACEMENT.getBooleanValue());
         settings.setEasyPlaceUseServerProtocol(EASY_PLACE_USE_SERVER_PROTOCOL.getBooleanValue());
         settings.setCtrlMiddleClickPlayerHead(CTRL_MIDDLE_CLICK_PLAYER_HEAD.getBooleanValue());
         settings.setToolMinRemainingDurability(TOOL_MIN_REMAINING_DURABILITY.getIntegerValue());

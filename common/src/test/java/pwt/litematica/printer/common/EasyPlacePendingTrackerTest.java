@@ -15,6 +15,7 @@ import pwt.litematica.printer.common.wire.WireBlockState;
 import pwt.litematica.printer.common.wire.WireItemStack;
 
 import java.lang.reflect.Field;
+import java.util.List;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
@@ -90,7 +91,8 @@ class EasyPlacePendingTrackerTest {
         assertTrue(tracker.isOuterSlotBusy(15));
         assertFalse(tracker.isOuterSlotBusy(5));
 
-        tracker.pruneExpired(6100L, 5000L);
+        List<Integer> expiredIds = tracker.pruneExpiredAndReturnIds(6100L, 5000L);
+        assertEquals(List.of(id1), expiredIds);
         assertEquals(1, tracker.inFlightCount());
         assertFalse(tracker.isPosInFlightOrCooldown(p1, 6100L));
         assertTrue(tracker.isPosInFlightOrCooldown(p2, 6100L));

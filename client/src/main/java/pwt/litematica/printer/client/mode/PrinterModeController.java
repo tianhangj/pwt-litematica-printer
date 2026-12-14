@@ -17,6 +17,7 @@ import pwt.litematica.printer.client.platform.ClientPlatformAdapter;
 import pwt.litematica.printer.client.scan.DirtyRegionTracker;
 import pwt.litematica.printer.client.state.ClientPrinterStateEngine;
 import pwt.litematica.printer.client.state.ClientWireConverter;
+import pwt.litematica.printer.client.state.OptimisticBlockPlacementTracker;
 
 import java.util.EnumMap;
 import java.util.Map;
@@ -141,6 +142,7 @@ public final class PrinterModeController {
         enabled = false;
         runningMode = PrinterMode.NONE;
         DirtyRegionTracker.get().clear();
+        OptimisticBlockPlacementTracker.get().clearWithoutRollback();
         notifyEnabledState(false);
     }
 
@@ -152,6 +154,7 @@ public final class PrinterModeController {
 
     public synchronized void onRespawn(Minecraft mc) {
         DirtyRegionTracker.get().clear();
+        OptimisticBlockPlacementTracker.get().clearWithoutRollback();
         SignTextSyncPlanner.get().clear();
         EasyPlaceServerProtocolHandler.get().clear();
         if (PrinterSettings.get().autoDisablePrinter()) {
