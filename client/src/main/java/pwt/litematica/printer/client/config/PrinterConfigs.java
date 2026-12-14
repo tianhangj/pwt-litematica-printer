@@ -59,6 +59,7 @@ public final class PrinterConfigs implements IConfigHandler {
             KeybindSettings.PRESS_ALLOWEXTRA,
             "enabled"
     );
+    public static final ConfigBoolean AUTO_DISABLE_PRINTER = bool("autoDisablePrinter", true, "auto_disable_printer");
     public static final ConfigOptionList ACTIVE_MODE = optionList("activeMode", PrinterOptionEntries.ModeEntry.PRINT, "active_mode");
     public static final ConfigDouble REACH_DISTANCE = dbl("reachDistance", 4.5, 1.0, 8.0, "reach_distance");
     public static final ConfigDouble SCAN_TIME_BUDGET_MS = dbl("scanTimeBudgetMs", 2.5, 0.5, 20.0, "scan_time_budget_ms");
@@ -73,6 +74,7 @@ public final class PrinterConfigs implements IConfigHandler {
 
     public static final ImmutableList<IConfigBase> CORE_OPTIONS = ImmutableList.of(
             CORE_ENABLED,
+            AUTO_DISABLE_PRINTER,
             ACTIVE_MODE,
             REACH_DISTANCE,
             SCAN_TIME_BUDGET_MS,
@@ -503,6 +505,7 @@ public final class PrinterConfigs implements IConfigHandler {
         ClientPrinterStateEngine engine = ClientPrinterStateEngine.get();
 
         // Core
+        settings.setAutoDisablePrinter(AUTO_DISABLE_PRINTER.getBooleanValue());
         settings.setActiveMode(((PrinterOptionEntries.ModeEntry) ACTIVE_MODE.getOptionListValue()).toMode());
         settings.setReachDistance(REACH_DISTANCE.getDoubleValue());
         settings.setScanTimeBudgetMs(SCAN_TIME_BUDGET_MS.getDoubleValue());

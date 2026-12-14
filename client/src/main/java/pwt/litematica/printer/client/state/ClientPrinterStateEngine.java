@@ -295,6 +295,28 @@ public final class ClientPrinterStateEngine {
         state = SchedulerState.IDLE;
     }
 
+    public synchronized void onRespawnKeepActive(Minecraft mc) {
+        if (state == SchedulerState.IDLE) {
+            return;
+        }
+        ring.clear();
+        itemSlotCache.clear();
+        posCooldownUntilMs.clear();
+        deferredExternalAction = null;
+        resyncAfterExternalEnd = false;
+        suppressUseItemOpen = false;
+        actionsDispatchedThisTick = 0;
+        clearDisableReturnState();
+        if (mc.player == null) {
+            state = SchedulerState.IDLE;
+            return;
+        }
+        rebuildSnapshotsFromPlayer(mc.player);
+        state = (mc.player.containerMenu == mc.player.inventoryMenu && !mc.player.isUsingItem())
+                ? SchedulerState.ACTIVE
+                : SchedulerState.WAITING_EXTERNAL_END;
+    }
+
     public synchronized boolean schedulePlace(
             Minecraft mc,
             WireBlockPos pos,

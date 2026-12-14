@@ -1,6 +1,7 @@
 package pwt.litematica.printer.client.mode;
 
 import net.minecraft.client.Minecraft;
+import pwt.litematica.printer.client.compat.EasyPlaceServerProtocolHandler;
 import pwt.litematica.printer.client.config.PrinterMode;
 import pwt.litematica.printer.client.config.PrinterSettings;
 import pwt.litematica.printer.client.mode.bedrock.BedrockModeHandler;
@@ -8,6 +9,7 @@ import pwt.litematica.printer.client.mode.fill.FillModeHandler;
 import pwt.litematica.printer.client.mode.fluid.FluidModeHandler;
 import pwt.litematica.printer.client.mode.mine.MineModeHandler;
 import pwt.litematica.printer.client.mode.print.PrintModeHandler;
+import pwt.litematica.printer.client.mode.print.SignTextSyncPlanner;
 import pwt.litematica.printer.client.network.PrinterServerGuard;
 import pwt.litematica.printer.client.scan.DirtyRegionTracker;
 import pwt.litematica.printer.client.state.ClientPrinterStateEngine;
@@ -129,6 +131,41 @@ public final class PrinterModeController {
         enabled = false;
         runningMode = PrinterMode.NONE;
         DirtyRegionTracker.get().clear();
+        notifyEnabledState(false);
+    }
+
+    public synchronized void onEnterWorld(Minecraft mc) {
+        if (PrinterSettings.get().autoDisablePrinter()) {
+            forceDisableOnLifecycleEvent(mc);
+        }
+    }
+
+    public synchronized void onRespawn(Minecraft mc) {
+        DirtyRegionTracker.get().clear();
+        SignTextSyncPlanner.get().clear();
+        EasyPlaceServerProtocolHandler.get().clear();
+        if (PrinterSettings.get().autoDisablePrinter()) {
+            forceDisableOnLifecycleEvent(mc);
+            return;
+        }
+        if (enabled) {
+            deactivateActiveHandler(mc);
+            ModeHandler handler = handlers.get(runningMode);
+            if (handler != null) {
+                handler.onActivate(mc);
+            }
+            ClientPrinterStateEngine.get().onRespawnKeepActive(mc);
+        }
+    }
+
+    private void forceDisableOnLifecycleEvent(Minecraft mc) {
+        deactivateActiveHandler(mc);
+        enabled = false;
+        runningMode = PrinterMode.NONE;
+        DirtyRegionTracker.get().clear();
+        SignTextSyncPlanner.get().clear();
+        EasyPlaceServerProtocolHandler.get().clear();
+        ClientPrinterStateEngine.get().reset();
         notifyEnabledState(false);
     }
 

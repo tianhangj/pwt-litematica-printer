@@ -91,6 +91,8 @@
 
   "pwt_printer.config.name.enabled": "Printer Enabled",
   "pwt_printer.config.comment.enabled": "Master toggle (requires compatible 26.1.2 companion server).",
+  "pwt_printer.config.name.auto_disable_printer": "Auto Disable Printer",
+  "pwt_printer.config.comment.auto_disable_printer": "Automatically disables the printer when respawning, entering a world, or changing dimensions (enabled by default).",
   "pwt_printer.config.name.active_mode": "Active Mode",
   "pwt_printer.config.comment.active_mode": "Current automation mode: Print, Fluid, Fill, Mine, or Bedrock.",
   "pwt_printer.config.name.reach_distance": "Reach Distance",

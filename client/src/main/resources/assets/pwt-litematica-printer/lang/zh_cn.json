@@ -91,6 +91,8 @@
 
   "pwt_printer.config.name.enabled": "启用打印机",
   "pwt_printer.config.comment.enabled": "总开关（需检测到兼容的 26.1.2 伴生服务端才可开启）。",
+  "pwt_printer.config.name.auto_disable_printer": "自动关闭打印机",
+  "pwt_printer.config.comment.auto_disable_printer": "在复活、进入世界或切换维度时自动关闭打印机（默认开启）。",
   "pwt_printer.config.name.active_mode": "工作模式",
   "pwt_printer.config.comment.active_mode": "选择当前激活的模式：打印、排流体、填充、挖掘或破基岩。",
   "pwt_printer.config.name.reach_distance": "交互距离",

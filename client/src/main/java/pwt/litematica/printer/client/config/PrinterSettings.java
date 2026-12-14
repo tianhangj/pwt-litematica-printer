@@ -46,6 +46,7 @@ public final class PrinterSettings {
 
     // Core & scanning
     private volatile PrinterMode activeMode = PrinterMode.PRINT;
+    private volatile boolean autoDisablePrinter = true;
     private volatile double reachDistance = 4.5;
     private volatile double scanTimeBudgetMs = 2.5;
     private volatile int multiPlaceBatchSize = 32;
@@ -136,6 +137,14 @@ public final class PrinterSettings {
 
     public void setActiveMode(PrinterMode activeMode) {
         this.activeMode = activeMode == null ? PrinterMode.NONE : activeMode;
+    }
+
+    public boolean autoDisablePrinter() {
+        return autoDisablePrinter;
+    }
+
+    public void setAutoDisablePrinter(boolean autoDisablePrinter) {
+        this.autoDisablePrinter = autoDisablePrinter;
     }
 
     public double reachDistance() {

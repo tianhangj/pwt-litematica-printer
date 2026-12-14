@@ -139,3 +139,8 @@
       - 在 `ClientPlatformAdapter` / `ClientPlatformAdapterImpl` 新增 `swingHand` 隔离 MC `26.1.2 / 26.2` 与 `26.3`（`SwingAnimation.DEFAULT`）的挥手签名差异。
     - 将 `gradle.properties` 的 `mod_version` 升至 `1.1.4`（仅客户端 PATCH 变更，协议版本保持 `1`）。
     - 验证结果：`:common:test` 36/36 通过（0 失败/0 跳过）、`:server:test` 13/13 通过（0 失败/0 跳过），全版本 `assemble`（`26.1.2 / 26.2 / 26.3` + `server` + `client-wrapper`）编译打包成功，`build/libs/` 产物为 `pwt-litematica-printer-server-1.1+mc26.1.2.jar` 与 `pwt-litematica-printer-client-1.1.4.jar`。
+  - 自动关闭打印机功能（`1.1.5` / `PROTOCOL_VERSION = 1`）：
+    - 在 `PrinterConfigs`（「核心」标签页）与 `PrinterSettings` 新增 `autoDisablePrinter`（`AUTO_DISABLE_PRINTER`，默认 `true`），并补充 `zh_cn.json` 与 `en_us.json` 中英文本地化（「自动关闭打印机 / Auto Disable Printer」）。
+    - 在 `MixinClientPacketListener` 挂钩 `handleLogin` 与 `handleRespawn`（`@At("TAIL")`，位于主线程执行阶段），分别调用 `PrinterModeController#onEnterWorld` 与 `PrinterModeController#onRespawn`：开启时在进入世界、复活或切换维度后自动关闭打印机并重置状态机与临时追踪器，同步将 `CORE_ENABLED` 置为 `false`；关闭该选项后在复活或切换维度时通过 `ClientPrinterStateEngine#onRespawnKeepActive` 重建背包快照并刷新模式处理器以保持启用。
+    - 将 `gradle.properties` 的 `mod_version` 升至 `1.1.5`（仅客户端 PATCH 变更，协议版本保持 `1`）。
+    - 验证结果：`:common:test` 36/36 通过（0 失败/0 跳过）、`:server:test` 13/13 通过（0 失败/0 跳过），全版本 `assemble`（`26.1.2 / 26.2 / 26.3` + `server` + `client-wrapper`）编译打包成功，`build/libs/` 产物为 `pwt-litematica-printer-server-1.1+mc26.1.2.jar` 与 `pwt-litematica-printer-client-1.1.5.jar`。
