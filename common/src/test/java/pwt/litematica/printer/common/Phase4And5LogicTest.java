@@ -36,6 +36,38 @@ class Phase4And5LogicTest {
     }
 
     @Test
+    void scanBoxReachBoxAndTryCreateHandleOutOfBoundsYGracefully() {
+        assertNull(ScanBox.tryCreate(-1064, 256, -254, -1051, 255, -241));
+        assertEquals(
+                new ScanBox(-10, 0, -10, 10, 255, 10),
+                ScanBox.tryCreate(-10, 0, -10, 10, 255, 10)
+        );
+
+        // Nether roof crash case: eyeY above Nether maxY=255 so minY=256 > maxY=255
+        assertNull(ScanBox.reachBox(-1057.97, 263.28, -247.59, 6.0, 0, 255));
+
+        // Void below minY
+        assertNull(ScanBox.reachBox(0.0, -80.0, 0.0, 4.5, -64, 319));
+
+        // Edge-touching at maxY=255
+        assertEquals(
+                new ScanBox(-5, 255, -5, 5, 255, 5),
+                ScanBox.reachBox(0.0, 260.0, 0.0, 5.0, 0, 255)
+        );
+
+        // Normal in-world case
+        assertEquals(
+                new ScanBox(-5, 59, -5, 6, 70, 6),
+                ScanBox.reachBox(0.5, 64.6, 0.5, 4.5, -64, 319)
+        );
+
+        // Non-finite inputs
+        assertNull(ScanBox.reachBox(Double.NaN, 64.0, 0.0, 4.5, -64, 319));
+        assertNull(ScanBox.reachBox(0.0, Double.POSITIVE_INFINITY, 0.0, 4.5, -64, 319));
+        assertNull(ScanBox.reachBox(0.0, 64.0, 0.0, Double.NaN, -64, 319));
+    }
+
+    @Test
     void floatingCandleColumnPolicyEnforcesTopDownAndSupportExceptions() {
         FloatingCandleColumnPolicy policy = new FloatingCandleColumnPolicy(List.of(
                 new WireBlockPos(4, 70, 8),

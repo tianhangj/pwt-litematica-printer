@@ -3,6 +3,7 @@ package pwt.litematica.printer.client.scan;
 import net.minecraft.client.player.LocalPlayer;
 import net.minecraft.core.BlockPos;
 import net.minecraft.world.phys.Vec3;
+import org.jetbrains.annotations.Nullable;
 import pwt.litematica.printer.client.platform.ClientPlatformAdapter;
 import pwt.litematica.printer.common.logic.ScanBox;
 
@@ -32,18 +33,15 @@ public final class TimeBudgetedAreaScanner {
         hasCursor = false;
     }
 
-    public static ScanBox buildReachBox(LocalPlayer player, double reachDistance) {
+    public static @Nullable ScanBox buildReachBox(LocalPlayer player, double reachDistance) {
         Vec3 eye = player.getEyePosition();
-        int r = (int) Math.ceil(Math.max(1.0, reachDistance));
-        int minY = Math.max(player.level().getMinY(), (int) Math.floor(eye.y) - r);
-        int maxY = Math.min(player.level().getMaxY(), (int) Math.ceil(eye.y) + r);
-        return new ScanBox(
-                (int) Math.floor(eye.x) - r,
-                minY,
-                (int) Math.floor(eye.z) - r,
-                (int) Math.ceil(eye.x) + r,
-                maxY,
-                (int) Math.ceil(eye.z) + r
+        return ScanBox.reachBox(
+                eye.x,
+                eye.y,
+                eye.z,
+                reachDistance,
+                player.level().getMinY(),
+                player.level().getMaxY()
         );
     }
 

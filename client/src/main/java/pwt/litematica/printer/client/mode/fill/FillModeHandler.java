@@ -76,6 +76,9 @@ public final class FillModeHandler implements ModeHandler {
         ClientPlatformAdapter platform = ClientPlatformAdapter.get();
         PrinterSettings settings = PrinterSettings.get();
         ScanBox reachBox = TimeBudgetedAreaScanner.buildReachBox(player, settings.reachDistance());
+        if (reachBox == null) {
+            return;
+        }
         List<ScanBox> activeBoxes = TimeBudgetedAreaScanner.intersectWithReachAndLayer(
                 platform.getSelectionBoxes(),
                 reachBox,

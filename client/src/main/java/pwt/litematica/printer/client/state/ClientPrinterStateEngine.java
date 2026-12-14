@@ -112,6 +112,7 @@ public final class ClientPrinterStateEngine {
     private int disableReturnRetryDelayTicks;
     private int disableReturnRateLimitRetries;
     private int actionsDispatchedThisTick;
+    private volatile int blockedHotbarShulkerSlot = -1;
 
     private ClientPrinterStateEngine() {
     }
@@ -130,9 +131,16 @@ public final class ClientPrinterStateEngine {
 
     public synchronized boolean canScheduleNewRequests() {
         return state == SchedulerState.ACTIVE
+                && blockedHotbarShulkerSlot < 0
                 && PrinterServerGuard.get().isReady()
                 && ring.canEnqueue()
                 && canAffordActionCost(1);
+    }
+
+    public synchronized int consumeHotbarShulkerBlockedSlot() {
+        int slot = blockedHotbarShulkerSlot;
+        blockedHotbarShulkerSlot = -1;
+        return slot;
     }
 
     public synchronized int remainingActionBudgetThisTick() {
@@ -253,6 +261,7 @@ public final class ClientPrinterStateEngine {
             return false;
         }
         clearDisableReturnState();
+        blockedHotbarShulkerSlot = -1;
         actionsDispatchedThisTick = 0;
         if (state == SchedulerState.DRAINING_FOR_DISABLE && !ring.isEmpty()) {
             deferredExternalAction = null;
@@ -296,6 +305,7 @@ public final class ClientPrinterStateEngine {
         suppressUseItemOpen = false;
         actionsDispatchedThisTick = 0;
         clearDisableReturnState();
+        blockedHotbarShulkerSlot = -1;
         state = SchedulerState.IDLE;
     }
 
@@ -311,6 +321,7 @@ public final class ClientPrinterStateEngine {
         suppressUseItemOpen = false;
         actionsDispatchedThisTick = 0;
         clearDisableReturnState();
+        blockedHotbarShulkerSlot = -1;
         if (mc.player == null) {
             state = SchedulerState.IDLE;
             return;
@@ -389,8 +400,14 @@ public final class ClientPrinterStateEngine {
             return enqueueDirectPlace(mc, hotbar, pos, itemId, blockId, targetState, flags, expectedDelta, false, creative, now);
         }
 
+        if (checkAndBlockHotbarShulkerBeforePrep(hotbar)) {
+            return false;
+        }
         ReturnPrepResult prep = prepareReturnFirstIfNeeded(mc, hotbar, source, creative, now);
         if (prep != ReturnPrepResult.NO_ACTION) {
+            return false;
+        }
+        if (checkAndBlockHotbarShulkerBeforeSwap(hotbar, source)) {
             return false;
         }
         if (!ring.canEnqueue(1) || !canAffordActionCost(1)) {
@@ -451,6 +468,9 @@ public final class ClientPrinterStateEngine {
         if (prep != ReturnPrepResult.NO_ACTION) {
             return false;
         }
+        if (optimisticSnapshot.wouldSwapNestShulker(source, SlotRef.playerSlot(offhand))) {
+            return false;
+        }
         if (!ring.canEnqueue(1) || !canAffordActionCost(1)) {
             return false;
         }
@@ -505,12 +525,18 @@ public final class ClientPrinterStateEngine {
         if (source.kind() == SlotRef.Kind.PLAYER_INV && source.outerSlot() == hotbar) {
             return EnsureResult.READY_IN_HOTBAR;
         }
+        if (checkAndBlockHotbarShulkerBeforePrep(hotbar)) {
+            return EnsureResult.UNAVAILABLE;
+        }
         ReturnPrepResult prep = prepareReturnFirstIfNeeded(mc, hotbar, source, creative, now);
         if (prep == ReturnPrepResult.BLOCKED) {
             return EnsureResult.UNAVAILABLE;
         }
         if (prep == ReturnPrepResult.RETURN_ENQUEUED_WAIT_NEXT_TICK) {
             return EnsureResult.SWAPPED_ENQUEUED;
+        }
+        if (checkAndBlockHotbarShulkerBeforeSwap(hotbar, source)) {
+            return EnsureResult.UNAVAILABLE;
         }
         if (!ring.canEnqueue(1) || !canAffordActionCost(1)) {
             return EnsureResult.UNAVAILABLE;
@@ -586,8 +612,14 @@ public final class ClientPrinterStateEngine {
             return enqueueDirectMultiPlace(mc, hotbar, itemId, entries, positions, totalExpectedDelta, creative, now);
         }
 
+        if (checkAndBlockHotbarShulkerBeforePrep(hotbar)) {
+            return false;
+        }
         ReturnPrepResult prep = prepareReturnFirstIfNeeded(mc, hotbar, source, creative, now);
         if (prep != ReturnPrepResult.NO_ACTION) {
+            return false;
+        }
+        if (checkAndBlockHotbarShulkerBeforeSwap(hotbar, source)) {
             return false;
         }
         int cost = entries.size();
@@ -606,6 +638,9 @@ public final class ClientPrinterStateEngine {
 
     public synchronized boolean scheduleSwap(Minecraft mc, SlotRef slotA, SlotRef slotB) {
         if (mc.player == null || !canScheduleNewRequests() || !canAffordActionCost(1) || slotA.equals(slotB)) {
+            return false;
+        }
+        if (optimisticSnapshot.wouldSwapNestShulker(slotA, slotB)) {
             return false;
         }
         int reqId = nextRequestId();
@@ -663,8 +698,14 @@ public final class ClientPrinterStateEngine {
                 }
                 SlotRef source = slotOpt.get();
                 if (!(source.kind() == SlotRef.Kind.PLAYER_INV && source.outerSlot() == hotbar)) {
+                    if (checkAndBlockHotbarShulkerBeforePrep(hotbar)) {
+                        return false;
+                    }
                     ReturnPrepResult prep = prepareReturnFirstIfNeeded(mc, hotbar, source, creative, now);
                     if (prep != ReturnPrepResult.NO_ACTION) {
+                        return false;
+                    }
+                    if (checkAndBlockHotbarShulkerBeforeSwap(hotbar, source)) {
                         return false;
                     }
                     if (ring.canEnqueue(2) && canAffordActionCost(2)) {
@@ -853,13 +894,40 @@ public final class ClientPrinterStateEngine {
                 return ReturnPrepResult.BLOCKED;
             }
             int emptyMain = optimisticSnapshot.findEmptyMainInventorySlot(hotbar);
-            if (emptyMain < 0 || !ring.canEnqueue(1) || !canAffordActionCost(1)) {
+            if (emptyMain < 0) {
+                blockedHotbarShulkerSlot = hotbar;
+                return ReturnPrepResult.BLOCKED;
+            }
+            if (!ring.canEnqueue(1) || !canAffordActionCost(1)) {
                 return ReturnPrepResult.BLOCKED;
             }
             enqueueReturnSwap(mc, hotbar, SlotRef.playerSlot(emptyMain), true, now);
             return ReturnPrepResult.RETURN_ENQUEUED_WAIT_NEXT_TICK;
         }
         return ReturnPrepResult.NO_ACTION;
+    }
+
+    private boolean isHotbarHoldingNonEmptyShulker(int hotbarSlot) {
+        WireItemStack current = optimisticSnapshot.getPlayerStack(hotbarSlot);
+        return !current.empty()
+                && ClientWireConverter.isShulkerBoxItemId(current.itemId())
+                && !current.isContainerEmpty();
+    }
+
+    private boolean checkAndBlockHotbarShulkerBeforePrep(int hotbarSlot) {
+        if (isHotbarHoldingNonEmptyShulker(hotbarSlot)) {
+            blockedHotbarShulkerSlot = hotbarSlot;
+            return true;
+        }
+        return false;
+    }
+
+    private boolean checkAndBlockHotbarShulkerBeforeSwap(int hotbarSlot, SlotRef source) {
+        if (optimisticSnapshot.wouldSwapNestShulker(source, SlotRef.playerSlot(hotbarSlot))) {
+            blockedHotbarShulkerSlot = hotbarSlot;
+            return true;
+        }
+        return false;
     }
 
     private void enqueueCreativePick(
@@ -1515,7 +1583,7 @@ public final class ClientPrinterStateEngine {
             return false;
         }
         SlotRef source = SlotRef.playerSlot(outerSlot);
-        if (source.equals(target)) {
+        if (source.equals(target) || optimisticSnapshot.wouldSwapNestShulker(source, target)) {
             return false;
         }
         int reqId = nextRequestId();
@@ -1530,6 +1598,7 @@ public final class ClientPrinterStateEngine {
 
     private void finishDisable(Minecraft mc) {
         clearDisableReturnState();
+        blockedHotbarShulkerSlot = -1;
         if (refreshInventoryOnDisable
                 && mc.player != null
                 && mc.player.containerMenu == mc.player.inventoryMenu

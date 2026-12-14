@@ -23,6 +23,41 @@ public record ScanBox(int minX, int minY, int minZ, int maxX, int maxY, int maxZ
         );
     }
 
+    public static ScanBox tryCreate(int minX, int minY, int minZ, int maxX, int maxY, int maxZ) {
+        if (minX > maxX || minY > maxY || minZ > maxZ) {
+            return null;
+        }
+        return new ScanBox(minX, minY, minZ, maxX, maxY, maxZ);
+    }
+
+    public static ScanBox reachBox(
+            double eyeX,
+            double eyeY,
+            double eyeZ,
+            double reachDistance,
+            int levelMinY,
+            int levelMaxY
+    ) {
+        if (!Double.isFinite(eyeX)
+                || !Double.isFinite(eyeY)
+                || !Double.isFinite(eyeZ)
+                || !Double.isFinite(reachDistance)
+                || levelMinY > levelMaxY) {
+            return null;
+        }
+        int r = (int) Math.ceil(Math.max(1.0, reachDistance));
+        int minY = Math.max(levelMinY, (int) Math.floor(eyeY) - r);
+        int maxY = Math.min(levelMaxY, (int) Math.ceil(eyeY) + r);
+        return tryCreate(
+                (int) Math.floor(eyeX) - r,
+                minY,
+                (int) Math.floor(eyeZ) - r,
+                (int) Math.ceil(eyeX) + r,
+                maxY,
+                (int) Math.ceil(eyeZ) + r
+        );
+    }
+
     public boolean contains(int x, int y, int z) {
         return x >= minX && x <= maxX
                 && y >= minY && y <= maxY

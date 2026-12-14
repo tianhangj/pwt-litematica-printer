@@ -79,6 +79,7 @@
   "pwt_printer.message.player_head_given_name": "[PWT 打印机] 已获取玩家 %s 的头颅。",
   "pwt_printer.message.player_head_given_texture": "[PWT 打印机] 已获取自定义材质玩家头颅。",
   "pwt_printer.message.player_head_failed": "[PWT 打印机] 获取玩家头颅失败: %s",
+  "pwt_printer.message.clear_hotbar_shulker_slot": "[PWT 打印机] 请将槽位 %d 清空后开始打印",
 
   "pwt_printer.hud.state_on": "开启",
   "pwt_printer.hud.state_off": "关闭",

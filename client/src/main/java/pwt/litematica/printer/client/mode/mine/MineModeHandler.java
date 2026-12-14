@@ -69,6 +69,9 @@ public final class MineModeHandler implements ModeHandler {
 
         ClientPlatformAdapter platform = ClientPlatformAdapter.get();
         ScanBox reachBox = TimeBudgetedAreaScanner.buildReachBox(player, settings.reachDistance());
+        if (reachBox == null) {
+            return;
+        }
         List<ScanBox> sourceBoxes = settings.mineUseSelection() ? platform.getSelectionBoxes() : List.of(reachBox);
         List<ScanBox> activeBoxes = TimeBudgetedAreaScanner.intersectWithReachAndLayer(
                 sourceBoxes,

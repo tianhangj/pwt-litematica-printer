@@ -116,6 +116,9 @@ public final class BedrockModeHandler implements ModeHandler {
         int pistons = countItem(optimistic, "minecraft:piston");
         int torches = countItem(optimistic, "minecraft:redstone_torch");
         ScanBox reachBox = TimeBudgetedAreaScanner.buildReachBox(player, settings.reachDistance());
+        if (reachBox == null) {
+            return;
+        }
         List<ScanBox> sourceBoxes = settings.bedrockUseSelection() ? platform.getSelectionBoxes() : List.of(reachBox);
         List<ScanBox> activeBoxes = TimeBudgetedAreaScanner.intersectWithReachAndLayer(
                 sourceBoxes,

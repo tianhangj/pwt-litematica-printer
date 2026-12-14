@@ -204,12 +204,36 @@ public final class InventorySnapshot {
         }
     }
 
+    public boolean wouldSwapNestShulker(SlotRef slotA, SlotRef slotB) {
+        if (slotA.equals(slotB)) {
+            return false;
+        }
+        if (isSelfNestedRef(slotA, slotB) || isSelfNestedRef(slotB, slotA)) {
+            return true;
+        }
+        WireItemStack stackA = getStack(slotA);
+        WireItemStack stackB = getStack(slotB);
+        if (slotA.kind() == SlotRef.Kind.SHULKER_IN_PLAYER && !ClientWireConverter.canFitInsideShulker(stackB)) {
+            return true;
+        }
+        return slotB.kind() == SlotRef.Kind.SHULKER_IN_PLAYER && !ClientWireConverter.canFitInsideShulker(stackA);
+    }
+
+    private static boolean isSelfNestedRef(SlotRef playerSide, SlotRef shulkerSide) {
+        return playerSide.kind() == SlotRef.Kind.PLAYER_INV
+                && shulkerSide.kind() == SlotRef.Kind.SHULKER_IN_PLAYER
+                && playerSide.outerSlot() == shulkerSide.outerSlot();
+    }
+
     public void applySwap(SlotRef slotA, SlotRef slotB) {
         if (slotA.equals(slotB)) {
             return;
         }
         if (slotA.kind() == SlotRef.Kind.PLAYER_INV && slotB.kind() == SlotRef.Kind.PLAYER_INV) {
             swapPlayerOuterSlots(slotA.outerSlot(), slotB.outerSlot());
+            return;
+        }
+        if (wouldSwapNestShulker(slotA, slotB)) {
             return;
         }
         WireItemStack stackA = getStack(slotA);

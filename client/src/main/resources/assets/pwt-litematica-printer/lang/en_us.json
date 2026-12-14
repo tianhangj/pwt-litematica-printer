@@ -79,6 +79,7 @@
   "pwt_printer.message.player_head_given_name": "[PWT Printer] Received player head for %s.",
   "pwt_printer.message.player_head_given_texture": "[PWT Printer] Received textured player head.",
   "pwt_printer.message.player_head_failed": "[PWT Printer] Failed to obtain player head: %s",
+  "pwt_printer.message.clear_hotbar_shulker_slot": "[PWT Printer] Please clear hotbar slot %d before starting printing.",
 
   "pwt_printer.hud.state_on": "ON",
   "pwt_printer.hud.state_off": "OFF",

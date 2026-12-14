@@ -118,6 +118,17 @@ public final class ClientWireConverter {
                 && blockItem.getBlock() instanceof ShulkerBoxBlock;
     }
 
+    public static boolean canFitInsideShulker(WireItemStack stack) {
+        if (stack == null || stack.empty()) {
+            return true;
+        }
+        if (stack.containerItems() != null || isShulkerBoxItemId(stack.itemId())) {
+            return false;
+        }
+        Optional<Item> item = resolveItem(stack.itemId());
+        return item.isEmpty() || item.get().canFitInsideContainerItems();
+    }
+
     public static WireItemStack toWireItemStack(ItemStack stack, boolean includeContainer) {
         if (stack.isEmpty()) {
             return WireItemStack.EMPTY;

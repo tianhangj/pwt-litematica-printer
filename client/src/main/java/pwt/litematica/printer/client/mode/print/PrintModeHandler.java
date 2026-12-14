@@ -129,6 +129,9 @@ public final class PrintModeHandler implements ModeHandler {
 
         PrinterSettings settings = PrinterSettings.get();
         ScanBox reachBox = TimeBudgetedAreaScanner.buildReachBox(player, settings.reachDistance());
+        if (reachBox == null) {
+            return;
+        }
         List<ScanBox> activeBoxes = TimeBudgetedAreaScanner.intersectWithReachAndLayer(
                 platform.getSchematicPlacementBoxes(),
                 reachBox,
