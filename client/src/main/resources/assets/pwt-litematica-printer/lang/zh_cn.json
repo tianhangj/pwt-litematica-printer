@@ -18,6 +18,7 @@
   "pwt_printer.gui.button.select_fill_list": "填充名单",
   "pwt_printer.gui.button.select_mine_list": "挖掘名单",
   "pwt_printer.gui.button.select_block": "选择方块",
+  "pwt_printer.gui.button.printer_settings": "打印机设置",
 
   "pwt_printer.gui.badge.server_ready": "伴生服务端 %s 已就绪",
   "pwt_printer.gui.badge.server_mismatch": "服务端协议版本不匹配",

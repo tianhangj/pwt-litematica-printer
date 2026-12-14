@@ -10,6 +10,7 @@
 		"MixinMultiPlayerGameMode",
 		"MixinLitematicaWorldUtils",
 		"MixinLitematicaEasyPlaceUtils",
+		"MixinLitematicaGuiMainMenu",
 		"quickshulker.MixinClientQuickShulkerUtil",
 		"quickshulker.MixinClientBundleHelper",
 		"quickshulker.MixinClientMouseDraggedHandler"

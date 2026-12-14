@@ -18,6 +18,7 @@
   "pwt_printer.gui.button.select_fill_list": "Fill List",
   "pwt_printer.gui.button.select_mine_list": "Mine List",
   "pwt_printer.gui.button.select_block": "Select",
+  "pwt_printer.gui.button.printer_settings": "Printer Settings",
 
   "pwt_printer.gui.badge.server_ready": "Server %s READY",
   "pwt_printer.gui.badge.server_mismatch": "Protocol Mismatch",

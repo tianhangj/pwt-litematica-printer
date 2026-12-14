@@ -169,3 +169,7 @@
     - 创造模式放置忽略数量限制：在 `ClientPrinterStateEngine`（`schedulePlace`、`scheduleOffhandPlace`、`scheduleMultiPlace`）中，创造模式下将 `minCount` 统一视为 `1`，持有单个物品即可直接放置多数量叠加方块（蜡烛、海泡菜、海龟蛋、双层台阶、花簇、枯叶堆、雪层、发光地衣/藤蔓）与批量放置。
     - 补充 `PrinterConstantsTest`、`WireProtocolCodecTest` 与 `ServerPhase4And5RulesTest` 单元测试。
     - 验证结果：`:common:test` 37/37 通过（0 失败/0 跳过）、`:server:test` 16/16 通过（0 失败/0 跳过），全版本 `assemble`（`26.1.2 / 26.2 / 26.3` + `server` + `client-wrapper`）编译打包成功，`build/libs/` 产物为 `pwt-litematica-printer-server-1.3+mc26.1.2.jar` 与 `pwt-litematica-printer-client-1.3.0.jar`。
+  - Litematica 主菜单添加「打印机设置」入口按钮（`1.3.1` / `PROTOCOL_VERSION = 3`）：
+    - 新增 [MixinLitematicaGuiMainMenu.java](client/src/main/java/pwt/litematica/printer/client/mixin/MixinLitematicaGuiMainMenu.java) 并在 `pwt-litematica-printer.client.mixins.json` 注册：注入 `GuiMainMenu#initGui`（`remap = false`），在第二列「配置菜单」按钮正下方（`x = 12 + width + 20, y = 52`）添加「打印机设置 / Printer Settings」按钮，点击后以当前主菜单为父界面打开 `PrinterConfigGui`。
+    - 在 `zh_cn.json` 与 `en_us.json` 补充 `pwt_printer.gui.button.printer_settings` 本地化词条，并将 `gradle.properties` 的 `mod_version` 升至 `1.3.1`（仅客户端 PATCH 变更，协议版本保持 `3`）。
+    - 验证结果：`:common:test` 37/37 通过（0 失败/0 跳过）、`:server:test` 16/16 通过（0 失败/0 跳过），全版本 `assemble`（`26.1.2 / 26.2 / 26.3` + `server` + `client-wrapper`）编译打包成功，`build/libs/` 产物为 `pwt-litematica-printer-server-1.3+mc26.1.2.jar` 与 `pwt-litematica-printer-client-1.3.1.jar`。
