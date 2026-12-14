@@ -148,7 +148,7 @@ public final class FluidModeHandler implements ModeHandler {
                 continue;
             }
             if (settings.emptyShulkerBoxOnly() && block instanceof ShulkerBoxBlock) {
-                if (hasMatchingItem(optimistic, blockId, true)) {
+                if (player.hasInfiniteMaterials() || hasMatchingItem(optimistic, blockId, true)) {
                     return new ReplacementChoice(blockId, ClientWireConverter.getBlockId(block), block);
                 }
             } else if (player.hasInfiniteMaterials() || hasMatchingItem(optimistic, blockId, false)) {

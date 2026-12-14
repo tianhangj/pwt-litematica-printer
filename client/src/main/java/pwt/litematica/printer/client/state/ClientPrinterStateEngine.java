@@ -19,6 +19,9 @@ import pwt.litematica.printer.client.scheduler.ItemSlotCache;
 import pwt.litematica.printer.client.scheduler.ScheduleMode;
 import pwt.litematica.printer.common.PrinterConstants;
 import pwt.litematica.printer.common.protocol.BreakStatus;
+import pwt.litematica.printer.common.protocol.CreativePickItemC2S;
+import pwt.litematica.printer.common.protocol.CreativePickItemS2C;
+import pwt.litematica.printer.common.protocol.CreativePickItemStatus;
 import pwt.litematica.printer.common.protocol.InteractStatus;
 import pwt.litematica.printer.common.protocol.PlaceStatus;
 import pwt.litematica.printer.common.protocol.RequestInventorySyncC2S;
@@ -47,6 +50,7 @@ import pwt.litematica.printer.common.wire.WireItemStack;
 import pwt.litematica.printer.mcnet.PrinterPayloads;
 
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
@@ -317,6 +321,14 @@ public final class ClientPrinterStateEngine {
                 : SchedulerState.WAITING_EXTERNAL_END;
     }
 
+    public synchronized boolean isHotbarReadyFor(
+            String itemId,
+            Predicate<WireItemStack> itemFilter,
+            int minCount
+    ) {
+        return matchesSlotStack(optimisticSnapshot.getPlayerStack(printerHotbarSlot), itemId, itemFilter, minCount);
+    }
+
     public synchronized boolean schedulePlace(
             Minecraft mc,
             WireBlockPos pos,
@@ -335,12 +347,36 @@ public final class ClientPrinterStateEngine {
             return false;
         }
         byte hotbar = printerHotbarSlot;
-        int minCount = Math.max(1, expectedDelta);
+        boolean creative = mc.player.hasInfiniteMaterials();
+        int minCount = creative ? 1 : Math.max(1, expectedDelta);
+        long now = System.currentTimeMillis();
+
+        if (creative) {
+            if (matchesSlotStack(optimisticSnapshot.getPlayerStack(hotbar), itemId, itemFilter, 1)) {
+                return enqueueDirectPlace(mc, hotbar, pos, itemId, blockId, targetState, flags, expectedDelta, false, true, now);
+            }
+            if (canCreativePickForFilter(itemId, itemFilter)) {
+                ReturnPrepResult prep = prepareHotbarForCreativePick(mc, hotbar, now);
+                if (prep != ReturnPrepResult.NO_ACTION) {
+                    return false;
+                }
+                String potionId = resolveCreativePotionId(itemFilter);
+                if (ring.canEnqueue(2) && canAffordActionCost(2)) {
+                    enqueueCreativePick(mc, hotbar, itemId, potionId, now);
+                    return enqueueDirectPlace(mc, hotbar, pos, itemId, blockId, targetState, flags, expectedDelta, false, true, now);
+                }
+                if (ring.targetCapacity() < 2 && ring.canEnqueue(1) && canAffordActionCost(1)) {
+                    enqueueCreativePick(mc, hotbar, itemId, potionId, now);
+                }
+                return false;
+            }
+        }
+
         Optional<SlotRef> slotOpt = itemSlotCache.findBestSlot(
                 itemId, optimisticSnapshot, itemFilter, hotbar, minCount
         );
         if (slotOpt.isEmpty()) {
-            if (MissingBlockTracker.get().isWithinReach(mc.player, pos)) {
+            if (!creative && MissingBlockTracker.get().isWithinReach(mc.player, pos)) {
                 MissingBlockTracker.get().recordMissingFromOptimistic(
                         itemId, MissingBlockTracker.kindFromPredicate(itemFilter), optimisticSnapshot
                 );
@@ -348,8 +384,6 @@ public final class ClientPrinterStateEngine {
             return false;
         }
         SlotRef source = slotOpt.get();
-        boolean creative = mc.player.hasInfiniteMaterials();
-        long now = System.currentTimeMillis();
 
         if (source.kind() == SlotRef.Kind.PLAYER_INV && source.outerSlot() == hotbar) {
             return enqueueDirectPlace(mc, hotbar, pos, itemId, blockId, targetState, flags, expectedDelta, false, creative, now);
@@ -392,12 +426,13 @@ public final class ClientPrinterStateEngine {
         }
         byte hotbar = printerHotbarSlot;
         int offhand = PrinterConstants.OFFHAND_SLOT;
-        int minCount = Math.max(1, expectedDelta);
+        boolean creative = mc.player.hasInfiniteMaterials();
+        int minCount = creative ? 1 : Math.max(1, expectedDelta);
         Optional<SlotRef> slotOpt = itemSlotCache.findBestSlot(
                 itemId, optimisticSnapshot, itemFilter, offhand, minCount
         );
         if (slotOpt.isEmpty()) {
-            if (MissingBlockTracker.get().isWithinReach(mc.player, pos)) {
+            if (!creative && MissingBlockTracker.get().isWithinReach(mc.player, pos)) {
                 MissingBlockTracker.get().recordMissingFromOptimistic(
                         itemId, MissingBlockTracker.kindFromPredicate(itemFilter), optimisticSnapshot
                 );
@@ -405,7 +440,6 @@ public final class ClientPrinterStateEngine {
             return false;
         }
         SlotRef source = slotOpt.get();
-        boolean creative = mc.player.hasInfiniteMaterials();
         long now = System.currentTimeMillis();
         byte flags = PrinterConstants.PLACE_FLAG_USE_OFFHAND;
 
@@ -442,8 +476,26 @@ public final class ClientPrinterStateEngine {
         }
         byte hotbar = printerHotbarSlot;
         WireItemStack currentHotbar = optimisticSnapshot.getPlayerStack(hotbar);
-        if (!currentHotbar.empty() && itemId.equals(currentHotbar.itemId()) && itemFilter.test(currentHotbar)) {
+        if (matchesSlotStack(currentHotbar, itemId, itemFilter, 1)) {
             return EnsureResult.READY_IN_HOTBAR;
+        }
+        boolean creative = mc.player.hasInfiniteMaterials();
+        long now = System.currentTimeMillis();
+        if (creative
+                && PrinterServerGuard.get().compatFilter().isItemSupportedById(itemId)
+                && canCreativePickForFilter(itemId, itemFilter)) {
+            ReturnPrepResult prep = prepareHotbarForCreativePick(mc, hotbar, now);
+            if (prep == ReturnPrepResult.BLOCKED) {
+                return EnsureResult.UNAVAILABLE;
+            }
+            if (prep == ReturnPrepResult.RETURN_ENQUEUED_WAIT_NEXT_TICK) {
+                return EnsureResult.SWAPPED_ENQUEUED;
+            }
+            if (!ring.canEnqueue(1) || !canAffordActionCost(1)) {
+                return EnsureResult.UNAVAILABLE;
+            }
+            enqueueCreativePick(mc, hotbar, itemId, resolveCreativePotionId(itemFilter), now);
+            return EnsureResult.SWAPPED_ENQUEUED;
         }
         Optional<SlotRef> slotOpt = itemSlotCache.findBestSlot(itemId, optimisticSnapshot, itemFilter, hotbar, 1);
         if (slotOpt.isEmpty()) {
@@ -453,8 +505,6 @@ public final class ClientPrinterStateEngine {
         if (source.kind() == SlotRef.Kind.PLAYER_INV && source.outerSlot() == hotbar) {
             return EnsureResult.READY_IN_HOTBAR;
         }
-        boolean creative = mc.player.hasInfiniteMaterials();
-        long now = System.currentTimeMillis();
         ReturnPrepResult prep = prepareReturnFirstIfNeeded(mc, hotbar, source, creative, now);
         if (prep == ReturnPrepResult.BLOCKED) {
             return EnsureResult.UNAVAILABLE;
@@ -494,7 +544,36 @@ public final class ClientPrinterStateEngine {
             }
         }
         byte hotbar = printerHotbarSlot;
-        int minCount = Math.max(1, totalExpectedDelta);
+        boolean creative = mc.player.hasInfiniteMaterials();
+        int minCount = creative ? 1 : Math.max(1, totalExpectedDelta);
+        long now = System.currentTimeMillis();
+        List<WireBlockPos> positions = new ArrayList<>(entries.size());
+        for (PlaceEntry entry : entries) {
+            positions.add(entry.pos());
+        }
+
+        if (creative) {
+            if (matchesSlotStack(optimisticSnapshot.getPlayerStack(hotbar), itemId, itemFilter, 1)) {
+                return enqueueDirectMultiPlace(mc, hotbar, itemId, entries, positions, totalExpectedDelta, true, now);
+            }
+            if (canCreativePickForFilter(itemId, itemFilter)) {
+                ReturnPrepResult prep = prepareHotbarForCreativePick(mc, hotbar, now);
+                if (prep != ReturnPrepResult.NO_ACTION) {
+                    return false;
+                }
+                String potionId = resolveCreativePotionId(itemFilter);
+                int totalCost = 1 + entries.size();
+                if (ring.canEnqueue(2) && canAffordActionCost(totalCost)) {
+                    enqueueCreativePick(mc, hotbar, itemId, potionId, now);
+                    return enqueueDirectMultiPlace(mc, hotbar, itemId, entries, positions, totalExpectedDelta, true, now);
+                }
+                if (ring.targetCapacity() < 2 && ring.canEnqueue(1) && canAffordActionCost(1)) {
+                    enqueueCreativePick(mc, hotbar, itemId, potionId, now);
+                }
+                return false;
+            }
+        }
+
         Optional<SlotRef> slotOpt = itemSlotCache.findBestSlot(
                 itemId, optimisticSnapshot, itemFilter, hotbar, minCount
         );
@@ -502,12 +581,6 @@ public final class ClientPrinterStateEngine {
             return false;
         }
         SlotRef source = slotOpt.get();
-        boolean creative = mc.player.hasInfiniteMaterials();
-        long now = System.currentTimeMillis();
-        List<WireBlockPos> positions = new ArrayList<>(entries.size());
-        for (PlaceEntry entry : entries) {
-            positions.add(entry.pos());
-        }
 
         if (source.kind() == SlotRef.Kind.PLAYER_INV && source.outerSlot() == hotbar) {
             return enqueueDirectMultiPlace(mc, hotbar, itemId, entries, positions, totalExpectedDelta, creative, now);
@@ -564,35 +637,56 @@ public final class ClientPrinterStateEngine {
         boolean allowEmptyHandBlockUse = expectedItemId.isEmpty()
                 && (interactFlags & PrinterConstants.INTERACT_FLAG_EMPTY_HAND_BLOCK_USE) != 0;
         if (hand == WireHand.MAIN_HAND && !expectedItemId.isEmpty() && !allowEmptyHandBlockUse) {
-            Optional<SlotRef> slotOpt = itemSlotCache.findBestSlot(expectedItemId, optimisticSnapshot, itemFilter, hotbar, 1);
-            if (slotOpt.isEmpty()) {
-                return false;
-            }
-            SlotRef source = slotOpt.get();
-            if (!(source.kind() == SlotRef.Kind.PLAYER_INV && source.outerSlot() == hotbar)) {
-                ReturnPrepResult prep = prepareReturnFirstIfNeeded(mc, hotbar, source, creative, now);
+            boolean needSwitch = !matchesSlotStack(optimisticSnapshot.getPlayerStack(hotbar), expectedItemId, itemFilter, 1);
+            if (needSwitch && creative
+                    && PrinterServerGuard.get().compatFilter().isItemSupportedById(expectedItemId)
+                    && canCreativePickForFilter(expectedItemId, itemFilter)) {
+                ReturnPrepResult prep = prepareHotbarForCreativePick(mc, hotbar, now);
                 if (prep != ReturnPrepResult.NO_ACTION) {
                     return false;
                 }
+                String potionId = resolveCreativePotionId(itemFilter);
                 if (ring.canEnqueue(2) && canAffordActionCost(2)) {
-                    int swapId = nextRequestId();
-                    PendingAction swap = new PendingAction.PendingSwap(swapId, now, source, SlotRef.playerSlot(hotbar));
-                    actionsDispatchedThisTick++;
-                    enqueueAndReplay(mc, swap, creative);
-                    ClientPlayNetworking.send(new PrinterPayloads.SwapItemC2SPayload(
-                            new SwapItemC2S(swapId, source, SlotRef.playerSlot(hotbar))
-                    ));
+                    enqueueCreativePick(mc, hotbar, expectedItemId, potionId, now);
+                    needSwitch = false;
                 } else if (ring.targetCapacity() < 2 && ring.canEnqueue(1) && canAffordActionCost(1)) {
-                    int swapId = nextRequestId();
-                    PendingAction swap = new PendingAction.PendingSwap(swapId, now, source, SlotRef.playerSlot(hotbar));
-                    actionsDispatchedThisTick++;
-                    enqueueAndReplay(mc, swap, creative);
-                    ClientPlayNetworking.send(new PrinterPayloads.SwapItemC2SPayload(
-                            new SwapItemC2S(swapId, source, SlotRef.playerSlot(hotbar))
-                    ));
+                    enqueueCreativePick(mc, hotbar, expectedItemId, potionId, now);
                     return false;
                 } else {
                     return false;
+                }
+            }
+            if (needSwitch) {
+                Optional<SlotRef> slotOpt = itemSlotCache.findBestSlot(expectedItemId, optimisticSnapshot, itemFilter, hotbar, 1);
+                if (slotOpt.isEmpty()) {
+                    return false;
+                }
+                SlotRef source = slotOpt.get();
+                if (!(source.kind() == SlotRef.Kind.PLAYER_INV && source.outerSlot() == hotbar)) {
+                    ReturnPrepResult prep = prepareReturnFirstIfNeeded(mc, hotbar, source, creative, now);
+                    if (prep != ReturnPrepResult.NO_ACTION) {
+                        return false;
+                    }
+                    if (ring.canEnqueue(2) && canAffordActionCost(2)) {
+                        int swapId = nextRequestId();
+                        PendingAction swap = new PendingAction.PendingSwap(swapId, now, source, SlotRef.playerSlot(hotbar));
+                        actionsDispatchedThisTick++;
+                        enqueueAndReplay(mc, swap, creative);
+                        ClientPlayNetworking.send(new PrinterPayloads.SwapItemC2SPayload(
+                                new SwapItemC2S(swapId, source, SlotRef.playerSlot(hotbar))
+                        ));
+                    } else if (ring.targetCapacity() < 2 && ring.canEnqueue(1) && canAffordActionCost(1)) {
+                        int swapId = nextRequestId();
+                        PendingAction swap = new PendingAction.PendingSwap(swapId, now, source, SlotRef.playerSlot(hotbar));
+                        actionsDispatchedThisTick++;
+                        enqueueAndReplay(mc, swap, creative);
+                        ClientPlayNetworking.send(new PrinterPayloads.SwapItemC2SPayload(
+                                new SwapItemC2S(swapId, source, SlotRef.playerSlot(hotbar))
+                        ));
+                        return false;
+                    } else {
+                        return false;
+                    }
                 }
             }
         }
@@ -716,6 +810,72 @@ public final class ClientPrinterStateEngine {
         }
         enqueueReturnSwap(mc, targetOuterSlot, returnTarget, creative, now);
         return ReturnPrepResult.RETURN_ENQUEUED_WAIT_NEXT_TICK;
+    }
+
+    private static boolean matchesSlotStack(
+            @Nullable WireItemStack stack,
+            String itemId,
+            Predicate<WireItemStack> filter,
+            int minCount
+    ) {
+        return stack != null
+                && !stack.empty()
+                && itemId.equals(stack.itemId())
+                && stack.count() >= minCount
+                && filter.test(stack);
+    }
+
+    private static @Nullable String resolveCreativePotionId(Predicate<WireItemStack> itemFilter) {
+        return itemFilter == ItemPredicates.WATER_POTION ? "minecraft:water" : null;
+    }
+
+    private static boolean canCreativePickForFilter(String itemId, Predicate<WireItemStack> itemFilter) {
+        String potionId = resolveCreativePotionId(itemFilter);
+        List<WireItemStack> containerItems = ClientWireConverter.isShulkerBoxItemId(itemId)
+                ? Collections.nCopies(PrinterConstants.SHULKER_SLOT_COUNT, WireItemStack.EMPTY)
+                : null;
+        WireItemStack candidate = new WireItemStack(false, itemId, 1, 0, potionId, false, containerItems);
+        return itemFilter.test(candidate);
+    }
+
+    private ReturnPrepResult prepareHotbarForCreativePick(Minecraft mc, byte hotbar, long now) {
+        if (scheduleMode == ScheduleMode.RETURN_FIRST) {
+            ReturnPrepResult returnPrep = prepareReturnFirstIfNeeded(mc, hotbar, null, true, now);
+            if (returnPrep != ReturnPrepResult.NO_ACTION) {
+                return returnPrep;
+            }
+        }
+        WireItemStack currentHotbar = optimisticSnapshot.getPlayerStack(hotbar);
+        if (!currentHotbar.empty()
+                && ClientWireConverter.isShulkerBoxItemId(currentHotbar.itemId())
+                && !currentHotbar.isContainerEmpty()) {
+            if (!ring.isEmpty() && ring.referencesOuterSlot(hotbar)) {
+                return ReturnPrepResult.BLOCKED;
+            }
+            int emptyMain = optimisticSnapshot.findEmptyMainInventorySlot(hotbar);
+            if (emptyMain < 0 || !ring.canEnqueue(1) || !canAffordActionCost(1)) {
+                return ReturnPrepResult.BLOCKED;
+            }
+            enqueueReturnSwap(mc, hotbar, SlotRef.playerSlot(emptyMain), true, now);
+            return ReturnPrepResult.RETURN_ENQUEUED_WAIT_NEXT_TICK;
+        }
+        return ReturnPrepResult.NO_ACTION;
+    }
+
+    private void enqueueCreativePick(
+            Minecraft mc,
+            byte hotbar,
+            String itemId,
+            @Nullable String potionId,
+            long now
+    ) {
+        int reqId = nextRequestId();
+        PendingAction action = new PendingAction.PendingCreativePick(reqId, now, hotbar, itemId, 1, potionId);
+        actionsDispatchedThisTick++;
+        enqueueAndReplay(mc, action, true);
+        ClientPlayNetworking.send(new PrinterPayloads.CreativePickItemC2SPayload(
+                new CreativePickItemC2S(reqId, hotbar, itemId, 1, potionId)
+        ));
     }
 
     private void enqueueReturnSwap(
@@ -876,6 +1036,21 @@ public final class ClientPrinterStateEngine {
         afterReconcile(mc, List.of((int) pending.hotbarSlot()));
     }
 
+    public synchronized void onCreativePickItem(Minecraft mc, CreativePickItemS2C resp) {
+        PendingAction head = expectHead(mc, resp.requestId());
+        if (!(head instanceof PendingAction.PendingCreativePick pending)) {
+            if (head != null) {
+                handleUnexpectedResponse(mc, resp.requestId(), head.requestId());
+            }
+            return;
+        }
+        if (resp.status() == CreativePickItemStatus.UNKNOWN_ITEM) {
+            PrinterServerGuard.get().compatFilter().markRuntimeUnsupportedItem(pending.itemId());
+        }
+        confirmedSnapshot.updateOuterSlotAuthoritative(pending.hotbarSlot(), resp.afterHotbarStack());
+        afterReconcile(mc, List.of((int) pending.hotbarSlot()));
+    }
+
     public synchronized void onServerContainerSetSlot(Minecraft mc, ClientboundContainerSetSlotPacket packet) {
         if (state == SchedulerState.IDLE || mc.player == null || packet.getContainerId() != 0) {
             return;
@@ -938,7 +1113,7 @@ public final class ClientPrinterStateEngine {
                 if (matchesExpectedInFlightOuterSlot(outerSlot, wire, mc.player.hasInfiniteMaterials())) {
                     syncDisplayOuterSlots(mc, List.of(outerSlot));
                 } else {
-                    beginDrainForResync(mc, false, null);
+                    beginDrainForResync(mc, true, null);
                 }
                 return;
             }
@@ -951,9 +1126,10 @@ public final class ClientPrinterStateEngine {
             return;
         }
         if (state == SchedulerState.DRAINING_FOR_RESYNC || state == SchedulerState.WAITING_EXTERNAL_END) {
+            this.resyncAfterExternalEnd = true;
             return;
         }
-        beginDrainForResync(mc, false, null);
+        beginDrainForResync(mc, true, null);
     }
 
     private boolean matchesExpectedInFlightOuterSlot(int outerSlot, WireItemStack actual, boolean creativeMode) {
@@ -1123,6 +1299,51 @@ public final class ClientPrinterStateEngine {
             return;
         }
         beginDrainForResync(mc, false, null);
+    }
+
+    public synchronized void onLocalCreativeModeItemAdd(Minecraft mc, ItemStack clicked, int menuSlot) {
+        if (state == SchedulerState.IDLE || mc.player == null || !mc.player.hasInfiniteMaterials()) {
+            return;
+        }
+        var conn = mc.getConnection();
+        if (clicked != null && !clicked.isEmpty()
+                && (conn == null || !conn.isFeatureEnabled(clicked.getItem().requiredFeatures()))) {
+            return;
+        }
+        int outerSlot = ClientWireConverter.menuSlotToInventoryOuterSlot(menuSlot);
+        if (!SlotRef.isValidOuterSlot(outerSlot)) {
+            return;
+        }
+        WireItemStack wire = ClientWireConverter.toWireItemStack(clicked == null ? ItemStack.EMPTY : clicked, true);
+        if (state == SchedulerState.ACTIVE
+                && mc.player.containerMenu == mc.player.inventoryMenu
+                && !mc.player.isUsingItem()) {
+            if (!ring.isEmpty() && ring.referencesOuterSlot(outerSlot)) {
+                beginDrainForResync(mc, true, null);
+                return;
+            }
+            confirmedSnapshot.updateOuterSlotAuthoritative(outerSlot, wire);
+            recomputeOptimistic(true);
+            MissingBlockTracker.get().reconcileFromSnapshot(optimisticSnapshot);
+            return;
+        }
+        if (state == SchedulerState.DRAINING_FOR_DISABLE) {
+            if (ring.isEmpty()) {
+                confirmedSnapshot.updateOuterSlotAuthoritative(outerSlot, wire);
+                recomputeOptimistic(true);
+            }
+            return;
+        }
+        this.resyncAfterExternalEnd = true;
+        if (state == SchedulerState.ACTIVE) {
+            beginDrainForResync(mc, true, null);
+        }
+    }
+
+    public synchronized void onLocalPickItem(Minecraft mc) {
+        if (state == SchedulerState.ACTIVE && mc.player != null && !ring.isEmpty()) {
+            beginDrainForResync(mc, true, null);
+        }
     }
 
     public synchronized void onClientQuickShulkerBundle(Player player, List<Integer> affectedOuterSlots) {
@@ -1444,6 +1665,7 @@ public final class ClientPrinterStateEngine {
                     p.hand() == WireHand.OFF_HAND ? PrinterConstants.OFFHAND_SLOT : (int) p.hotbarSlot()
             );
             case PendingAction.PendingInstantBreak p -> List.of((int) p.hotbarSlot());
+            case PendingAction.PendingCreativePick p -> List.of((int) p.hotbarSlot());
         };
     }
 

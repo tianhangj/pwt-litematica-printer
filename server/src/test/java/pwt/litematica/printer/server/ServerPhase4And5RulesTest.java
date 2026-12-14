@@ -41,9 +41,12 @@ import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
 import pwt.litematica.printer.common.PrinterConstants;
 import pwt.litematica.printer.common.logic.CandleCakeCatalog;
+import pwt.litematica.printer.common.protocol.CreativePickItemStatus;
 import pwt.litematica.printer.common.protocol.PlayerHeadMode;
 import pwt.litematica.printer.common.wire.WireBlockState;
+import pwt.litematica.printer.common.wire.WireItemStack;
 import pwt.litematica.printer.server.executor.BlockStateSanitizer;
+import pwt.litematica.printer.server.executor.CreativePickItemExecutor;
 import pwt.litematica.printer.server.executor.GivePlayerHeadExecutor;
 import pwt.litematica.printer.server.executor.VerifiedSignUpdateExecutor;
 import pwt.litematica.printer.server.protocol.ServerWireConverter;
@@ -283,5 +286,44 @@ class ServerPhase4And5RulesTest {
 
         assertTrue(GivePlayerHeadExecutor.createPlayerHeadStack(PlayerHeadMode.PLAYER_NAME, "Invalid Name").isEmpty());
         assertTrue(GivePlayerHeadExecutor.createPlayerHeadStack(PlayerHeadMode.TEXTURE, "not-valid-base64!").isEmpty());
+    }
+
+    @Test
+    void verifiesCreativePickItemStackCreationAndValidation() {
+        var stoneRes = CreativePickItemExecutor.createCreativeStack("minecraft:stone", 1, null, false, null);
+        assertEquals(CreativePickItemStatus.SUCCESS, stoneRes.status());
+        assertTrue(stoneRes.stack() != null && stoneRes.stack().is(Items.STONE) && stoneRes.stack().getCount() == 1);
+
+        var bucketClamped = CreativePickItemExecutor.createCreativeStack("minecraft:water_bucket", 64, null, false, null);
+        assertEquals(CreativePickItemStatus.SUCCESS, bucketClamped.status());
+        assertTrue(bucketClamped.stack() != null && bucketClamped.stack().is(Items.WATER_BUCKET) && bucketClamped.stack().getCount() == 1);
+
+        var pearlClamped = CreativePickItemExecutor.createCreativeStack("minecraft:ender_pearl", 64, null, false, null);
+        assertEquals(CreativePickItemStatus.SUCCESS, pearlClamped.status());
+        assertTrue(pearlClamped.stack() != null && pearlClamped.stack().is(Items.ENDER_PEARL) && pearlClamped.stack().getCount() == 16);
+
+        var shulkerRes = CreativePickItemExecutor.createCreativeStack("minecraft:shulker_box", 1, null, false, null);
+        assertEquals(CreativePickItemStatus.SUCCESS, shulkerRes.status());
+        assertTrue(shulkerRes.stack() != null && shulkerRes.stack().is(Items.SHULKER_BOX));
+        WireItemStack shulkerWire = ServerWireConverter.toWireItemStack(shulkerRes.stack(), true);
+        assertTrue(shulkerWire.isContainerEmpty());
+
+        var waterBottleRes = CreativePickItemExecutor.createCreativeStack("minecraft:potion", 1, "minecraft:water", false, null);
+        assertEquals(CreativePickItemStatus.SUCCESS, waterBottleRes.status());
+        assertTrue(waterBottleRes.stack() != null && waterBottleRes.stack().is(Items.POTION));
+        WireItemStack bottleWire = ServerWireConverter.toWireItemStack(waterBottleRes.stack(), true);
+        assertEquals("minecraft:water", bottleWire.potionId());
+
+        assertEquals(CreativePickItemStatus.NO_PERMISSION,
+                CreativePickItemExecutor.createCreativeStack("minecraft:command_block", 1, null, false, null).status());
+        assertEquals(CreativePickItemStatus.SUCCESS,
+                CreativePickItemExecutor.createCreativeStack("minecraft:command_block", 1, null, true, null).status());
+
+        assertEquals(CreativePickItemStatus.UNKNOWN_ITEM,
+                CreativePickItemExecutor.createCreativeStack("minecraft:air", 1, null, true, null).status());
+        assertEquals(CreativePickItemStatus.UNKNOWN_ITEM,
+                CreativePickItemExecutor.createCreativeStack("minecraft:nonexistent_item", 1, null, true, null).status());
+        assertEquals(CreativePickItemStatus.UNSUPPORTED_OPERATION,
+                CreativePickItemExecutor.createCreativeStack("minecraft:potion", 1, "minecraft:nonexistent_potion", true, null).status());
     }
 }

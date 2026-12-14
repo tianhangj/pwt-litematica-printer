@@ -9,6 +9,7 @@ import pwt.litematica.printer.common.wire.SlotRef;
 import pwt.litematica.printer.common.wire.WireItemStack;
 
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
@@ -282,6 +283,26 @@ public final class InventorySnapshot {
                 current.hasLootOrBeData(),
                 current.containerItems()
         ));
+    }
+
+    public void applyCreativePick(int outerSlot, String itemId, int count, @Nullable String potionId) {
+        if (!SlotRef.isValidOuterSlot(outerSlot) || itemId == null || itemId.isEmpty()) {
+            return;
+        }
+        int resolvedCount = Math.max(1, count);
+        List<WireItemStack> containerItems = (resolvedCount == 1 && ClientWireConverter.isShulkerBoxItemId(itemId))
+                ? Collections.nCopies(PrinterConstants.SHULKER_SLOT_COUNT, WireItemStack.EMPTY)
+                : null;
+        WireItemStack created = new WireItemStack(
+                false,
+                itemId,
+                resolvedCount,
+                0,
+                potionId != null && !potionId.isEmpty() ? potionId : null,
+                false,
+                containerItems
+        );
+        updateOuterSlotAuthoritative(outerSlot, created);
     }
 
     public WireItemStack getPlayerStack(int outerSlot) {

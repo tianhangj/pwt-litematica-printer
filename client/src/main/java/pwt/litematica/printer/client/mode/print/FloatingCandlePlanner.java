@@ -192,8 +192,11 @@ public final class FloatingCandlePlanner {
                 .comparingInt((BlockPos p) -> p.getY()).reversed()
                 .thenComparingDouble(p -> player.distanceToSqr(p.getX() + 0.5, p.getY() + 0.5, p.getZ() + 0.5)));
 
-        int requiredSlots = engine.scheduleMode() == ScheduleMode.RETURN_FIRST ? 5 : 3;
         boolean creative = player.hasInfiniteMaterials();
+        int requiredSlots = Math.min(
+                (engine.scheduleMode() == ScheduleMode.RETURN_FIRST || creative) ? 5 : 3,
+                Math.max(1, engine.maxInFlightRequests())
+        );
         var compat = PrinterServerGuard.get().compatFilter();
 
         for (BlockPos candlePos : candidates) {

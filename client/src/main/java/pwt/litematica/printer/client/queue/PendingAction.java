@@ -1,5 +1,6 @@
 package pwt.litematica.printer.client.queue;
 
+import org.jetbrains.annotations.Nullable;
 import pwt.litematica.printer.client.state.InventorySnapshot;
 import pwt.litematica.printer.common.PrinterConstants;
 import pwt.litematica.printer.common.wire.SlotRef;
@@ -18,7 +19,8 @@ public sealed interface PendingAction permits
         PendingAction.PendingSwapAndPlace,
         PendingAction.PendingSwapAndMultiPlace,
         PendingAction.PendingInteract,
-        PendingAction.PendingInstantBreak {
+        PendingAction.PendingInstantBreak,
+        PendingAction.PendingCreativePick {
 
     int requestId();
 
@@ -236,6 +238,30 @@ public sealed interface PendingAction permits
             if (expectsToolDamage) {
                 snapshot.applyDamageOne(hotbarSlot, creativeMode);
             }
+        }
+    }
+
+    record PendingCreativePick(
+            int requestId,
+            long sentAtMs,
+            byte hotbarSlot,
+            String itemId,
+            int count,
+            @Nullable String potionId
+    ) implements PendingAction {
+        @Override
+        public boolean touchesOuterSlot(int outerSlot) {
+            return outerSlot == hotbarSlot;
+        }
+
+        @Override
+        public boolean referencesPos(WireBlockPos targetPos) {
+            return false;
+        }
+
+        @Override
+        public void applyOptimistic(InventorySnapshot snapshot, boolean creativeMode) {
+            snapshot.applyCreativePick(hotbarSlot, itemId, count, potionId);
         }
     }
 }

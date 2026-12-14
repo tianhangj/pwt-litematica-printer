@@ -6,6 +6,8 @@ import net.minecraft.network.codec.StreamCodec;
 import net.minecraft.network.protocol.common.custom.CustomPacketPayload;
 import net.minecraft.resources.Identifier;
 import pwt.litematica.printer.common.PrinterConstants;
+import pwt.litematica.printer.common.protocol.CreativePickItemC2S;
+import pwt.litematica.printer.common.protocol.CreativePickItemS2C;
 import pwt.litematica.printer.common.protocol.GivePlayerHeadC2S;
 import pwt.litematica.printer.common.protocol.GivePlayerHeadS2C;
 import pwt.litematica.printer.common.protocol.ProtocolHelloS2C;
@@ -75,6 +77,7 @@ public final class PrinterPayloads {
         c2s.register(RequestInventorySyncC2SPayload.TYPE, RequestInventorySyncC2SPayload.CODEC);
         c2s.register(VerifiedSignUpdateC2SPayload.TYPE, VerifiedSignUpdateC2SPayload.CODEC);
         c2s.register(GivePlayerHeadC2SPayload.TYPE, GivePlayerHeadC2SPayload.CODEC);
+        c2s.register(CreativePickItemC2SPayload.TYPE, CreativePickItemC2SPayload.CODEC);
 
         PayloadTypeRegistry<RegistryFriendlyByteBuf> s2c = PayloadTypeRegistry.clientboundPlay();
         s2c.register(ProtocolHelloS2CPayload.TYPE, ProtocolHelloS2CPayload.CODEC);
@@ -87,6 +90,7 @@ public final class PrinterPayloads {
         s2c.register(VerifiedInstantBreakS2CPayload.TYPE, VerifiedInstantBreakS2CPayload.CODEC);
         s2c.register(VerifiedSignUpdateS2CPayload.TYPE, VerifiedSignUpdateS2CPayload.CODEC);
         s2c.register(GivePlayerHeadS2CPayload.TYPE, GivePlayerHeadS2CPayload.CODEC);
+        s2c.register(CreativePickItemS2CPayload.TYPE, CreativePickItemS2CPayload.CODEC);
     }
 
     public record ProtocolHelloS2CPayload(ProtocolHelloS2C data) implements CustomPacketPayload {
@@ -321,6 +325,30 @@ public final class PrinterPayloads {
         public static final Type<GivePlayerHeadS2CPayload> TYPE = new Type<>(channelId(PrinterConstants.CHANNEL_GIVE_PLAYER_HEAD_S2C));
         public static final StreamCodec<RegistryFriendlyByteBuf, GivePlayerHeadS2CPayload> CODEC = codec(
                 GivePlayerHeadS2CPayload::data, GivePlayerHeadS2CPayload::new, GivePlayerHeadS2C::encode, GivePlayerHeadS2C::decode
+        );
+
+        @Override
+        public Type<? extends CustomPacketPayload> type() {
+            return TYPE;
+        }
+    }
+
+    public record CreativePickItemC2SPayload(CreativePickItemC2S data) implements CustomPacketPayload {
+        public static final Type<CreativePickItemC2SPayload> TYPE = new Type<>(channelId(PrinterConstants.CHANNEL_CREATIVE_PICK_ITEM_C2S));
+        public static final StreamCodec<RegistryFriendlyByteBuf, CreativePickItemC2SPayload> CODEC = codec(
+                CreativePickItemC2SPayload::data, CreativePickItemC2SPayload::new, CreativePickItemC2S::encode, CreativePickItemC2S::decode
+        );
+
+        @Override
+        public Type<? extends CustomPacketPayload> type() {
+            return TYPE;
+        }
+    }
+
+    public record CreativePickItemS2CPayload(CreativePickItemS2C data) implements CustomPacketPayload {
+        public static final Type<CreativePickItemS2CPayload> TYPE = new Type<>(channelId(PrinterConstants.CHANNEL_CREATIVE_PICK_ITEM_S2C));
+        public static final StreamCodec<RegistryFriendlyByteBuf, CreativePickItemS2CPayload> CODEC = codec(
+                CreativePickItemS2CPayload::data, CreativePickItemS2CPayload::new, CreativePickItemS2C::encode, CreativePickItemS2C::decode
         );
 
         @Override

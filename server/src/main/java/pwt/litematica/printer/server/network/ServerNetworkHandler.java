@@ -15,6 +15,8 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import pwt.litematica.printer.common.PrinterConstants;
 import pwt.litematica.printer.common.protocol.BreakStatus;
+import pwt.litematica.printer.common.protocol.CreativePickItemS2C;
+import pwt.litematica.printer.common.protocol.CreativePickItemStatus;
 import pwt.litematica.printer.common.protocol.GivePlayerHeadS2C;
 import pwt.litematica.printer.common.protocol.InteractStatus;
 import pwt.litematica.printer.common.protocol.PlaceStatus;
@@ -35,6 +37,7 @@ import pwt.litematica.printer.common.wire.WireHand;
 import pwt.litematica.printer.common.wire.WireItemStack;
 import pwt.litematica.printer.mcnet.PrinterPayloads;
 import pwt.litematica.printer.server.command.PlayerHeadCommand;
+import pwt.litematica.printer.server.executor.CreativePickItemExecutor;
 import pwt.litematica.printer.server.executor.GivePlayerHeadExecutor;
 import pwt.litematica.printer.server.executor.SlotSwapExecutor;
 import pwt.litematica.printer.server.executor.VerifiedInstantBreakExecutor;
@@ -322,6 +325,20 @@ public final class ServerNetworkHandler {
                 if (!player.isRemoved() && player.connection != null) {
                     ServerPlayNetworking.send(player, new PrinterPayloads.GivePlayerHeadS2CPayload(
                             new GivePlayerHeadS2C(req.requestId(), status)
+                    ));
+                }
+            });
+        });
+
+        ServerPlayNetworking.registerGlobalReceiver(PrinterPayloads.CreativePickItemC2SPayload.TYPE, (payload, context) -> {
+            var req = payload.data();
+            ServerPlayer player = context.player();
+            context.server().execute(() -> {
+                CreativePickItemStatus status = CreativePickItemExecutor.execute(player, SECURITY_GUARD, req);
+                WireItemStack hotbar = ServerWireConverter.readPlayerHotbarSnapshot(player, req.hotbarSlot());
+                if (!player.isRemoved() && player.connection != null) {
+                    ServerPlayNetworking.send(player, new PrinterPayloads.CreativePickItemS2CPayload(
+                            new CreativePickItemS2C(req.requestId(), status, hotbar)
                     ));
                 }
             });

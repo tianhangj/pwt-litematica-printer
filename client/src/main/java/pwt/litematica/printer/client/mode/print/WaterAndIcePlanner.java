@@ -175,7 +175,7 @@ public final class WaterAndIcePlanner {
             ClientPrinterStateEngine engine,
             String itemId
     ) {
-        if (!engine.canScheduleNewRequests() || !MissingBlockTracker.get().isWithinReach(player, pos)) {
+        if (player.hasInfiniteMaterials() || !engine.canScheduleNewRequests() || !MissingBlockTracker.get().isWithinReach(player, pos)) {
             return;
         }
         InventorySnapshot snapshot = engine.optimisticSnapshot();

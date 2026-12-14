@@ -99,6 +99,7 @@ public final class PlacementBatchPlanner {
         }
 
         Vec3 eye = mc.player.getEyePosition();
+        boolean creative = mc.player.hasInfiniteMaterials();
         for (Map.Entry<GroupKey, List<Candidate>> entry : orderedGroups) {
             if (!engine.canScheduleNewRequests()) {
                 break;
@@ -115,8 +116,13 @@ public final class PlacementBatchPlanner {
                 if (budget <= 0) {
                     break;
                 }
+                boolean needsCreativePick = creative && !engine.isHotbarReadyFor(key.itemId(), filter, 1);
+                if (needsCreativePick && budget < 2 && engine.maxInFlightRequests() >= 2) {
+                    break;
+                }
+                int effectiveBudget = needsCreativePick ? Math.max(1, budget - 1) : budget;
                 int remaining = ordered.size() - index;
-                int count = Math.min(batchLimit, Math.min(remaining, budget));
+                int count = Math.min(batchLimit, Math.min(remaining, effectiveBudget));
 
                 if (count == 1) {
                     Candidate single = ordered.get(index);

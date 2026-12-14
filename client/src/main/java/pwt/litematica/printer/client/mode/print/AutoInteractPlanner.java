@@ -252,11 +252,15 @@ public final class AutoInteractPlanner {
         ToolEvaluator.ToolCandidate axe = ToolEvaluator.findMatchingTool(
                 player, engine.optimisticSnapshot(), engine.printerHotbarSlot(), platform::isAxe
         );
-        if (axe == null) {
-            return false;
+        if (axe != null) {
+            return sendInteract(mc, level, pos, worldState, WireDirection.UP, axe.itemId(),
+                    (byte) 0, PendingAction.ExpectedInteractEffect.DAMAGE_ONE, axe.durabilityPredicate(), engine);
         }
-        return sendInteract(mc, level, pos, worldState, WireDirection.UP, axe.itemId(),
-                (byte) 0, PendingAction.ExpectedInteractEffect.DAMAGE_ONE, axe.durabilityPredicate(), engine);
+        if (player.hasInfiniteMaterials()) {
+            return sendInteract(mc, level, pos, worldState, WireDirection.UP, "minecraft:iron_axe",
+                    (byte) 0, PendingAction.ExpectedInteractEffect.NONE, ItemPredicates.ANY_NON_EMPTY, engine);
+        }
+        return false;
     }
 
     private static boolean tryPlaceCandleOnCake(
@@ -286,8 +290,8 @@ public final class AutoInteractPlanner {
             return false;
         }
         InventorySnapshot optimistic = engine.optimisticSnapshot();
-        if (!hasItemAvailable(optimistic, candleItemId)) {
-            if (!player.hasInfiniteMaterials() && MissingBlockTracker.get().isWithinReach(player, pos)) {
+        if (!player.hasInfiniteMaterials() && !hasItemAvailable(optimistic, candleItemId)) {
+            if (MissingBlockTracker.get().isWithinReach(player, pos)) {
                 MissingBlockTracker.get().recordMissingFromOptimistic(
                         candleItemId, MissingItemTrackerCore.RequirementKind.ANY, optimistic
                 );
@@ -326,11 +330,15 @@ public final class AutoInteractPlanner {
         ToolEvaluator.ToolCandidate shovel = ToolEvaluator.findMatchingTool(
                 player, engine.optimisticSnapshot(), engine.printerHotbarSlot(), platform::isShovel
         );
-        if (shovel == null) {
-            return false;
+        if (shovel != null) {
+            return sendInteract(mc, level, pos, worldState, WireDirection.UP, shovel.itemId(),
+                    (byte) 0, PendingAction.ExpectedInteractEffect.DAMAGE_ONE, shovel.durabilityPredicate(), engine);
         }
-        return sendInteract(mc, level, pos, worldState, WireDirection.UP, shovel.itemId(),
-                (byte) 0, PendingAction.ExpectedInteractEffect.DAMAGE_ONE, shovel.durabilityPredicate(), engine);
+        if (player.hasInfiniteMaterials()) {
+            return sendInteract(mc, level, pos, worldState, WireDirection.UP, "minecraft:iron_shovel",
+                    (byte) 0, PendingAction.ExpectedInteractEffect.NONE, ItemPredicates.ANY_NON_EMPTY, engine);
+        }
+        return false;
     }
 
     private static boolean tryTillFarmland(
@@ -351,11 +359,15 @@ public final class AutoInteractPlanner {
         ToolEvaluator.ToolCandidate hoe = ToolEvaluator.findMatchingTool(
                 player, engine.optimisticSnapshot(), engine.printerHotbarSlot(), platform::isHoe
         );
-        if (hoe == null) {
-            return false;
+        if (hoe != null) {
+            return sendInteract(mc, level, pos, worldState, WireDirection.UP, hoe.itemId(),
+                    (byte) 0, PendingAction.ExpectedInteractEffect.DAMAGE_ONE, hoe.durabilityPredicate(), engine);
         }
-        return sendInteract(mc, level, pos, worldState, WireDirection.UP, hoe.itemId(),
-                (byte) 0, PendingAction.ExpectedInteractEffect.DAMAGE_ONE, hoe.durabilityPredicate(), engine);
+        if (player.hasInfiniteMaterials()) {
+            return sendInteract(mc, level, pos, worldState, WireDirection.UP, "minecraft:iron_hoe",
+                    (byte) 0, PendingAction.ExpectedInteractEffect.NONE, ItemPredicates.ANY_NON_EMPTY, engine);
+        }
+        return false;
     }
 
     private static boolean tryCarvePumpkin(
@@ -374,13 +386,18 @@ public final class AutoInteractPlanner {
                 player, engine.optimisticSnapshot(), engine.printerHotbarSlot(),
                 stack -> ClientWireConverter.getItemId(stack.getItem()).equals("minecraft:shears")
         );
-        if (shears == null) {
-            return false;
-        }
         Direction facing = schemState.getValue(CarvedPumpkinBlock.FACING);
-        return sendInteract(mc, level, pos, worldState, ClientWireConverter.toWireDirection(facing),
-                "minecraft:shears", (byte) 0, PendingAction.ExpectedInteractEffect.DAMAGE_ONE,
-                shears.durabilityPredicate(), engine);
+        if (shears != null) {
+            return sendInteract(mc, level, pos, worldState, ClientWireConverter.toWireDirection(facing),
+                    "minecraft:shears", (byte) 0, PendingAction.ExpectedInteractEffect.DAMAGE_ONE,
+                    shears.durabilityPredicate(), engine);
+        }
+        if (player.hasInfiniteMaterials()) {
+            return sendInteract(mc, level, pos, worldState, ClientWireConverter.toWireDirection(facing),
+                    "minecraft:shears", (byte) 0, PendingAction.ExpectedInteractEffect.NONE,
+                    ItemPredicates.ANY_NON_EMPTY, engine);
+        }
+        return false;
     }
 
     private static boolean tryBonemeal(
@@ -450,8 +467,8 @@ public final class AutoInteractPlanner {
         }
         String plantItemId = ClientWireConverter.getItemId(plantItem);
         InventorySnapshot optimistic = engine.optimisticSnapshot();
-        if (!hasItemAvailable(optimistic, plantItemId)) {
-            if (!player.hasInfiniteMaterials() && MissingBlockTracker.get().isWithinReach(player, pos)) {
+        if (!player.hasInfiniteMaterials() && !hasItemAvailable(optimistic, plantItemId)) {
+            if (MissingBlockTracker.get().isWithinReach(player, pos)) {
                 MissingBlockTracker.get().recordMissingFromOptimistic(
                         plantItemId, MissingItemTrackerCore.RequirementKind.ANY, optimistic
                 );
@@ -540,12 +557,20 @@ public final class AutoInteractPlanner {
                             (byte) 0, PendingAction.ExpectedInteractEffect.DAMAGE_ONE,
                             shovel.durabilityPredicate(), engine);
                 }
+                if (player.hasInfiniteMaterials()) {
+                    return sendInteract(mc, level, pos, worldState, WireDirection.UP, "minecraft:iron_shovel",
+                            (byte) 0, PendingAction.ExpectedInteractEffect.NONE,
+                            ItemPredicates.ANY_NON_EMPTY, engine);
+                }
             }
         }
         if (settings.interactComposter() && block instanceof ComposterBlock
                 && worldState.getValue(ComposterBlock.LEVEL) < schemState.getValue(ComposterBlock.LEVEL)
                 && worldState.getValue(ComposterBlock.LEVEL) < ComposterBlock.MAX_LEVEL) {
             String compostItemId = findFirstCompostableItemId(player, engine.optimisticSnapshot());
+            if (compostItemId == null && player.hasInfiniteMaterials()) {
+                compostItemId = "minecraft:pumpkin_pie";
+            }
             if (compostItemId != null) {
                 return sendInteract(mc, level, pos, worldState, WireDirection.UP, compostItemId,
                         (byte) 0, PendingAction.ExpectedInteractEffect.CONSUME_ONE,

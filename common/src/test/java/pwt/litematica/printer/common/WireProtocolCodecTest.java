@@ -4,6 +4,9 @@ import org.junit.jupiter.api.Test;
 import pwt.litematica.printer.common.compat.Vanilla2612Catalog;
 import pwt.litematica.printer.common.logic.PlayerHeadValidation;
 import pwt.litematica.printer.common.protocol.BreakStatus;
+import pwt.litematica.printer.common.protocol.CreativePickItemC2S;
+import pwt.litematica.printer.common.protocol.CreativePickItemS2C;
+import pwt.litematica.printer.common.protocol.CreativePickItemStatus;
 import pwt.litematica.printer.common.protocol.GivePlayerHeadC2S;
 import pwt.litematica.printer.common.protocol.GivePlayerHeadS2C;
 import pwt.litematica.printer.common.protocol.InteractStatus;
@@ -203,6 +206,17 @@ class WireProtocolCodecTest {
             GivePlayerHeadS2C headS2C = new GivePlayerHeadS2C(114, status);
             assertEquals(headS2C, roundTrip(headS2C, GivePlayerHeadS2C::encode, GivePlayerHeadS2C::decode));
         }
+
+        CreativePickItemC2S pickStoneC2S = new CreativePickItemC2S(115, (byte) 2, "minecraft:stone", 1, null);
+        assertEquals(pickStoneC2S, roundTrip(pickStoneC2S, CreativePickItemC2S::encode, CreativePickItemC2S::decode));
+
+        CreativePickItemC2S pickWaterPotionC2S = new CreativePickItemC2S(116, (byte) 8, "minecraft:potion", 1, "minecraft:water");
+        assertEquals(pickWaterPotionC2S, roundTrip(pickWaterPotionC2S, CreativePickItemC2S::encode, CreativePickItemC2S::decode));
+
+        for (CreativePickItemStatus status : CreativePickItemStatus.values()) {
+            CreativePickItemS2C pickS2C = new CreativePickItemS2C(117, status, stone);
+            assertEquals(pickS2C, roundTrip(pickS2C, CreativePickItemS2C::encode, CreativePickItemS2C::decode));
+        }
     }
 
     @Test
@@ -272,6 +286,16 @@ class WireProtocolCodecTest {
                 () -> new GivePlayerHeadC2S(1, PlayerHeadMode.PLAYER_NAME, "x".repeat(PrinterConstants.PLAYER_HEAD_MAX_NAME_LENGTH + 1)));
         assertThrows(IllegalArgumentException.class,
                 () -> new GivePlayerHeadC2S(1, PlayerHeadMode.TEXTURE, "x".repeat(PrinterConstants.PLAYER_HEAD_MAX_TEXTURE_LENGTH + 1)));
+        assertThrows(IllegalArgumentException.class,
+                () -> new CreativePickItemC2S(1, (byte) -1, "minecraft:stone", 1, null));
+        assertThrows(IllegalArgumentException.class,
+                () -> new CreativePickItemC2S(1, (byte) 9, "minecraft:stone", 1, null));
+        assertThrows(IllegalArgumentException.class,
+                () -> new CreativePickItemC2S(1, (byte) 0, "", 1, null));
+        assertThrows(IllegalArgumentException.class,
+                () -> new CreativePickItemC2S(1, (byte) 0, "minecraft:stone", 0, null));
+        assertThrows(IllegalArgumentException.class,
+                () -> new CreativePickItemC2S(1, (byte) 0, "minecraft:stone", PrinterConstants.CREATIVE_PICK_MAX_COUNT + 1, null));
     }
 
     @Test

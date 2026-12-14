@@ -118,5 +118,10 @@ public final class ClientNetworkHandler {
             Minecraft mc = context.client();
             mc.execute(() -> ClientResponseDispatcher.onGivePlayerHead(mc, payload.data()));
         });
+
+        ClientPlayNetworking.registerGlobalReceiver(PrinterPayloads.CreativePickItemS2CPayload.TYPE, (payload, context) -> {
+            Minecraft mc = context.client();
+            mc.execute(() -> ClientResponseDispatcher.onCreativePickItem(mc, payload.data()));
+        });
     }
 }

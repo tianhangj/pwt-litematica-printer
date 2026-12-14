@@ -14,6 +14,7 @@ import net.minecraft.world.inventory.InventoryMenu;
 import net.minecraft.world.item.BlockItem;
 import net.minecraft.world.item.Item;
 import net.minecraft.world.item.ItemStack;
+import net.minecraft.world.item.alchemy.Potion;
 import net.minecraft.world.item.alchemy.PotionContents;
 import net.minecraft.world.item.component.ItemContainerContents;
 import net.minecraft.world.item.component.TypedEntityData;
@@ -171,6 +172,17 @@ public final class ClientWireConverter {
         if (!existingDisplay.isEmpty() && existingDisplay.is(item)) {
             out = existingDisplay.copy();
             out.setCount(wire.count());
+        } else if (wire.potionId() != null) {
+            Identifier potKey = Identifier.tryParse(wire.potionId());
+            Optional<Holder.Reference<Potion>> potionOpt = potKey != null
+                    ? BuiltInRegistries.POTION.get(potKey)
+                    : Optional.empty();
+            if (potionOpt.isPresent()) {
+                out = PotionContents.createItemStack(item, potionOpt.get());
+                out.setCount(wire.count());
+            } else {
+                out = new ItemStack(item, wire.count());
+            }
         } else {
             out = new ItemStack(item, wire.count());
         }
