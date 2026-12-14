@@ -12,7 +12,8 @@ import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
 import pwt.litematica.printer.client.gui.PrinterConfigGui;
 
 /**
- * Adds a "Printer Settings" button to Litematica's main menu directly beneath Configuration Menu.
+ * Adds a "Printer Settings" button to Litematica's main menu in the third column,
+ * aligned horizontally with Area Editor and Schematic Manager.
  */
 @Mixin(value = GuiMainMenu.class, remap = false)
 public abstract class MixinLitematicaGuiMainMenu extends GuiBase {
@@ -22,8 +23,8 @@ public abstract class MixinLitematicaGuiMainMenu extends GuiBase {
     @Inject(method = "initGui", at = @At("RETURN"), remap = false)
     private void pwt$onInitGui(CallbackInfo ci) {
         int width = this.pwt$invokeGetButtonWidth();
-        int x = 12 + width + 20;
-        int y = 30 + 22;
+        int x = 12 + (width + 20) * 2;
+        int y = 30 + 88;
         ButtonGeneric button = new ButtonGeneric(
                 x,
                 y,

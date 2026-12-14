@@ -49,9 +49,6 @@ public final class PrintModeHandler implements ModeHandler {
             Blocks.VOID_AIR,
             Blocks.WATER,
             Blocks.LAVA,
-            Blocks.WATER_CAULDRON,
-            Blocks.LAVA_CAULDRON,
-            Blocks.POWDER_SNOW_CAULDRON,
             Blocks.BIG_DRIPLEAF_STEM,
             Blocks.MOVING_PISTON,
             Blocks.PISTON_HEAD,
@@ -242,6 +239,14 @@ public final class PrintModeHandler implements ModeHandler {
                 }
                 placementBlock = Blocks.FLOWER_POT;
                 placementState = Blocks.FLOWER_POT.defaultBlockState();
+            } else if (targetBlock == Blocks.WATER_CAULDRON
+                    || targetBlock == Blocks.LAVA_CAULDRON
+                    || targetBlock == Blocks.POWDER_SNOW_CAULDRON) {
+                if (!compat.isBlockSupported(Blocks.CAULDRON)) {
+                    return true;
+                }
+                placementBlock = Blocks.CAULDRON;
+                placementState = Blocks.CAULDRON.defaultBlockState();
             } else if (settings.interactDeadCoralWithLive() && DEAD_CORAL_TO_LIVE.containsKey(targetBlock)) {
                 Block liveBlock = DEAD_CORAL_TO_LIVE.get(targetBlock);
                 if (liveBlock != null && compat.isBlockSupported(liveBlock)) {

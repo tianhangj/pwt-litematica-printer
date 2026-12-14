@@ -16,24 +16,22 @@ import net.minecraft.world.item.Item;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.ItemUtils;
 import net.minecraft.world.item.Items;
+import net.minecraft.world.level.block.AbstractCauldronBlock;
 import net.minecraft.world.level.block.BedBlock;
 import net.minecraft.world.level.block.Block;
 import net.minecraft.world.level.block.LiquidBlockContainer;
 import net.minecraft.world.level.block.RespawnAnchorBlock;
 import net.minecraft.world.level.block.state.BlockState;
-import net.minecraft.world.level.block.state.properties.Property;
 import net.minecraft.world.level.material.Fluids;
 import net.minecraft.world.phys.BlockHitResult;
 import net.minecraft.world.phys.Vec3;
 import pwt.litematica.printer.common.PrinterConstants;
 import pwt.litematica.printer.common.protocol.InteractStatus;
 import pwt.litematica.printer.common.protocol.VerifiedInteractC2S;
-import pwt.litematica.printer.common.wire.WireBlockState;
 import pwt.litematica.printer.common.wire.WireHand;
 import pwt.litematica.printer.server.protocol.ServerWireConverter;
 import pwt.litematica.printer.server.security.ServerSecurityGuard;
 
-import java.util.Map;
 import java.util.Optional;
 
 /**
@@ -78,7 +76,7 @@ public final class VerifiedInteractExecutor {
         BlockState expectedBefore = ((ServerWireConverter.BlockStateResolution.Resolved) beforeRes).state();
 
         BlockState actualBefore = level.getBlockState(pos);
-        if (!matchesExpectedBlockState(actualBefore, expectedBefore, req.expectedBefore())) {
+        if (!matchesExpectedBlockState(actualBefore, expectedBefore)) {
             return InteractStatus.STATE_MISMATCH;
         }
 
@@ -128,9 +126,8 @@ public final class VerifiedInteractExecutor {
             } else {
                 ItemStack currentHandStack = player.getItemInHand(hand);
                 result = player.gameMode.useItemOn(player, level, currentHandStack, hand, hitResult);
-                if (!result.consumesAction()
-                        && currentHandStack.getItem() instanceof BucketItem bucket
-                        && bucket.getContent() != Fluids.EMPTY) {
+                if (!result.consumesAction() && shouldAllowBucketEmptyFallback(actualBefore, currentHandStack)) {
+                    BucketItem bucket = (BucketItem) currentHandStack.getItem();
                     BlockPos placePos = ((actualBefore.getBlock() instanceof LiquidBlockContainer && bucket.getContent() == Fluids.WATER)
                             || actualBefore.canBeReplaced(bucket.getContent()))
                             ? pos
@@ -163,24 +160,14 @@ public final class VerifiedInteractExecutor {
         }
     }
 
-    private static boolean matchesExpectedBlockState(
-            BlockState actual,
-            BlockState expected,
-            WireBlockState wireExpected
-    ) {
-        if (!actual.is(expected.getBlock())) {
-            return false;
-        }
-        if (wireExpected.nonDefaultProperties().isEmpty()) {
-            return true;
-        }
-        for (Map.Entry<String, String> entry : wireExpected.nonDefaultProperties().entrySet()) {
-            Property<?> prop = actual.getBlock().getStateDefinition().getProperty(entry.getKey());
-            if (prop == null || !actual.getValue(prop).equals(expected.getValue(prop))) {
-                return false;
-            }
-        }
-        return true;
+    public static boolean shouldAllowBucketEmptyFallback(BlockState actualBefore, ItemStack heldStack) {
+        return !(actualBefore.getBlock() instanceof AbstractCauldronBlock)
+                && heldStack.getItem() instanceof BucketItem bucket
+                && bucket.getContent() != Fluids.EMPTY;
+    }
+
+    public static boolean matchesExpectedBlockState(BlockState actual, BlockState expected) {
+        return actual.equals(expected);
     }
 
     private static boolean isDangerousExplosionInteract(

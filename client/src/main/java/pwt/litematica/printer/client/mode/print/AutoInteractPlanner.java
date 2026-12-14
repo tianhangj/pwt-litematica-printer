@@ -5,6 +5,7 @@ import net.minecraft.client.multiplayer.ClientLevel;
 import net.minecraft.client.player.LocalPlayer;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
+import net.minecraft.tags.FluidTags;
 import net.minecraft.world.item.BlockItem;
 import net.minecraft.world.item.Item;
 import net.minecraft.world.item.ItemStack;
@@ -84,7 +85,7 @@ public final class AutoInteractPlanner {
         if (tryPlaceCandleOnCake(mc, level, player, pos, worldState, schemState, engine)) {
             return true;
         }
-        if (settings.cauldronFill() && tryCauldronInteract(mc, level, pos, worldState, schemState, engine)) {
+        if (settings.cauldronFill() && tryCauldronInteract(mc, level, player, pos, worldState, schemState, engine)) {
             return true;
         }
         if (settings.autoLightNetherPortal() && tryLightPortal(mc, level, player, pos, worldState, schemState, engine)) {
@@ -120,6 +121,7 @@ public final class AutoInteractPlanner {
     private static boolean tryCauldronInteract(
             Minecraft mc,
             ClientLevel level,
+            LocalPlayer player,
             BlockPos pos,
             BlockState worldState,
             BlockState schemState,
@@ -127,16 +129,34 @@ public final class AutoInteractPlanner {
     ) {
         Block worldBlock = worldState.getBlock();
         Block schemBlock = schemState.getBlock();
-        if (!isCauldronFamily(worldBlock) || !isCauldronFamily(schemBlock) || worldState.equals(schemState)) {
+        if (!isCauldronFamily(worldBlock)
+                || !isCauldronFamily(schemBlock)
+                || worldState.equals(schemState)
+                || player.isSecondaryUseActive()) {
             return false;
         }
 
+        InventorySnapshot optimistic = engine.optimisticSnapshot();
         if (schemBlock == Blocks.LAVA_CAULDRON && worldBlock == Blocks.CAULDRON) {
+            if (level.getFluidState(pos.above()).is(FluidTags.WATER)) {
+                return false;
+            }
+            if (!player.hasInfiniteMaterials() && !hasItemAvailable(optimistic, "minecraft:lava_bucket")) {
+                recordMissingInteractItem(player, pos, optimistic, "minecraft:lava_bucket", MissingItemTrackerCore.RequirementKind.ANY);
+                return false;
+            }
             return sendInteract(mc, level, pos, worldState, WireDirection.UP, "minecraft:lava_bucket",
                     (byte) 0, PendingAction.ExpectedInteractEffect.TRANSFORM_TO_BUCKET, ItemPredicates.ANY_NON_EMPTY, engine);
         }
         if (schemBlock == Blocks.POWDER_SNOW_CAULDRON && worldBlock == Blocks.CAULDRON
                 && schemState.getValue(LayeredCauldronBlock.LEVEL) == LayeredCauldronBlock.MAX_FILL_LEVEL) {
+            if (level.getFluidState(pos.above()).is(FluidTags.WATER)) {
+                return false;
+            }
+            if (!player.hasInfiniteMaterials() && !hasItemAvailable(optimistic, "minecraft:powder_snow_bucket")) {
+                recordMissingInteractItem(player, pos, optimistic, "minecraft:powder_snow_bucket", MissingItemTrackerCore.RequirementKind.ANY);
+                return false;
+            }
             return sendInteract(mc, level, pos, worldState, WireDirection.UP, "minecraft:powder_snow_bucket",
                     (byte) 0, PendingAction.ExpectedInteractEffect.TRANSFORM_TO_BUCKET, ItemPredicates.ANY_NON_EMPTY, engine);
         }
@@ -146,17 +166,28 @@ public final class AutoInteractPlanner {
             if (worldBlock != Blocks.CAULDRON && worldBlock != Blocks.WATER_CAULDRON) {
                 return false;
             }
-            if (worldBlock == Blocks.CAULDRON && targetLevel == LayeredCauldronBlock.MAX_FILL_LEVEL) {
-                if (sendInteract(mc, level, pos, worldState, WireDirection.UP, "minecraft:water_bucket",
-                        (byte) 0, PendingAction.ExpectedInteractEffect.TRANSFORM_TO_BUCKET, ItemPredicates.ANY_NON_EMPTY, engine)) {
-                    return true;
-                }
-            }
             if (currentLevel < targetLevel) {
-                return sendInteract(mc, level, pos, worldState, WireDirection.UP, "minecraft:potion",
-                        (byte) 0, PendingAction.ExpectedInteractEffect.TRANSFORM_TO_GLASS_BOTTLE, ItemPredicates.WATER_POTION, engine);
+                if (targetLevel == LayeredCauldronBlock.MAX_FILL_LEVEL
+                        && (player.hasInfiniteMaterials() || hasItemAvailable(optimistic, "minecraft:water_bucket"))) {
+                    return sendInteract(mc, level, pos, worldState, WireDirection.UP, "minecraft:water_bucket",
+                            (byte) 0, PendingAction.ExpectedInteractEffect.TRANSFORM_TO_BUCKET, ItemPredicates.ANY_NON_EMPTY, engine);
+                }
+                if (player.hasInfiniteMaterials() || hasMatchingItemAvailable(optimistic, "minecraft:potion", ItemPredicates.WATER_POTION)) {
+                    return sendInteract(mc, level, pos, worldState, WireDirection.UP, "minecraft:potion",
+                            (byte) 0, PendingAction.ExpectedInteractEffect.TRANSFORM_TO_GLASS_BOTTLE, ItemPredicates.WATER_POTION, engine);
+                }
+                if (targetLevel == LayeredCauldronBlock.MAX_FILL_LEVEL) {
+                    recordMissingInteractItem(player, pos, optimistic, "minecraft:water_bucket", MissingItemTrackerCore.RequirementKind.ANY);
+                } else {
+                    recordMissingInteractItem(player, pos, optimistic, "minecraft:potion", MissingItemTrackerCore.RequirementKind.WATER_POTION);
+                }
+                return false;
             }
             if (currentLevel > targetLevel) {
+                if (!player.hasInfiniteMaterials() && !hasItemAvailable(optimistic, "minecraft:glass_bottle")) {
+                    recordMissingInteractItem(player, pos, optimistic, "minecraft:glass_bottle", MissingItemTrackerCore.RequirementKind.ANY);
+                    return false;
+                }
                 return sendInteract(mc, level, pos, worldState, WireDirection.UP, "minecraft:glass_bottle",
                         (byte) 0, PendingAction.ExpectedInteractEffect.CONSUME_ONE, ItemPredicates.ANY_NON_EMPTY, engine);
             }
@@ -670,13 +701,33 @@ public final class AutoInteractPlanner {
     }
 
     private static boolean hasItemAvailable(InventorySnapshot snapshot, String itemId) {
+        return hasMatchingItemAvailable(snapshot, itemId, ItemPredicates.ANY_NON_EMPTY);
+    }
+
+    private static boolean hasMatchingItemAvailable(
+            InventorySnapshot snapshot,
+            String itemId,
+            Predicate<WireItemStack> filter
+    ) {
         for (InventorySnapshot.SlotEntry entry : snapshot.allEntries()) {
             WireItemStack stack = entry.stack();
-            if (!stack.empty() && itemId.equals(stack.itemId())) {
+            if (!stack.empty() && itemId.equals(stack.itemId()) && filter.test(stack)) {
                 return true;
             }
         }
         return false;
+    }
+
+    private static void recordMissingInteractItem(
+            LocalPlayer player,
+            BlockPos pos,
+            InventorySnapshot optimistic,
+            String itemId,
+            MissingItemTrackerCore.RequirementKind kind
+    ) {
+        if (MissingBlockTracker.get().isWithinReach(player, pos)) {
+            MissingBlockTracker.get().recordMissingFromOptimistic(itemId, kind, optimistic);
+        }
     }
 
     private static @Nullable String findFirstCompostableItemId(LocalPlayer player, InventorySnapshot snapshot) {

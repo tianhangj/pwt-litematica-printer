@@ -48,6 +48,7 @@ import pwt.litematica.printer.common.wire.WireItemStack;
 import pwt.litematica.printer.server.executor.BlockStateSanitizer;
 import pwt.litematica.printer.server.executor.CreativePickItemExecutor;
 import pwt.litematica.printer.server.executor.GivePlayerHeadExecutor;
+import pwt.litematica.printer.server.executor.VerifiedInteractExecutor;
 import pwt.litematica.printer.server.executor.VerifiedSignUpdateExecutor;
 import pwt.litematica.printer.server.protocol.ServerWireConverter;
 
@@ -325,5 +326,36 @@ class ServerPhase4And5RulesTest {
                 CreativePickItemExecutor.createCreativeStack("minecraft:nonexistent_item", 1, null, true, null).status());
         assertEquals(CreativePickItemStatus.UNSUPPORTED_OPERATION,
                 CreativePickItemExecutor.createCreativeStack("minecraft:potion", 1, "minecraft:nonexistent_potion", true, null).status());
+    }
+
+    @Test
+    void verifiesCauldronPlacementSanitizationAndInteractSafety() {
+        assertTrue(BlockStateSanitizer.isValidItemForBlock(Items.CAULDRON, Blocks.CAULDRON));
+        assertTrue(BlockStateSanitizer.sanitizeForPlacement(null, null, Blocks.CAULDRON.defaultBlockState()).valid());
+
+        assertFalse(BlockStateSanitizer.isValidItemForBlock(Items.CAULDRON, Blocks.WATER_CAULDRON));
+        assertFalse(BlockStateSanitizer.isValidItemForBlock(Items.CAULDRON, Blocks.LAVA_CAULDRON));
+        assertFalse(BlockStateSanitizer.isValidItemForBlock(Items.CAULDRON, Blocks.POWDER_SNOW_CAULDRON));
+
+        ItemStack waterBucket = new ItemStack(Items.WATER_BUCKET);
+        ItemStack lavaBucket = new ItemStack(Items.LAVA_BUCKET);
+        for (Block cauldronBlock : List.of(
+                Blocks.CAULDRON,
+                Blocks.WATER_CAULDRON,
+                Blocks.LAVA_CAULDRON,
+                Blocks.POWDER_SNOW_CAULDRON
+        )) {
+            BlockState cauldronState = cauldronBlock.defaultBlockState();
+            assertFalse(VerifiedInteractExecutor.shouldAllowBucketEmptyFallback(cauldronState, waterBucket));
+            assertFalse(VerifiedInteractExecutor.shouldAllowBucketEmptyFallback(cauldronState, lavaBucket));
+        }
+
+        assertTrue(VerifiedInteractExecutor.shouldAllowBucketEmptyFallback(Blocks.AIR.defaultBlockState(), waterBucket));
+        assertTrue(VerifiedInteractExecutor.shouldAllowBucketEmptyFallback(Blocks.AIR.defaultBlockState(), lavaBucket));
+
+        BlockState waterLevel1 = Blocks.WATER_CAULDRON.defaultBlockState().setValue(LayeredCauldronBlock.LEVEL, 1);
+        BlockState waterLevel2 = Blocks.WATER_CAULDRON.defaultBlockState().setValue(LayeredCauldronBlock.LEVEL, 2);
+        assertTrue(VerifiedInteractExecutor.matchesExpectedBlockState(waterLevel1, waterLevel1));
+        assertFalse(VerifiedInteractExecutor.matchesExpectedBlockState(waterLevel2, waterLevel1));
     }
 }

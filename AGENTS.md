@@ -38,6 +38,8 @@
 2. **`MINOR`**：每次修改协议设计或数据包语义时 `+1`，作为客户端与服务端兼容性判定的主要依据。
 3. **`PATCH`**：当改动仅限于客户端且不破坏服务端兼容性时 `+1`。
 
+注意：每次用户提出新修改建议，除非是上次修改直接导致的错误的修复，否则也需要处理版本号增加。
+
 - **服务端发布包名**：`pwt-litematica-printer-server-MAJOR.MINOR+mc26.1.2.jar`
 - **客户端发布包名**：`pwt-litematica-printer-client-MAJOR.MINOR.PATCH.jar`（内含 `26.1.2`、`26.2`、`26.3` 三个版本）
 - **协议版本号**：`PrinterConstants.PROTOCOL_VERSION`（服务端与客户端握手比对值）取 `MINOR`（允许为 `0`，由 `:common:test` 校验同步）。
