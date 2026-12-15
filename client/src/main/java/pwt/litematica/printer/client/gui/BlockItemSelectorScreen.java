@@ -25,9 +25,11 @@ import net.minecraft.world.level.block.Block;
 import net.minecraft.world.level.block.Blocks;
 import org.jetbrains.annotations.Nullable;
 import pwt.litematica.printer.client.config.PrinterConfigs;
+import pwt.litematica.printer.client.mode.bedrock.BedrockLayoutPlanner;
 import pwt.litematica.printer.client.mode.print.FloatingCandlePlanner;
 import pwt.litematica.printer.client.network.PrinterServerGuard;
 import pwt.litematica.printer.client.platform.ClientPlatformAdapter;
+import pwt.litematica.printer.common.logic.BedrockBreakBlockRules;
 import pwt.litematica.printer.common.search.PinyinSearchMatcher;
 
 import java.util.ArrayList;
@@ -53,17 +55,26 @@ public final class BlockItemSelectorScreen extends GuiBase {
     private static final int SIDE_MARGIN = 14;
     private static final int SCROLLBAR_WIDTH = 6;
 
+    private enum SelectorMode {
+        SINGLE_FLOATING_CANDLE,
+        MULTI_STANDARD,
+        MULTI_BEDROCK_SUPPORT,
+        MULTI_BEDROCK_BREAK
+    }
+
     private record BlockEntry(
             String blockId,
             Block block,
             ItemStack iconStack,
             String localizedName,
             boolean serverSupported,
-            FloatingCandlePlanner.TempSupportValidation candleValidation
+            boolean complianceValid,
+            @Nullable String complianceReason,
+            boolean forbidden
     ) {
     }
 
-    private final boolean singleSelectFloatingCandle;
+    private final SelectorMode mode;
     private final @Nullable ConfigString singleTarget;
     private final @Nullable ConfigStringList listTarget;
 
@@ -85,25 +96,34 @@ public final class BlockItemSelectorScreen extends GuiBase {
     private BlockItemSelectorScreen(
             @Nullable Screen parent,
             String titleKey,
-            boolean singleSelectFloatingCandle,
+            SelectorMode mode,
             @Nullable ConfigString singleTarget,
             @Nullable ConfigStringList listTarget
     ) {
         this.setParent(parent);
         this.setTitle(StringUtils.translate(titleKey));
-        this.singleSelectFloatingCandle = singleSelectFloatingCandle;
+        this.mode = mode;
         this.singleTarget = singleTarget;
         this.listTarget = listTarget;
 
-        if (singleSelectFloatingCandle && singleTarget != null) {
+        if (mode == SelectorMode.SINGLE_FLOATING_CANDLE && singleTarget != null) {
             String current = singleTarget.getStringValue();
             if (current != null && !current.isBlank()) {
                 selectedIds.add(current.trim());
             }
         } else if (listTarget != null) {
-            for (String s : listTarget.getStrings()) {
-                if (s != null && !s.isBlank()) {
-                    selectedIds.add(s.trim());
+            if (mode == SelectorMode.MULTI_BEDROCK_BREAK) {
+                selectedIds.addAll(BedrockBreakBlockRules.sanitizeBreakBlockIds(
+                        listTarget.getStrings(),
+                        PrinterConfigs.BEDROCK_TEMP_SUPPORT_BLOCKS.getStrings()
+                ));
+            } else if (mode == SelectorMode.MULTI_BEDROCK_SUPPORT) {
+                selectedIds.addAll(BedrockBreakBlockRules.normalizeBlockIds(listTarget.getStrings()));
+            } else {
+                for (String s : listTarget.getStrings()) {
+                    if (s != null && !s.isBlank()) {
+                        selectedIds.add(s.trim());
+                    }
                 }
             }
         }
@@ -114,7 +134,7 @@ public final class BlockItemSelectorScreen extends GuiBase {
         return new BlockItemSelectorScreen(
                 parent,
                 "pwt_printer.gui.title.selector.floating_candle",
-                true,
+                SelectorMode.SINGLE_FLOATING_CANDLE,
                 PrinterConfigs.FLOATING_CANDLE_TEMP_BLOCK,
                 null
         );
@@ -125,12 +145,35 @@ public final class BlockItemSelectorScreen extends GuiBase {
             String titleKey,
             ConfigStringList targetConfig
     ) {
-        return new BlockItemSelectorScreen(parent, titleKey, false, null, targetConfig);
+        return new BlockItemSelectorScreen(parent, titleKey, SelectorMode.MULTI_STANDARD, null, targetConfig);
+    }
+
+    public static BlockItemSelectorScreen forBedrockTempSupportBlocks(@Nullable Screen parent) {
+        return new BlockItemSelectorScreen(
+                parent,
+                "pwt_printer.gui.title.selector.bedrock_support",
+                SelectorMode.MULTI_BEDROCK_SUPPORT,
+                null,
+                PrinterConfigs.BEDROCK_TEMP_SUPPORT_BLOCKS
+        );
+    }
+
+    public static BlockItemSelectorScreen forBedrockBreakBlocks(@Nullable Screen parent) {
+        return new BlockItemSelectorScreen(
+                parent,
+                "pwt_printer.gui.title.selector.bedrock_break",
+                SelectorMode.MULTI_BEDROCK_BREAK,
+                null,
+                PrinterConfigs.BEDROCK_BREAK_BLOCKS
+        );
     }
 
     private void buildCatalog() {
         allEntries.clear();
         var compat = PrinterServerGuard.get().compatFilter();
+        List<String> bedrockSupportIds = mode == SelectorMode.MULTI_BEDROCK_BREAK
+                ? PrinterConfigs.BEDROCK_TEMP_SUPPORT_BLOCKS.getStrings()
+                : List.of();
         for (Map.Entry<ResourceKey<Block>, Block> entry : BuiltInRegistries.BLOCK.entrySet()) {
             Identifier id = entry.getKey().identifier();
             Block block = entry.getValue();
@@ -142,16 +185,38 @@ public final class BlockItemSelectorScreen extends GuiBase {
             ItemStack stack = item != Items.AIR ? new ItemStack(item) : ItemStack.EMPTY;
             String localized = !stack.isEmpty() ? stack.getHoverName().getString() : block.getName().getString();
             boolean supported = compat.isBlockSupported(block);
-            FloatingCandlePlanner.TempSupportValidation validation = singleSelectFloatingCandle
-                    ? FloatingCandlePlanner.validateTempSupportBlock(block)
-                    : new FloatingCandlePlanner.TempSupportValidation(true, block, null);
-            allEntries.add(new BlockEntry(blockId, block, stack, localized, supported, validation));
+            boolean complianceValid = true;
+            String complianceReason = null;
+            boolean forbidden = false;
+            if (mode == SelectorMode.SINGLE_FLOATING_CANDLE) {
+                FloatingCandlePlanner.TempSupportValidation validation = FloatingCandlePlanner.validateTempSupportBlock(block);
+                complianceValid = validation.valid();
+                complianceReason = validation.reason();
+            } else if (mode == SelectorMode.MULTI_BEDROCK_SUPPORT) {
+                BedrockLayoutPlanner.StaticSupportValidation validation = BedrockLayoutPlanner.validateTempSupportBlockStatic(block);
+                complianceValid = validation.valid();
+                complianceReason = validation.reason();
+            } else if (mode == SelectorMode.MULTI_BEDROCK_BREAK) {
+                forbidden = BedrockBreakBlockRules.isForbiddenBreakBlock(blockId, bedrockSupportIds);
+            }
+            allEntries.add(new BlockEntry(
+                    blockId,
+                    block,
+                    stack,
+                    localized,
+                    supported,
+                    complianceValid,
+                    complianceReason,
+                    forbidden
+            ));
         }
 
-        // Put selected items first when not in single-select mode, otherwise sort compliant items first, then by ID.
+        // Put selected items first, then compliant/allowed items, then by ID.
         allEntries.sort(Comparator
                 .comparing((BlockEntry e) -> !selectedIds.contains(e.blockId()))
-                .thenComparing(e -> singleSelectFloatingCandle && !e.candleValidation().valid())
+                .thenComparing(e -> mode == SelectorMode.SINGLE_FLOATING_CANDLE && !e.complianceValid())
+                .thenComparing(e -> mode == SelectorMode.MULTI_BEDROCK_SUPPORT && !e.complianceValid())
+                .thenComparing(e -> mode == SelectorMode.MULTI_BEDROCK_BREAK && e.forbidden())
                 .thenComparing(BlockEntry::blockId));
         rebuildFiltered();
     }
@@ -160,8 +225,8 @@ public final class BlockItemSelectorScreen extends GuiBase {
         filteredEntries.clear();
         for (BlockEntry entry : allEntries) {
             if (filterSecondaryOnly) {
-                if (singleSelectFloatingCandle) {
-                    if (!entry.candleValidation().valid()) {
+                if (mode == SelectorMode.SINGLE_FLOATING_CANDLE) {
+                    if (!entry.complianceValid()) {
                         continue;
                     }
                 } else if (!selectedIds.contains(entry.blockId())) {
@@ -191,8 +256,9 @@ public final class BlockItemSelectorScreen extends GuiBase {
             return true;
         });
 
+        boolean isSingleCandle = mode == SelectorMode.SINGLE_FLOATING_CANDLE;
         int btnX = SIDE_MARGIN + searchWidth + 8;
-        String filterKey = singleSelectFloatingCandle
+        String filterKey = isSingleCandle
                 ? (filterSecondaryOnly ? "pwt_printer.gui.selector.filter_compliant_on" : "pwt_printer.gui.selector.filter_compliant_off")
                 : (filterSecondaryOnly ? "pwt_printer.gui.selector.filter_selected_on" : "pwt_printer.gui.selector.filter_selected_off");
         String filterLabel = StringUtils.translate(filterKey);
@@ -205,7 +271,7 @@ public final class BlockItemSelectorScreen extends GuiBase {
         });
         btnX += filterW + 4;
 
-        if (!singleSelectFloatingCandle) {
+        if (!isSingleCandle) {
             String clearLabel = StringUtils.translate("pwt_printer.gui.selector.clear");
             int clearW = this.getStringWidth(clearLabel) + 12;
             this.addButton(new ButtonGeneric(btnX, 29, clearW, 20, clearLabel), (b, m) -> {
@@ -296,9 +362,12 @@ public final class BlockItemSelectorScreen extends GuiBase {
                 hovered = entry;
             }
 
+            boolean showCompliance = mode == SelectorMode.SINGLE_FLOATING_CANDLE || mode == SelectorMode.MULTI_BEDROCK_SUPPORT;
             int bgColor;
-            if (isSelected) {
-                bgColor = (singleSelectFloatingCandle && !entry.candleValidation().valid()) ? 0xAA663C00 : 0xAA1B5E20;
+            if (entry.forbidden()) {
+                bgColor = 0x664A1515;
+            } else if (isSelected) {
+                bgColor = (showCompliance && !entry.complianceValid()) ? 0xAA663C00 : 0xAA1B5E20;
             } else if (isHovered) {
                 bgColor = 0x66405060;
             } else {
@@ -307,10 +376,11 @@ public final class BlockItemSelectorScreen extends GuiBase {
             ctx.fill(cellX + 1, cellY + 1, cellX + CELL_SIZE - 1, cellY + CELL_SIZE - 1, bgColor);
 
             if (isSelected) {
-                int borderColor = (singleSelectFloatingCandle && !entry.candleValidation().valid()) ? 0xFFFF9800 : 0xFF4CAF50;
+                int borderColor = (showCompliance && !entry.complianceValid()) ? 0xFFFF9800 : 0xFF4CAF50;
                 ctx.outline(cellX + 1, cellY + 1, CELL_SIZE - 2, CELL_SIZE - 2, borderColor);
             } else if (isHovered) {
-                ctx.outline(cellX + 1, cellY + 1, CELL_SIZE - 2, CELL_SIZE - 2, 0xFFD0DCE8);
+                int hoverBorder = entry.forbidden() ? 0xFFE57373 : 0xFFD0DCE8;
+                ctx.outline(cellX + 1, cellY + 1, CELL_SIZE - 2, CELL_SIZE - 2, hoverBorder);
             }
 
             if (!entry.iconStack().isEmpty()) {
@@ -320,9 +390,9 @@ public final class BlockItemSelectorScreen extends GuiBase {
                 this.drawString(ctx, tag, cellX + 4, cellY + 7, 0xFFCCCCCC);
             }
 
-            if (!entry.serverSupported()) {
+            if (!entry.serverSupported() || entry.forbidden()) {
                 ctx.fill(cellX + CELL_SIZE - 6, cellY + 2, cellX + CELL_SIZE - 2, cellY + 6, 0xFFE53935);
-            } else if (singleSelectFloatingCandle && !entry.candleValidation().valid()) {
+            } else if (showCompliance && !entry.complianceValid()) {
                 ctx.fill(cellX + CELL_SIZE - 6, cellY + 2, cellX + CELL_SIZE - 2, cellY + 6, 0xFFFFB300);
             }
         }
@@ -357,14 +427,14 @@ public final class BlockItemSelectorScreen extends GuiBase {
 
     private void drawFooterStatus(GuiContext ctx) {
         int bottomTextY = this.getScreenHeight() - 21;
-        if (singleSelectFloatingCandle) {
+        if (mode == SelectorMode.SINGLE_FLOATING_CANDLE) {
             String current = selectedIds.isEmpty() ? "minecraft:slime_block" : selectedIds.iterator().next();
             BlockEntry selected = findEntryById(current);
-            if (selected != null && !selected.candleValidation().valid()) {
+            if (selected != null && !selected.complianceValid()) {
                 String warn = StringUtils.translate(
                         "pwt_printer.gui.selector.candle_invalid",
                         current,
-                        selected.candleValidation().reason() == null ? "invalid" : selected.candleValidation().reason()
+                        selected.complianceReason() == null ? "invalid" : selected.complianceReason()
                 );
                 this.drawStringWithShadow(ctx, warn, SIDE_MARGIN, bottomTextY, 0xFFFFAA00);
             } else {
@@ -412,13 +482,26 @@ public final class BlockItemSelectorScreen extends GuiBase {
             lines.add(Component.literal(StringUtils.translate("pwt_printer.gui.selector.tooltip_unsupported"))
                     .withStyle(ChatFormatting.RED));
         }
-        if (singleSelectFloatingCandle) {
-            if (entry.candleValidation().valid()) {
+        if (entry.forbidden()) {
+            lines.add(Component.literal(StringUtils.translate("pwt_printer.gui.selector.tooltip_bedrock_break_forbidden"))
+                    .withStyle(ChatFormatting.RED));
+        }
+        if (mode == SelectorMode.SINGLE_FLOATING_CANDLE) {
+            if (entry.complianceValid()) {
                 lines.add(Component.literal(StringUtils.translate("pwt_printer.gui.selector.tooltip_candle_ok"))
                         .withStyle(ChatFormatting.GREEN));
             } else {
-                String reason = entry.candleValidation().reason() == null ? "invalid" : entry.candleValidation().reason();
+                String reason = entry.complianceReason() == null ? "invalid" : entry.complianceReason();
                 lines.add(Component.literal(StringUtils.translate("pwt_printer.gui.selector.tooltip_candle_bad", reason))
+                        .withStyle(ChatFormatting.GOLD));
+            }
+        } else if (mode == SelectorMode.MULTI_BEDROCK_SUPPORT) {
+            if (entry.complianceValid()) {
+                lines.add(Component.literal(StringUtils.translate("pwt_printer.gui.selector.tooltip_bedrock_support_ok"))
+                        .withStyle(ChatFormatting.GREEN));
+            } else {
+                String reason = entry.complianceReason() == null ? "invalid" : entry.complianceReason();
+                lines.add(Component.literal(StringUtils.translate("pwt_printer.gui.selector.tooltip_bedrock_support_bad", reason))
                         .withStyle(ChatFormatting.GOLD));
             }
         }
@@ -458,7 +541,11 @@ public final class BlockItemSelectorScreen extends GuiBase {
             return false;
         }
         BlockEntry entry = filteredEntries.get(index);
-        if (singleSelectFloatingCandle) {
+        if (entry.forbidden()) {
+            selectedIds.remove(entry.blockId());
+            return true;
+        }
+        if (mode == SelectorMode.SINGLE_FLOATING_CANDLE) {
             selectedIds.clear();
             selectedIds.add(entry.blockId());
         } else if (secondary) {
@@ -505,11 +592,18 @@ public final class BlockItemSelectorScreen extends GuiBase {
     }
 
     private void saveAndClose() {
-        if (singleSelectFloatingCandle && singleTarget != null) {
+        if (mode == SelectorMode.SINGLE_FLOATING_CANDLE && singleTarget != null) {
             String value = selectedIds.isEmpty() ? "minecraft:slime_block" : selectedIds.iterator().next();
             singleTarget.setStringValue(value);
         } else if (listTarget != null) {
-            listTarget.setStrings(new ArrayList<>(selectedIds));
+            if (mode == SelectorMode.MULTI_BEDROCK_BREAK) {
+                listTarget.setStrings(BedrockBreakBlockRules.sanitizeBreakBlockIds(
+                        selectedIds,
+                        PrinterConfigs.BEDROCK_TEMP_SUPPORT_BLOCKS.getStrings()
+                ));
+            } else {
+                listTarget.setStrings(new ArrayList<>(selectedIds));
+            }
         }
         PrinterConfigs.getInstance().syncAllToRuntime();
         PrinterConfigs.getInstance().save();

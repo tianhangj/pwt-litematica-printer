@@ -37,6 +37,7 @@ import pwt.litematica.printer.client.queue.InFlightRequestRing;
 import pwt.litematica.printer.client.state.ClientPrinterStateEngine;
 import pwt.litematica.printer.client.state.MissingBlockTracker;
 import pwt.litematica.printer.common.PrinterConstants;
+import pwt.litematica.printer.common.logic.BedrockBreakBlockRules;
 
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -213,7 +214,9 @@ public final class PrinterConfigs implements IConfigHandler {
     public static final ConfigBoolean BEDROCK_ALLOW_HORIZONTAL = bool("bedrockAllowHorizontal", true, "bedrock_allow_horizontal");
     public static final ConfigBoolean BEDROCK_ALLOW_DOWNWARD = bool("bedrockAllowDownward", true, "bedrock_allow_downward");
     public static final ConfigBoolean BEDROCK_PROTECT_VOID_FLOOR = bool("bedrockProtectVoidFloor", true, "bedrock_protect_void_floor");
-    public static final ConfigString BEDROCK_TEMP_SUPPORT_BLOCK = str("bedrockTempSupportBlock", "minecraft:slime_block", "bedrock_temp_support_block");
+    public static final ConfigStringList BEDROCK_TEMP_SUPPORT_BLOCKS = strList("bedrockTempSupportBlocks", ImmutableList.of("minecraft:slime_block"), "bedrock_temp_support_blocks");
+    public static final ConfigBoolean BEDROCK_BREAK_BLOCKS_ENABLED = bool("bedrockBreakBlocksEnabled", false, "bedrock_break_blocks_enabled");
+    public static final ConfigStringList BEDROCK_BREAK_BLOCKS = strList("bedrockBreakBlocks", ImmutableList.of(), "bedrock_break_blocks");
 
     public static final ImmutableList<IConfigBase> MODE_OPTIONS = ImmutableList.of(
             FLUID_INCLUDE_FLOWING,
@@ -232,7 +235,9 @@ public final class PrinterConfigs implements IConfigHandler {
             BEDROCK_ALLOW_HORIZONTAL,
             BEDROCK_ALLOW_DOWNWARD,
             BEDROCK_PROTECT_VOID_FLOOR,
-            BEDROCK_TEMP_SUPPORT_BLOCK
+            BEDROCK_TEMP_SUPPORT_BLOCKS,
+            BEDROCK_BREAK_BLOCKS_ENABLED,
+            BEDROCK_BREAK_BLOCKS
     );
 
     // ==================== HUD ====================
@@ -277,6 +282,8 @@ public final class PrinterConfigs implements IConfigHandler {
     public static final ConfigHotkey OPEN_FLUID_LIST_SELECTOR = hotkey("openFluidListSelector", "", "open_fluid_list_selector");
     public static final ConfigHotkey OPEN_FILL_LIST_SELECTOR = hotkey("openFillListSelector", "", "open_fill_list_selector");
     public static final ConfigHotkey OPEN_MINE_LIST_SELECTOR = hotkey("openMineListSelector", "", "open_mine_list_selector");
+    public static final ConfigHotkey OPEN_BEDROCK_SUPPORT_LIST_SELECTOR = hotkey("openBedrockSupportListSelector", "", "open_bedrock_support_list_selector");
+    public static final ConfigHotkey OPEN_BEDROCK_BREAK_LIST_SELECTOR = hotkey("openBedrockBreakListSelector", "", "open_bedrock_break_list_selector");
 
     private static final ImmutableList<IHotkey> HOTKEY_LIST = ImmutableList.of(
             OPEN_CONFIG_GUI,
@@ -286,7 +293,9 @@ public final class PrinterConfigs implements IConfigHandler {
             OPEN_FLOATING_CANDLE_SELECTOR,
             OPEN_FLUID_LIST_SELECTOR,
             OPEN_FILL_LIST_SELECTOR,
-            OPEN_MINE_LIST_SELECTOR
+            OPEN_MINE_LIST_SELECTOR,
+            OPEN_BEDROCK_SUPPORT_LIST_SELECTOR,
+            OPEN_BEDROCK_BREAK_LIST_SELECTOR
     );
 
     public static final ImmutableList<IConfigBase> HOTKEY_OPTIONS = ImmutableList.copyOf(HOTKEY_LIST);
@@ -301,11 +310,14 @@ public final class PrinterConfigs implements IConfigHandler {
             OPEN_FLOATING_CANDLE_SELECTOR,
             OPEN_FLUID_LIST_SELECTOR,
             OPEN_FILL_LIST_SELECTOR,
-            OPEN_MINE_LIST_SELECTOR
+            OPEN_MINE_LIST_SELECTOR,
+            OPEN_BEDROCK_SUPPORT_LIST_SELECTOR,
+            OPEN_BEDROCK_BREAK_LIST_SELECTOR
     );
 
     private volatile boolean syncingFromController;
     private boolean callbacksAttached;
+    private boolean sanitizingBedrockLists;
 
     private PrinterConfigs() {
     }
@@ -338,6 +350,17 @@ public final class PrinterConfigs implements IConfigHandler {
                 ConfigUtils.readConfigBase(root, "PrintAndSpecial", PRINT_SPECIAL_OPTIONS);
                 ConfigUtils.readConfigBase(root, "AutoInteract", AUTO_INTERACT_OPTIONS);
                 ConfigUtils.readConfigBase(root, "Modes", MODE_OPTIONS);
+                if (root.has("Modes") && root.get("Modes").isJsonObject()) {
+                    JsonObject modesObj = root.getAsJsonObject("Modes");
+                    if (!modesObj.has("bedrockTempSupportBlocks")
+                            && modesObj.has("bedrockTempSupportBlock")
+                            && modesObj.get("bedrockTempSupportBlock").isJsonPrimitive()) {
+                        String legacy = modesObj.get("bedrockTempSupportBlock").getAsString();
+                        if (legacy != null && !legacy.isBlank()) {
+                            BEDROCK_TEMP_SUPPORT_BLOCKS.setStrings(List.of(legacy.trim()));
+                        }
+                    }
+                }
                 ConfigUtils.readConfigBase(root, "Hud", HUD_OPTIONS);
                 if (root.has("Hud") && root.get("Hud").isJsonObject()) {
                     JsonObject hudObj = root.getAsJsonObject("Hud");
@@ -514,6 +537,22 @@ public final class PrinterConfigs implements IConfigHandler {
             return false;
         });
 
+        OPEN_BEDROCK_SUPPORT_LIST_SELECTOR.getKeybind().setCallback((action, keybind) -> {
+            if (action == KeyAction.PRESS) {
+                GuiBase.openGui(BlockItemSelectorScreen.forBedrockTempSupportBlocks(null));
+                return true;
+            }
+            return false;
+        });
+
+        OPEN_BEDROCK_BREAK_LIST_SELECTOR.getKeybind().setCallback((action, keybind) -> {
+            if (action == KeyAction.PRESS) {
+                GuiBase.openGui(BlockItemSelectorScreen.forBedrockBreakBlocks(null));
+                return true;
+            }
+            return false;
+        });
+
         CLEAR_MISSING_BLOCKS.getKeybind().setCallback((action, keybind) -> {
             if (action == KeyAction.PRESS) {
                 Minecraft mc = Minecraft.getInstance();
@@ -607,7 +646,11 @@ public final class PrinterConfigs implements IConfigHandler {
         settings.setBedrockAllowHorizontal(BEDROCK_ALLOW_HORIZONTAL.getBooleanValue());
         settings.setBedrockAllowDownward(BEDROCK_ALLOW_DOWNWARD.getBooleanValue());
         settings.setBedrockProtectVoidFloor(BEDROCK_PROTECT_VOID_FLOOR.getBooleanValue());
-        settings.setBedrockTempSupportBlockId(BEDROCK_TEMP_SUPPORT_BLOCK.getStringValue());
+        List<String> normalizedSupports = BedrockBreakBlockRules.normalizeBlockIds(BEDROCK_TEMP_SUPPORT_BLOCKS.getStrings());
+        List<String> sanitizedBreakBlocks = sanitizeBedrockBreakBlocks(normalizedSupports);
+        settings.setBedrockTempSupportBlockIds(normalizedSupports);
+        settings.setBedrockBreakBlocksEnabled(BEDROCK_BREAK_BLOCKS_ENABLED.getBooleanValue());
+        settings.setBedrockBreakBlockIds(new LinkedHashSet<>(sanitizedBreakBlocks));
 
         // HUD
         settings.setHudDisplayMode(((PrinterOptionEntries.HudDisplayModeEntry) HUD_DISPLAY_MODE.getOptionListValue()).toHudDisplayMode());
@@ -669,6 +712,20 @@ public final class PrinterConfigs implements IConfigHandler {
             case FILL -> PrinterMode.MINE;
             case MINE -> PrinterMode.BEDROCK;
         };
+    }
+
+    private List<String> sanitizeBedrockBreakBlocks(List<String> normalizedSupports) {
+        List<String> currentBreak = BEDROCK_BREAK_BLOCKS.getStrings();
+        List<String> sanitized = BedrockBreakBlockRules.sanitizeBreakBlockIds(currentBreak, normalizedSupports);
+        if (!sanitizingBedrockLists && !sanitized.equals(currentBreak)) {
+            sanitizingBedrockLists = true;
+            try {
+                BEDROCK_BREAK_BLOCKS.setStrings(sanitized);
+            } finally {
+                sanitizingBedrockLists = false;
+            }
+        }
+        return sanitized;
     }
 
     @SuppressWarnings({"rawtypes", "unchecked"})

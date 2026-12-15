@@ -4,6 +4,7 @@ import net.minecraft.client.Minecraft;
 import net.minecraft.client.multiplayer.ClientLevel;
 import net.minecraft.core.BlockPos;
 import net.minecraft.world.level.block.Blocks;
+import net.minecraft.world.level.block.RedstoneWallTorchBlock;
 import net.minecraft.world.level.block.piston.PistonBaseBlock;
 import net.minecraft.world.level.block.state.BlockState;
 import pwt.litematica.printer.client.mode.ToolEvaluator;
@@ -82,6 +83,28 @@ public final class BedrockBreakTask {
 
     public Set<WireBlockPos> pistonSensitiveZone() {
         return layout.pistonSensitiveZone();
+    }
+
+    /**
+     * Collects all block positions occupied or required as torch support by this task
+     * so whitelisted Bedrock block breaking never destroys an active mechanism or torch base.
+     */
+    public void collectProtectedPositions(Set<WireBlockPos> out) {
+        out.addAll(layout.footprint());
+        if (layout.torchState().is(Blocks.REDSTONE_TORCH)) {
+            out.add(ClientWireConverter.toWireBlockPos(layout.torchPos().below()));
+        } else if (layout.torchState().is(Blocks.REDSTONE_WALL_TORCH)) {
+            out.add(ClientWireConverter.toWireBlockPos(
+                    layout.torchPos().relative(layout.torchState().getValue(RedstoneWallTorchBlock.FACING).getOpposite())
+            ));
+        }
+    }
+
+    public boolean needsPickaxeInBedrockSlot() {
+        return stage == Stage.PREPARE_TRIGGER
+                || stage == Stage.TRIGGER_HEADLESS
+                || stage == Stage.WAIT_RETRACTION
+                || stage == Stage.CLEANUP;
     }
 
     /**

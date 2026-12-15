@@ -4,6 +4,8 @@
   "pwt_printer.gui.title.selector.fluid": "Select Fluid Replacement Blocks",
   "pwt_printer.gui.title.selector.fill": "Select Fill Blocks",
   "pwt_printer.gui.title.selector.mine": "Select Mine Filter Blocks",
+  "pwt_printer.gui.title.selector.bedrock_support": "Select Bedrock Temp Support Blocks",
+  "pwt_printer.gui.title.selector.bedrock_break": "Select Bedrock Break Block Whitelist",
 
   "pwt_printer.gui.tab.core": "Core",
   "pwt_printer.gui.tab.queue": "Queue & Slots",
@@ -39,6 +41,9 @@
   "pwt_printer.gui.selector.tooltip_unsupported": "Unsupported by 26.1.2 server",
   "pwt_printer.gui.selector.tooltip_candle_ok": "Valid temp support (instant-break + center-top sturdy)",
   "pwt_printer.gui.selector.tooltip_candle_bad": "Non-compliant temp support: %s",
+  "pwt_printer.gui.selector.tooltip_bedrock_support_ok": "Valid support block (center-top sturdy; must be instant-breakable with piston pickaxe)",
+  "pwt_printer.gui.selector.tooltip_bedrock_support_bad": "Non-compliant support block: %s",
+  "pwt_printer.gui.selector.tooltip_bedrock_break_forbidden": "Forbidden: pistons, bedrock support blocks, and redstone torches cannot be selected",
 
   "pwt_printer.option.mode.none": "None",
   "pwt_printer.option.mode.print": "Print",
@@ -224,8 +229,12 @@
   "pwt_printer.config.comment.bedrock_allow_downward": "Allow placing pistons underneath bedrock to break ceiling bedrock upward.",
   "pwt_printer.config.name.bedrock_protect_void_floor": "Bedrock: Protect Void Floor",
   "pwt_printer.config.comment.bedrock_protect_void_floor": "Skips bedrock on the lowest world layer (e.g. Overworld y=-64, Nether y=0) to prevent breaking into the void.",
-  "pwt_printer.config.name.bedrock_temp_support_block": "Bedrock: Temp Support Block",
-  "pwt_printer.config.comment.bedrock_temp_support_block": "Temporary support block ID for standing redstone torches when natural and wall placement are unavailable (must be instant-breakable and non-hazardous).",
+  "pwt_printer.config.name.bedrock_temp_support_blocks": "Bedrock: Temp Support Block List",
+  "pwt_printer.config.comment.bedrock_temp_support_blocks": "Ordered list of temporary support blocks used for standing redstone torches when natural and wall placement are unavailable (must be instant-breakable and non-hazardous).",
+  "pwt_printer.config.name.bedrock_break_blocks_enabled": "Bedrock: Break Blocks",
+  "pwt_printer.config.comment.bedrock_break_blocks_enabled": "When enabled, breaks whitelisted blocks inside the Bedrock mode scan range using Mine mode rules (disabled by default).",
+  "pwt_printer.config.name.bedrock_break_blocks": "Bedrock: Break Block Whitelist",
+  "pwt_printer.config.comment.bedrock_break_blocks": "Whitelist of blocks allowed to be broken in Bedrock mode (empty by default; excludes pistons, bedrock support blocks, and redstone torches).",
 
   "pwt_printer.config.name.hud_display_mode": "Display Mode",
   "pwt_printer.config.comment.hud_display_mode": "Controls when the printer status HUD is shown: Off, Only While Running, or Always.",
@@ -267,5 +276,9 @@
   "pwt_printer.config.name.open_fill_list_selector": "Open Fill Block Selector",
   "pwt_printer.config.comment.open_fill_list_selector": "Opens the visual block selector for Fill block list.",
   "pwt_printer.config.name.open_mine_list_selector": "Open Mine Filter Selector",
-  "pwt_printer.config.comment.open_mine_list_selector": "Opens the visual block selector for Mine filter blocks."
+  "pwt_printer.config.comment.open_mine_list_selector": "Opens the visual block selector for Mine filter blocks.",
+  "pwt_printer.config.name.open_bedrock_support_list_selector": "Open Bedrock Support Block Selector",
+  "pwt_printer.config.comment.open_bedrock_support_list_selector": "Opens the visual block selector for Bedrock temporary support blocks.",
+  "pwt_printer.config.name.open_bedrock_break_list_selector": "Open Bedrock Break Whitelist Selector",
+  "pwt_printer.config.comment.open_bedrock_break_list_selector": "Opens the visual block selector for Bedrock break block whitelist."
 }

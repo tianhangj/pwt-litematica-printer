@@ -231,9 +231,23 @@ public final class PrinterConfigGui extends GuiConfigsBase {
                         selectLabel
                 );
                 this.addButton(selectBtn, (btn, mouseButton) ->
-                        GuiBase.openGui(BlockItemSelectorScreen.forStringList(parentGui, listTitleKey, (ConfigStringList) config))
+                        GuiBase.openGui(openSelectorForList(parentGui, listTitleKey, (ConfigStringList) config))
                 );
             }
+        }
+
+        private static BlockItemSelectorScreen openSelectorForList(
+                PrinterConfigGui parentGui,
+                String listTitleKey,
+                ConfigStringList config
+        ) {
+            if (config == PrinterConfigs.BEDROCK_TEMP_SUPPORT_BLOCKS) {
+                return BlockItemSelectorScreen.forBedrockTempSupportBlocks(parentGui);
+            }
+            if (config == PrinterConfigs.BEDROCK_BREAK_BLOCKS) {
+                return BlockItemSelectorScreen.forBedrockBreakBlocks(parentGui);
+            }
+            return BlockItemSelectorScreen.forStringList(parentGui, listTitleKey, config);
         }
 
         private void addInlineConfigComment(int x, int y, int labelWidth, IConfigBase config) {
@@ -255,6 +269,12 @@ public final class PrinterConfigGui extends GuiConfigsBase {
             }
             if (config == PrinterConfigs.MINE_FILTER_BLOCKS) {
                 return "pwt_printer.gui.title.selector.mine";
+            }
+            if (config == PrinterConfigs.BEDROCK_TEMP_SUPPORT_BLOCKS) {
+                return "pwt_printer.gui.title.selector.bedrock_support";
+            }
+            if (config == PrinterConfigs.BEDROCK_BREAK_BLOCKS) {
+                return "pwt_printer.gui.title.selector.bedrock_break";
             }
             return null;
         }

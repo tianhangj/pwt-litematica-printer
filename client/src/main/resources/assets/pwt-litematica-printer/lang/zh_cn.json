@@ -4,6 +4,8 @@
   "pwt_printer.gui.title.selector.fluid": "选择排流体替换方块",
   "pwt_printer.gui.title.selector.fill": "选择填充模式方块",
   "pwt_printer.gui.title.selector.mine": "选择挖掘模式过滤方块",
+  "pwt_printer.gui.title.selector.bedrock_support": "选择破基岩辅助方块",
+  "pwt_printer.gui.title.selector.bedrock_break": "选择破基岩破坏方块白名单",
 
   "pwt_printer.gui.tab.core": "核心",
   "pwt_printer.gui.tab.queue": "队列与槽位",
@@ -39,6 +41,9 @@
   "pwt_printer.gui.selector.tooltip_unsupported": "26.1.2 服务端不支持该方块",
   "pwt_printer.gui.selector.tooltip_candle_ok": "合规临时支撑（可秒破且顶部中心可支撑蜡烛）",
   "pwt_printer.gui.selector.tooltip_candle_bad": "不合规临时支撑: %s",
+  "pwt_printer.gui.selector.tooltip_bedrock_support_ok": "合规辅助方块（顶面中心可支撑红石火把；需当前镐可秒破）",
+  "pwt_printer.gui.selector.tooltip_bedrock_support_bad": "不合规辅助方块: %s",
+  "pwt_printer.gui.selector.tooltip_bedrock_break_forbidden": "不可选择：活塞、破基岩辅助方块与红石火把受保护",
 
   "pwt_printer.option.mode.none": "无",
   "pwt_printer.option.mode.print": "打印",
@@ -224,8 +229,12 @@
   "pwt_printer.config.comment.bedrock_allow_downward": "允许在基岩下方放置活塞向上破坏头顶基岩。",
   "pwt_printer.config.name.bedrock_protect_void_floor": "破基岩：保护最底层基岩",
   "pwt_printer.config.comment.bedrock_protect_void_floor": "跳过位于世界最底层（如主世界 y=-64、下界 y=0）的基岩，防止破穿虚空。",
-  "pwt_printer.config.name.bedrock_temp_support_block": "破基岩：红石火把临时支撑块",
-  "pwt_printer.config.comment.bedrock_temp_support_block": "当无自然支撑且无法放墙面红石火把时使用的临时支撑方块 ID（需当前镐子可秒破、顶面可支撑火把且非危险方块）。",
+  "pwt_printer.config.name.bedrock_temp_support_blocks": "破基岩：辅助方块列表",
+  "pwt_printer.config.comment.bedrock_temp_support_blocks": "当无自然支撑且无法放墙面红石火把时按顺序尝试使用的临时支撑方块列表（需当前镐子可秒破、顶面可支撑火把且非危险方块）。",
+  "pwt_printer.config.name.bedrock_break_blocks_enabled": "破基岩：破坏方块",
+  "pwt_printer.config.comment.bedrock_break_blocks_enabled": "开启后，破基岩模式中范围内存在白名单方块时会按挖掘模式规则将其破坏（默认关闭）。",
+  "pwt_printer.config.name.bedrock_break_blocks": "破基岩：破坏方块白名单",
+  "pwt_printer.config.comment.bedrock_break_blocks": "破基岩模式允许附带破坏的方块白名单（默认空；不可选择活塞、破基岩辅助方块和红石火把）。",
 
   "pwt_printer.config.name.hud_display_mode": "显示模式",
   "pwt_printer.config.comment.hud_display_mode": "控制打印状态悬浮 UI 的显示时机：关、只在运行中显示或始终显示。",
@@ -267,5 +276,9 @@
   "pwt_printer.config.name.open_fill_list_selector": "打开填充名单选择器",
   "pwt_printer.config.comment.open_fill_list_selector": "打开填充模式方块可视化选择器。",
   "pwt_printer.config.name.open_mine_list_selector": "打开挖掘名单选择器",
-  "pwt_printer.config.comment.open_mine_list_selector": "打开挖掘模式过滤方块可视化选择器。"
+  "pwt_printer.config.comment.open_mine_list_selector": "打开挖掘模式过滤方块可视化选择器。",
+  "pwt_printer.config.name.open_bedrock_support_list_selector": "打开破基岩辅助方块选择器",
+  "pwt_printer.config.comment.open_bedrock_support_list_selector": "打开破基岩临时支撑辅助方块可视化选择器。",
+  "pwt_printer.config.name.open_bedrock_break_list_selector": "打开破基岩破坏方块选择器",
+  "pwt_printer.config.comment.open_bedrock_break_list_selector": "打开破基岩破坏方块白名单可视化选择器。"
 }

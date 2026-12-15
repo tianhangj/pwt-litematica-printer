@@ -27,6 +27,10 @@ public final class SerialVanillaMiner {
         return activePos != null;
     }
 
+    public @Nullable BlockPos activePos() {
+        return activePos;
+    }
+
     public void reset(Minecraft mc) {
         if (started && mc.gameMode != null) {
             mc.gameMode.stopDestroyBlock();

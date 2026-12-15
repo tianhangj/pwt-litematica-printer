@@ -29,6 +29,7 @@ import pwt.litematica.printer.common.logic.ScanBox;
 import pwt.litematica.printer.common.wire.WireBlockPos;
 
 import java.util.HashSet;
+import java.util.List;
 import java.util.Optional;
 import java.util.Set;
 
@@ -43,6 +44,9 @@ public final class BedrockLayoutPlanner {
     private static final Direction[] HORIZONTAL = {
             Direction.NORTH, Direction.SOUTH, Direction.EAST, Direction.WEST
     };
+
+    public record StaticSupportValidation(boolean valid, @Nullable String reason) {
+    }
 
     public record TempSupportSpec(
             boolean valid,
@@ -82,6 +86,27 @@ public final class BedrockLayoutPlanner {
     private BedrockLayoutPlanner() {
     }
 
+    public static StaticSupportValidation validateTempSupportBlockStatic(@Nullable Block block) {
+        if (block == null) {
+            return new StaticSupportValidation(false, "未知方块 ID");
+        }
+        BlockState state = block.defaultBlockState();
+        Item item = block.asItem();
+        if (state.isAir() || !state.getFluidState().isEmpty() || item == Items.AIR) {
+            return new StaticSupportValidation(false, "不可作为可放置临时方块");
+        }
+        if (block instanceof ScaffoldingBlock || block instanceof FallingBlock) {
+            return new StaticSupportValidation(false, "脚手架或重力方块无法悬空支撑");
+        }
+        if (block instanceof TntBlock || block instanceof PistonBaseBlock || state.isSignalSource()) {
+            return new StaticSupportValidation(false, "危险或红石源方块不可作为火把支撑");
+        }
+        if (!state.isFaceSturdy(EmptyBlockGetter.INSTANCE, BlockPos.ZERO, Direction.UP, SupportType.CENTER)) {
+            return new StaticSupportValidation(false, "顶面不支持红石火把中心附着");
+        }
+        return new StaticSupportValidation(true, null);
+    }
+
     public static TempSupportSpec validateTempSupportBlock(
             LocalPlayer player,
             ClientLevel level,
@@ -96,20 +121,12 @@ public final class BedrockLayoutPlanner {
             return new TempSupportSpec(false, null, null, null, false, false, "未知方块 ID: " + configuredBlockId);
         }
         Block block = blockOpt.get();
+        StaticSupportValidation staticValidation = validateTempSupportBlockStatic(block);
+        if (!staticValidation.valid()) {
+            return new TempSupportSpec(false, block, null, null, false, false, staticValidation.reason());
+        }
         BlockState state = block.defaultBlockState();
         Item item = block.asItem();
-        if (state.isAir() || !state.getFluidState().isEmpty() || item == Items.AIR) {
-            return new TempSupportSpec(false, block, null, null, false, false, "不可作为可放置临时方块");
-        }
-        if (block instanceof ScaffoldingBlock || block instanceof FallingBlock) {
-            return new TempSupportSpec(false, block, null, null, false, false, "脚手架或重力方块无法悬空支撑");
-        }
-        if (block instanceof TntBlock || block instanceof PistonBaseBlock || state.isSignalSource()) {
-            return new TempSupportSpec(false, block, null, null, false, false, "危险或红石源方块不可作为火把支撑");
-        }
-        if (!state.isFaceSturdy(EmptyBlockGetter.INSTANCE, BlockPos.ZERO, Direction.UP, SupportType.CENTER)) {
-            return new TempSupportSpec(false, block, null, null, false, false, "顶面不支持红石火把中心附着");
-        }
         float destroyTime = block.defaultDestroyTime();
         float progress = ToolEvaluator.estimateDestroyProgress(player, level, state, pickaxeStack);
         if (destroyTime != 0.0F && !ToolEvaluator.isInstantBreakProgress(progress)) {
@@ -128,8 +145,7 @@ public final class BedrockLayoutPlanner {
             ScanBox reachBox,
             boolean allowHorizontal,
             boolean allowDownward,
-            @Nullable TempSupportSpec supportSpec,
-            boolean hasSupportAvailable,
+            List<TempSupportSpec> availableSupportSpecs,
             Set<WireBlockPos> activeFootprints,
             Set<WireBlockPos> activePowerZones,
             Set<WireBlockPos> activeSensitiveZones
@@ -181,8 +197,7 @@ public final class BedrockLayoutPlanner {
                         reversedFacing,
                         reachBox,
                         placementContext,
-                        supportSpec,
-                        hasSupportAvailable,
+                        availableSupportSpecs,
                         sensitiveZone,
                         activeFootprints,
                         activePowerZones,
@@ -207,8 +222,7 @@ public final class BedrockLayoutPlanner {
             Direction reversedFacing,
             ScanBox reachBox,
             CollisionContext placementContext,
-            @Nullable TempSupportSpec supportSpec,
-            boolean hasSupportAvailable,
+            List<TempSupportSpec> availableSupportSpecs,
             Set<WireBlockPos> sensitiveZone,
             Set<WireBlockPos> activeFootprints,
             Set<WireBlockPos> activePowerZones,
@@ -277,25 +291,36 @@ public final class BedrockLayoutPlanner {
             }
 
             // Option C: Standing redstone torch + temporary support block.
-            if (supportSpec != null
-                    && supportSpec.valid()
-                    && supportSpec.block() != null
-                    && hasSupportAvailable
+            if (availableSupportSpecs != null
+                    && !availableSupportSpecs.isEmpty()
                     && !naturalStandingSupport
                     && !belowTorch.equals(bedrockPos)
                     && !belowTorch.equals(pistonPos)
                     && !belowTorch.equals(headPos)
-                    && !(supportSpec.sticky() && isAdjacent(belowTorch, headPos))
-                    && isPlaceableSolidInReach(player, level, belowTorch, reachBox, supportSpec.block().defaultBlockState(), placementContext)
                     && !level.hasNeighborSignal(belowTorch)) {
-                BedrockLayout candidate = buildCandidate(
-                        player, bedrockPos, pistonPos, headPos, pistonSide, initialFacing, reversedFacing,
-                        torchPos, "minecraft:redstone_torch", Blocks.REDSTONE_TORCH.defaultBlockState(),
-                        belowTorch, supportSpec.block(), supportSpec.blockId(), supportSpec.itemId(), supportSpec.expectsToolDamage(),
-                        powerZone, sensitiveZone, activeFootprints, activePowerZones, activeSensitiveZones, 10
-                );
-                if (candidate != null && (best == null || candidate.score() > best.score())) {
-                    best = candidate;
+                for (TempSupportSpec supportSpec : availableSupportSpecs) {
+                    if (supportSpec == null || !supportSpec.valid() || supportSpec.block() == null) {
+                        continue;
+                    }
+                    if (supportSpec.sticky() && isAdjacent(belowTorch, headPos)) {
+                        continue;
+                    }
+                    if (!isPlaceableSolidInReach(
+                            player, level, belowTorch, reachBox, supportSpec.block().defaultBlockState(), placementContext)) {
+                        continue;
+                    }
+                    BedrockLayout candidate = buildCandidate(
+                            player, bedrockPos, pistonPos, headPos, pistonSide, initialFacing, reversedFacing,
+                            torchPos, "minecraft:redstone_torch", Blocks.REDSTONE_TORCH.defaultBlockState(),
+                            belowTorch, supportSpec.block(), supportSpec.blockId(), supportSpec.itemId(), supportSpec.expectsToolDamage(),
+                            powerZone, sensitiveZone, activeFootprints, activePowerZones, activeSensitiveZones, 10
+                    );
+                    if (candidate != null) {
+                        if (best == null || candidate.score() > best.score()) {
+                            best = candidate;
+                        }
+                        break;
+                    }
                 }
             }
         }

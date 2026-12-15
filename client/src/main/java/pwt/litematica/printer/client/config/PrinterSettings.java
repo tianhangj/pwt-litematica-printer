@@ -113,7 +113,9 @@ public final class PrinterSettings {
     private volatile boolean bedrockAllowHorizontal = true;
     private volatile boolean bedrockAllowDownward = true;
     private volatile boolean bedrockProtectVoidFloor = true;
-    private volatile String bedrockTempSupportBlockId = "minecraft:slime_block";
+    private final List<String> bedrockTempSupportBlockIds = new ArrayList<>(List.of("minecraft:slime_block"));
+    private volatile boolean bedrockBreakBlocksEnabled = false;
+    private final Set<String> bedrockBreakBlockIds = new LinkedHashSet<>();
 
     // HUD
     private volatile HudDisplayMode hudDisplayMode = HudDisplayMode.RUNNING_ONLY;
@@ -581,14 +583,34 @@ public final class PrinterSettings {
         this.bedrockProtectVoidFloor = bedrockProtectVoidFloor;
     }
 
-    public String bedrockTempSupportBlockId() {
-        return bedrockTempSupportBlockId;
+    public synchronized List<String> bedrockTempSupportBlockIds() {
+        return List.copyOf(bedrockTempSupportBlockIds);
     }
 
-    public void setBedrockTempSupportBlockId(String bedrockTempSupportBlockId) {
-        this.bedrockTempSupportBlockId = (bedrockTempSupportBlockId == null || bedrockTempSupportBlockId.isBlank())
-                ? "minecraft:slime_block"
-                : bedrockTempSupportBlockId.trim();
+    public synchronized void setBedrockTempSupportBlockIds(List<String> ids) {
+        bedrockTempSupportBlockIds.clear();
+        if (ids != null) {
+            bedrockTempSupportBlockIds.addAll(ids);
+        }
+    }
+
+    public boolean bedrockBreakBlocksEnabled() {
+        return bedrockBreakBlocksEnabled;
+    }
+
+    public void setBedrockBreakBlocksEnabled(boolean bedrockBreakBlocksEnabled) {
+        this.bedrockBreakBlocksEnabled = bedrockBreakBlocksEnabled;
+    }
+
+    public synchronized Set<String> bedrockBreakBlockIds() {
+        return Set.copyOf(bedrockBreakBlockIds);
+    }
+
+    public synchronized void setBedrockBreakBlockIds(Set<String> ids) {
+        bedrockBreakBlockIds.clear();
+        if (ids != null) {
+            bedrockBreakBlockIds.addAll(ids);
+        }
     }
 
     public HudDisplayMode hudDisplayMode() {

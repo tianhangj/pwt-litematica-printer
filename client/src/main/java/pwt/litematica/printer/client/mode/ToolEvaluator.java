@@ -222,6 +222,33 @@ public final class ToolEvaluator {
         return fallback;
     }
 
+    public static @Nullable ToolCandidate evaluateSlotCandidate(
+            LocalPlayer player,
+            ClientLevel level,
+            BlockState state,
+            InventorySnapshot optimisticSnapshot,
+            int slot
+    ) {
+        ItemStack held = player.getInventory().getItem(slot);
+        int minDurability = player.hasInfiniteMaterials() ? 0 : PrinterSettings.get().toolMinRemainingDurability();
+        WireItemStack wire = optimisticSnapshot.getPlayerStack(slot);
+        if (!held.isEmpty() && !hasEnoughDurability(held, wire, minDurability)) {
+            return null;
+        }
+        float progress = estimateDestroyProgress(player, level, state, held);
+        if (progress <= 0.0F) {
+            return null;
+        }
+        String itemId = held.isEmpty() ? "" : ClientWireConverter.getItemId(held.getItem());
+        return new ToolCandidate(
+                itemId,
+                SlotRef.playerSlot(slot),
+                held,
+                progress,
+                durabilityFilter(held, minDurability)
+        );
+    }
+
     public static ItemStack resolveNativeStack(Inventory inv, SlotRef ref, WireItemStack wire) {
         if (ref.kind() == SlotRef.Kind.PLAYER_INV) {
             ItemStack direct = inv.getItem(ref.outerSlot());

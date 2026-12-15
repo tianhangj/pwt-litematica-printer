@@ -132,7 +132,7 @@ public final class MineModeHandler implements ModeHandler {
 
             ToolEvaluator.ToolCandidate candidate = autoTool
                     ? ToolEvaluator.findBestTool(player, level, engine.optimisticSnapshot(), state, mineHotbar, s -> true)
-                    : slotCandidate(player, level, state, engine, mineHotbar);
+                    : ToolEvaluator.evaluateSlotCandidate(player, level, state, engine.optimisticSnapshot(), mineHotbar);
 
             if (candidate == null) {
                 return true;
@@ -185,33 +185,6 @@ public final class MineModeHandler implements ModeHandler {
         if (allowNonInstant && fallbackNonInstant[0] != null && !engine.hasInFlightRequests()) {
             serialMiner.beginTarget(mc, level, player, fallbackNonInstant[0]);
         }
-    }
-
-    private static @Nullable ToolEvaluator.ToolCandidate slotCandidate(
-            LocalPlayer player,
-            ClientLevel level,
-            BlockState state,
-            ClientPrinterStateEngine engine,
-            int slot
-    ) {
-        var held = player.getInventory().getItem(slot);
-        int minDurability = PrinterSettings.get().toolMinRemainingDurability();
-        var wire = engine.optimisticSnapshot().getPlayerStack(slot);
-        if (!held.isEmpty() && !ToolEvaluator.hasEnoughDurability(held, wire, minDurability)) {
-            return null;
-        }
-        float progress = ToolEvaluator.estimateDestroyProgress(player, level, state, held);
-        if (progress <= 0.0F) {
-            return null;
-        }
-        String itemId = held.isEmpty() ? "" : ClientWireConverter.getItemId(held.getItem());
-        return new ToolEvaluator.ToolCandidate(
-                itemId,
-                pwt.litematica.printer.common.wire.SlotRef.playerSlot(slot),
-                held,
-                progress,
-                ToolEvaluator.durabilityFilter(held, minDurability)
-        );
     }
 
     private static boolean matchesFilter(String blockId, PrinterSettings.MineFilterMode mode, Set<String> filterIds) {

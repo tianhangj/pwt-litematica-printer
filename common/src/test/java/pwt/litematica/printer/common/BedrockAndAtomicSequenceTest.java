@@ -1,6 +1,7 @@
 package pwt.litematica.printer.common;
 
 import org.junit.jupiter.api.Test;
+import pwt.litematica.printer.common.logic.BedrockBreakBlockRules;
 import pwt.litematica.printer.common.logic.BedrockRedstoneGuard;
 import pwt.litematica.printer.common.logic.BedrockResourceReservation;
 import pwt.litematica.printer.common.protocol.AtomicActionOp;
@@ -105,5 +106,32 @@ class BedrockAndAtomicSequenceTest {
         assertEquals(0, res.pistonsRemaining());
         assertEquals(0, res.torchesRemaining());
         assertEquals(0, res.supportsRemaining());
+    }
+
+    @Test
+    void breakBlockRulesEnforceExclusionsAndNormalization() {
+        List<String> supportBlocks = List.of("slime_block", "minecraft:netherrack");
+
+        assertTrue(BedrockBreakBlockRules.isForbiddenBreakBlock("minecraft:piston", supportBlocks));
+        assertTrue(BedrockBreakBlockRules.isForbiddenBreakBlock("piston", supportBlocks));
+        assertTrue(BedrockBreakBlockRules.isForbiddenBreakBlock("minecraft:piston_head", supportBlocks));
+        assertTrue(BedrockBreakBlockRules.isForbiddenBreakBlock("minecraft:moving_piston", supportBlocks));
+        assertTrue(BedrockBreakBlockRules.isForbiddenBreakBlock("minecraft:redstone_torch", supportBlocks));
+        assertTrue(BedrockBreakBlockRules.isForbiddenBreakBlock("minecraft:redstone_wall_torch", supportBlocks));
+        assertTrue(BedrockBreakBlockRules.isForbiddenBreakBlock("minecraft:slime_block", supportBlocks));
+        assertTrue(BedrockBreakBlockRules.isForbiddenBreakBlock("netherrack", supportBlocks));
+        assertFalse(BedrockBreakBlockRules.isForbiddenBreakBlock("minecraft:deepslate", supportBlocks));
+
+        List<String> sanitized = BedrockBreakBlockRules.sanitizeBreakBlockIds(
+                List.of(" ", "minecraft:piston", "piston", "minecraft:redstone_torch",
+                        "minecraft:slime_block", "netherrack", "deepslate", "minecraft:deepslate", "minecraft:stone"),
+                supportBlocks
+        );
+        assertEquals(List.of("minecraft:deepslate", "minecraft:stone"), sanitized);
+
+        Set<String> whitelist = Set.of("minecraft:deepslate", "minecraft:netherrack");
+        assertTrue(BedrockBreakBlockRules.shouldBreakInBedrockMode("minecraft:deepslate", whitelist, supportBlocks));
+        assertFalse(BedrockBreakBlockRules.shouldBreakInBedrockMode("minecraft:netherrack", whitelist, supportBlocks));
+        assertFalse(BedrockBreakBlockRules.shouldBreakInBedrockMode("minecraft:stone", whitelist, supportBlocks));
     }
 }
