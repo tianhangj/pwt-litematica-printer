@@ -73,7 +73,7 @@ public final class SlotSwapExecutor {
         if (slotA.kind() == SlotRef.Kind.SHULKER_IN_PLAYER
                 && slotB.kind() == SlotRef.Kind.SHULKER_IN_PLAYER
                 && slotA.outerSlot() == slotB.outerSlot()) {
-            writeSameShulkerSwap(inv, slotA.outerSlot(), slotA.innerSlot(), slotB.innerSlot(), stackA, stackB, openQuickShulkerSlot, openBridge);
+            writeSameShulkerPair(inv, slotA.outerSlot(), slotA.innerSlot(), slotB.innerSlot(), stackB, stackA, openQuickShulkerSlot, openBridge);
         } else {
             writeSlotStack(inv, slotA, stackB, openQuickShulkerSlot, openBridge);
             writeSlotStack(inv, slotB, stackA, openQuickShulkerSlot, openBridge);
@@ -87,13 +87,13 @@ public final class SlotSwapExecutor {
         return SwapStatus.SUCCESS;
     }
 
-    private static boolean isSelfNestedRef(SlotRef playerSide, SlotRef shulkerSide) {
+    static boolean isSelfNestedRef(SlotRef playerSide, SlotRef shulkerSide) {
         return playerSide.kind() == SlotRef.Kind.PLAYER_INV
                 && shulkerSide.kind() == SlotRef.Kind.SHULKER_IN_PLAYER
                 && playerSide.outerSlot() == shulkerSide.outerSlot();
     }
 
-    private static SwapStatus validateShulkerOuter(ItemStack outer) {
+    static SwapStatus validateShulkerOuter(ItemStack outer) {
         if (!ServerWireConverter.isShulkerBoxItem(outer)) {
             return SwapStatus.NOT_SHULKER_BOX;
         }
@@ -103,14 +103,14 @@ public final class SlotSwapExecutor {
         return SwapStatus.SUCCESS;
     }
 
-    private static boolean canFitInsideShulker(ItemStack stack) {
+    static boolean canFitInsideShulker(ItemStack stack) {
         if (stack.isEmpty()) {
             return true;
         }
         return !ServerWireConverter.isShulkerBoxItem(stack) && stack.getItem().canFitInsideContainerItems();
     }
 
-    private static ItemStack readSlotStack(
+    static ItemStack readSlotStack(
             Inventory inv,
             SlotRef ref,
             int openQuickShulkerSlot,
@@ -127,7 +127,7 @@ public final class SlotSwapExecutor {
         return items.get(ref.innerSlot()).copy();
     }
 
-    private static void writeSlotStack(
+    static void writeSlotStack(
             Inventory inv,
             SlotRef ref,
             ItemStack newStack,
@@ -148,29 +148,29 @@ public final class SlotSwapExecutor {
         outer.set(DataComponents.CONTAINER, ItemContainerContents.fromItems(items));
     }
 
-    private static void writeSameShulkerSwap(
+    static void writeSameShulkerPair(
             Inventory inv,
             int outerSlot,
             int innerA,
             int innerB,
-            ItemStack stackA,
-            ItemStack stackB,
+            ItemStack newA,
+            ItemStack newB,
             int openQuickShulkerSlot,
             @Nullable PrinterShulkerInventoryBridge openBridge
     ) {
         if (openBridge != null && outerSlot == openQuickShulkerSlot) {
-            openBridge.printer$setSlotDirect(innerA, stackB);
-            openBridge.printer$setSlotDirect(innerB, stackA);
+            openBridge.printer$setSlotDirect(innerA, newA);
+            openBridge.printer$setSlotDirect(innerB, newB);
             return;
         }
         ItemStack outer = inv.getItem(outerSlot);
         NonNullList<ItemStack> items = copyContainerItems(outer);
-        items.set(innerA, stackB);
-        items.set(innerB, stackA);
+        items.set(innerA, newA);
+        items.set(innerB, newB);
         outer.set(DataComponents.CONTAINER, ItemContainerContents.fromItems(items));
     }
 
-    private static NonNullList<ItemStack> copyContainerItems(ItemStack outer) {
+    static NonNullList<ItemStack> copyContainerItems(ItemStack outer) {
         NonNullList<ItemStack> items = NonNullList.withSize(PrinterConstants.SHULKER_SLOT_COUNT, ItemStack.EMPTY);
         ItemContainerContents contents = outer.get(DataComponents.CONTAINER);
         if (contents != null) {

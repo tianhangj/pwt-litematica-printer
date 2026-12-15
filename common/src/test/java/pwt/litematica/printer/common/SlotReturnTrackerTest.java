@@ -430,4 +430,19 @@ class SlotReturnTrackerTest {
         }
         assertNull(inv.tracker.resolvePreBorrowStashTarget(0, SlotRef.shulkerSlot(9, 0), inv));
     }
+
+    @Test
+    void mergeEmptiedSourceClearsDisplacementOrigin() {
+        TestInventoryModel inv = new TestInventoryModel();
+        SlotRef shulkerSlot = SlotRef.shulkerSlot(9, 0);
+        inv.addShulker(9, WireItemStack.of("minecraft:stone", 16));
+
+        inv.swap(shulkerSlot, SlotRef.playerSlot(0));
+        assertTrue(inv.tracker.isDisplaced(0));
+
+        inv.setOuter(0, WireItemStack.EMPTY);
+        inv.tracker.onMergeEmptiedSource(0);
+        assertFalse(inv.tracker.isDisplaced(0));
+        assertNull(inv.tracker.resolveReturnTarget(0, inv));
+    }
 }

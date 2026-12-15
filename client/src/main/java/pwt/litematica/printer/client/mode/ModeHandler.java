@@ -16,4 +16,8 @@ public interface ModeHandler {
 
     default void onDeactivate(Minecraft mc) {
     }
+
+    default boolean isBusy() {
+        return false;
+    }
 }

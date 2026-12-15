@@ -127,5 +127,10 @@ public final class ClientNetworkHandler {
             Minecraft mc = context.client();
             mc.execute(() -> ClientResponseDispatcher.onCreativePickItem(mc, payload.data()));
         });
+
+        ClientPlayNetworking.registerGlobalReceiver(PrinterPayloads.MergeItemS2CPayload.TYPE, (payload, context) -> {
+            Minecraft mc = context.client();
+            mc.execute(() -> ClientResponseDispatcher.onMergeItem(mc, payload.data()));
+        });
     }
 }

@@ -72,6 +72,10 @@ public final class SlotReturnTracker {
         slotIdToOriginSlotId.values().removeIf(originId -> originId == slotId);
     }
 
+    public void onMergeEmptiedSource(int sourceSlotId) {
+        slotIdToOriginSlotId.remove(sourceSlotId);
+    }
+
     public Integer getOriginSlotId(int currentSlotId) {
         return slotIdToOriginSlotId.get(currentSlotId);
     }

@@ -17,8 +17,11 @@ class PrinterConstantsTest {
                 PrinterConstants.MAX_BATCH_SIZE
         );
 
-        assertEquals(6, info.protocolVersion());
+        assertEquals(7, info.protocolVersion());
         assertEquals(0.7F, PrinterConstants.INSTANT_BREAK_DESTROY_PROGRESS_THRESHOLD);
+        assertEquals(32, PrinterConstants.IDLE_MERGE_STACK_THRESHOLD);
+        assertEquals("merge_item_c2s", PrinterConstants.CHANNEL_MERGE_ITEM_C2S);
+        assertEquals("merge_item_s2c", PrinterConstants.CHANNEL_MERGE_ITEM_S2C);
         assertNotEquals(0, PrinterConstants.BREAK_FLAG_SWITCH_SELECTED_SLOT);
         assertEquals("26.1.2", info.serverMcVersion());
         assertEquals(4790, info.serverDataVersion());

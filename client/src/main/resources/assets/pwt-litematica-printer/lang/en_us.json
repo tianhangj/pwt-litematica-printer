@@ -131,6 +131,8 @@
   "pwt_printer.config.comment.return_held_item_on_disable": "When disabling the printer, attempts to return borrowed items in the printer hotbar slot, mine hotbar slot (and offhand) to their original slots.",
   "pwt_printer.config.name.refresh_inventory_on_disable": "Refresh Inventory On Disable",
   "pwt_printer.config.comment.refresh_inventory_on_disable": "Drains in-flight requests and sends RequestInventorySyncC2S when disabling the printer.",
+  "pwt_printer.config.name.idle_merge_partial_stacks": "Idle Merge Partial Stacks",
+  "pwt_printer.config.comment.idle_merge_partial_stacks": "When idle, automatically scans and merges matching partial stacks (< 32) across inventory and shulker boxes without in-flight packets (disabled by default).",
 
   "pwt_printer.config.name.floating_candles_enabled": "Floating Candles",
   "pwt_printer.config.comment.floating_candles_enabled": "Places temporary instant-break support, places candles top-down, then breaks the temporary support.",

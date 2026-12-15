@@ -1,6 +1,7 @@
 package pwt.litematica.printer.client.scheduler;
 
 import pwt.litematica.printer.client.state.InventorySnapshot;
+import pwt.litematica.printer.common.logic.SlotExtractionOrder;
 import pwt.litematica.printer.common.wire.SlotRef;
 import pwt.litematica.printer.common.wire.WireItemStack;
 
@@ -64,7 +65,7 @@ public final class ItemSlotCache {
             if (candidates == null || candidates.isEmpty()) {
                 return Optional.empty();
             }
-            SlotRef shulkerFallback = null;
+            SlotRef best = null;
             for (int slotId : candidates) {
                 SlotRef ref = optimisticSnapshot.resolveSlotRef(slotId);
                 if (ref == null) {
@@ -74,29 +75,23 @@ public final class ItemSlotCache {
                 if (!matches(stack, itemId, predicate, minCount)) {
                     continue;
                 }
-                if (ref.kind() == SlotRef.Kind.PLAYER_INV) {
-                    return Optional.of(ref);
-                }
-                if (shulkerFallback == null) {
-                    shulkerFallback = ref;
+                if (SlotExtractionOrder.isHigherPriority(ref, best)) {
+                    best = ref;
                 }
             }
-            return Optional.ofNullable(shulkerFallback);
+            return Optional.ofNullable(best);
         }
 
-        SlotRef shulkerFallback = null;
+        SlotRef best = null;
         for (InventorySnapshot.SlotEntry entry : optimisticSnapshot.allEntries()) {
             if (!matches(entry.stack(), itemId, predicate, minCount)) {
                 continue;
             }
-            if (entry.ref().kind() == SlotRef.Kind.PLAYER_INV) {
-                return Optional.of(entry.ref());
-            }
-            if (shulkerFallback == null) {
-                shulkerFallback = entry.ref();
+            if (SlotExtractionOrder.isHigherPriority(entry.ref(), best)) {
+                best = entry.ref();
             }
         }
-        return Optional.ofNullable(shulkerFallback);
+        return Optional.ofNullable(best);
     }
 
     private static boolean matches(

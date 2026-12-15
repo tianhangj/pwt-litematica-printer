@@ -19,6 +19,8 @@ import pwt.litematica.printer.common.protocol.CreativePickItemS2C;
 import pwt.litematica.printer.common.protocol.CreativePickItemStatus;
 import pwt.litematica.printer.common.protocol.GivePlayerHeadS2C;
 import pwt.litematica.printer.common.protocol.InteractStatus;
+import pwt.litematica.printer.common.protocol.MergeItemS2C;
+import pwt.litematica.printer.common.protocol.MergeStatus;
 import pwt.litematica.printer.common.protocol.PlaceStatus;
 import pwt.litematica.printer.common.protocol.PlayerHeadStatus;
 import pwt.litematica.printer.common.protocol.ProtocolHelloS2C;
@@ -39,6 +41,7 @@ import pwt.litematica.printer.mcnet.PrinterPayloads;
 import pwt.litematica.printer.server.command.PlayerHeadCommand;
 import pwt.litematica.printer.server.executor.CreativePickItemExecutor;
 import pwt.litematica.printer.server.executor.GivePlayerHeadExecutor;
+import pwt.litematica.printer.server.executor.SlotMergeExecutor;
 import pwt.litematica.printer.server.executor.SlotSwapExecutor;
 import pwt.litematica.printer.server.executor.VerifiedInstantBreakExecutor;
 import pwt.litematica.printer.server.executor.VerifiedInteractExecutor;
@@ -343,6 +346,24 @@ public final class ServerNetworkHandler {
                 }
             });
         });
+
+        ServerPlayNetworking.registerGlobalReceiver(PrinterPayloads.MergeItemC2SPayload.TYPE, (payload, context) -> {
+            var req = payload.data();
+            ServerPlayer player = context.player();
+            context.server().execute(() -> {
+                ServerSecurityGuard.PreCheckResult check = SECURITY_GUARD.checkPlayerAndBudget(player, 1, true);
+                MergeStatus status = check == ServerSecurityGuard.PreCheckResult.OK
+                        ? SlotMergeExecutor.executeMerge(player, req.slotA(), req.slotB())
+                        : toMergeStatus(check);
+                WireItemStack afterA = ServerWireConverter.readSlotSnapshot(player, req.slotA());
+                WireItemStack afterB = ServerWireConverter.readSlotSnapshot(player, req.slotB());
+                if (!player.isRemoved() && player.connection != null) {
+                    ServerPlayNetworking.send(player, new PrinterPayloads.MergeItemS2CPayload(
+                            new MergeItemS2C(req.requestId(), status, afterA, afterB)
+                    ));
+                }
+            });
+        });
     }
 
     private static SwapStatus toSwapStatus(ServerSecurityGuard.PreCheckResult check) {
@@ -353,6 +374,17 @@ public final class ServerNetworkHandler {
             case CONTAINER_OPEN -> SwapStatus.CONTAINER_OPEN;
             case RATE_LIMITED -> SwapStatus.RATE_LIMITED;
             case OUT_OF_RANGE, OUT_OF_BOUNDS, PROTECTED -> SwapStatus.INVALID_SLOT;
+        };
+    }
+
+    private static MergeStatus toMergeStatus(ServerSecurityGuard.PreCheckResult check) {
+        return switch (check) {
+            case OK -> MergeStatus.SUCCESS;
+            case NO_PERMISSION -> MergeStatus.NO_PERMISSION;
+            case PLAYER_INVALID -> MergeStatus.PLAYER_INVALID;
+            case CONTAINER_OPEN -> MergeStatus.CONTAINER_OPEN;
+            case RATE_LIMITED -> MergeStatus.RATE_LIMITED;
+            case OUT_OF_RANGE, OUT_OF_BOUNDS, PROTECTED -> MergeStatus.INVALID_SLOT;
         };
     }
 }

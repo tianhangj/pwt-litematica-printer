@@ -20,7 +20,8 @@ public sealed interface PendingAction permits
         PendingAction.PendingSwapAndMultiPlace,
         PendingAction.PendingInteract,
         PendingAction.PendingInstantBreak,
-        PendingAction.PendingCreativePick {
+        PendingAction.PendingCreativePick,
+        PendingAction.PendingMerge {
 
     int requestId();
 
@@ -262,6 +263,29 @@ public sealed interface PendingAction permits
         @Override
         public void applyOptimistic(InventorySnapshot snapshot, boolean creativeMode) {
             snapshot.applyCreativePick(hotbarSlot, itemId, count, potionId);
+        }
+    }
+
+    record PendingMerge(
+            int requestId,
+            long sentAtMs,
+            SlotRef slotA,
+            SlotRef slotB,
+            int maxStackSize
+    ) implements PendingAction {
+        @Override
+        public boolean touchesOuterSlot(int outerSlot) {
+            return slotA.outerSlot() == outerSlot || slotB.outerSlot() == outerSlot;
+        }
+
+        @Override
+        public boolean referencesPos(WireBlockPos targetPos) {
+            return false;
+        }
+
+        @Override
+        public void applyOptimistic(InventorySnapshot snapshot, boolean creativeMode) {
+            snapshot.applyMerge(slotA, slotB, maxStackSize);
         }
     }
 }

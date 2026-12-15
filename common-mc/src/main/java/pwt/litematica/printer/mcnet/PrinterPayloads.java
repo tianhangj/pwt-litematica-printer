@@ -10,6 +10,8 @@ import pwt.litematica.printer.common.protocol.CreativePickItemC2S;
 import pwt.litematica.printer.common.protocol.CreativePickItemS2C;
 import pwt.litematica.printer.common.protocol.GivePlayerHeadC2S;
 import pwt.litematica.printer.common.protocol.GivePlayerHeadS2C;
+import pwt.litematica.printer.common.protocol.MergeItemC2S;
+import pwt.litematica.printer.common.protocol.MergeItemS2C;
 import pwt.litematica.printer.common.protocol.ProtocolHelloS2C;
 import pwt.litematica.printer.common.protocol.RequestInventorySyncC2S;
 import pwt.litematica.printer.common.protocol.SwapAndMultiPlaceC2S;
@@ -78,6 +80,7 @@ public final class PrinterPayloads {
         c2s.register(VerifiedSignUpdateC2SPayload.TYPE, VerifiedSignUpdateC2SPayload.CODEC);
         c2s.register(GivePlayerHeadC2SPayload.TYPE, GivePlayerHeadC2SPayload.CODEC);
         c2s.register(CreativePickItemC2SPayload.TYPE, CreativePickItemC2SPayload.CODEC);
+        c2s.register(MergeItemC2SPayload.TYPE, MergeItemC2SPayload.CODEC);
 
         PayloadTypeRegistry<RegistryFriendlyByteBuf> s2c = PayloadTypeRegistry.clientboundPlay();
         s2c.register(ProtocolHelloS2CPayload.TYPE, ProtocolHelloS2CPayload.CODEC);
@@ -91,6 +94,7 @@ public final class PrinterPayloads {
         s2c.register(VerifiedSignUpdateS2CPayload.TYPE, VerifiedSignUpdateS2CPayload.CODEC);
         s2c.register(GivePlayerHeadS2CPayload.TYPE, GivePlayerHeadS2CPayload.CODEC);
         s2c.register(CreativePickItemS2CPayload.TYPE, CreativePickItemS2CPayload.CODEC);
+        s2c.register(MergeItemS2CPayload.TYPE, MergeItemS2CPayload.CODEC);
     }
 
     public record ProtocolHelloS2CPayload(ProtocolHelloS2C data) implements CustomPacketPayload {
@@ -349,6 +353,30 @@ public final class PrinterPayloads {
         public static final Type<CreativePickItemS2CPayload> TYPE = new Type<>(channelId(PrinterConstants.CHANNEL_CREATIVE_PICK_ITEM_S2C));
         public static final StreamCodec<RegistryFriendlyByteBuf, CreativePickItemS2CPayload> CODEC = codec(
                 CreativePickItemS2CPayload::data, CreativePickItemS2CPayload::new, CreativePickItemS2C::encode, CreativePickItemS2C::decode
+        );
+
+        @Override
+        public Type<? extends CustomPacketPayload> type() {
+            return TYPE;
+        }
+    }
+
+    public record MergeItemC2SPayload(MergeItemC2S data) implements CustomPacketPayload {
+        public static final Type<MergeItemC2SPayload> TYPE = new Type<>(channelId(PrinterConstants.CHANNEL_MERGE_ITEM_C2S));
+        public static final StreamCodec<RegistryFriendlyByteBuf, MergeItemC2SPayload> CODEC = codec(
+                MergeItemC2SPayload::data, MergeItemC2SPayload::new, MergeItemC2S::encode, MergeItemC2S::decode
+        );
+
+        @Override
+        public Type<? extends CustomPacketPayload> type() {
+            return TYPE;
+        }
+    }
+
+    public record MergeItemS2CPayload(MergeItemS2C data) implements CustomPacketPayload {
+        public static final Type<MergeItemS2CPayload> TYPE = new Type<>(channelId(PrinterConstants.CHANNEL_MERGE_ITEM_S2C));
+        public static final StreamCodec<RegistryFriendlyByteBuf, MergeItemS2CPayload> CODEC = codec(
+                MergeItemS2CPayload::data, MergeItemS2CPayload::new, MergeItemS2C::encode, MergeItemS2C::decode
         );
 
         @Override

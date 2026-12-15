@@ -10,6 +10,9 @@ import pwt.litematica.printer.common.protocol.CreativePickItemStatus;
 import pwt.litematica.printer.common.protocol.GivePlayerHeadC2S;
 import pwt.litematica.printer.common.protocol.GivePlayerHeadS2C;
 import pwt.litematica.printer.common.protocol.InteractStatus;
+import pwt.litematica.printer.common.protocol.MergeItemC2S;
+import pwt.litematica.printer.common.protocol.MergeItemS2C;
+import pwt.litematica.printer.common.protocol.MergeStatus;
 import pwt.litematica.printer.common.protocol.PlaceStatus;
 import pwt.litematica.printer.common.protocol.PlayerHeadMode;
 import pwt.litematica.printer.common.protocol.PlayerHeadStatus;
@@ -221,6 +224,14 @@ class WireProtocolCodecTest {
         for (CreativePickItemStatus status : CreativePickItemStatus.values()) {
             CreativePickItemS2C pickS2C = new CreativePickItemS2C(117, status, stone);
             assertEquals(pickS2C, roundTrip(pickS2C, CreativePickItemS2C::encode, CreativePickItemS2C::decode));
+        }
+
+        MergeItemC2S mergeC2S = new MergeItemC2S(118, SlotRef.shulkerSlot(35, 26), SlotRef.playerSlot(9));
+        assertEquals(mergeC2S, roundTrip(mergeC2S, MergeItemC2S::encode, MergeItemC2S::decode));
+
+        for (MergeStatus status : MergeStatus.values()) {
+            MergeItemS2C mergeS2C = new MergeItemS2C(119, status, WireItemStack.EMPTY, stone);
+            assertEquals(mergeS2C, roundTrip(mergeS2C, MergeItemS2C::encode, MergeItemS2C::decode));
         }
     }
 

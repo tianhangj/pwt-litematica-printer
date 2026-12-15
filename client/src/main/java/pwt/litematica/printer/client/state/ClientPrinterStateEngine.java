@@ -2,15 +2,19 @@ package pwt.litematica.printer.client.state;
 
 import net.fabricmc.fabric.api.client.networking.v1.ClientPlayNetworking;
 import net.minecraft.client.Minecraft;
+import net.minecraft.core.NonNullList;
+import net.minecraft.core.component.DataComponents;
 import net.minecraft.network.protocol.game.ClientboundContainerSetContentPacket;
 import net.minecraft.network.protocol.game.ClientboundContainerSetSlotPacket;
 import net.minecraft.network.protocol.game.ClientboundSetPlayerInventoryPacket;
 import net.minecraft.world.entity.player.Inventory;
 import net.minecraft.world.entity.player.Player;
 import net.minecraft.world.item.ItemStack;
+import net.minecraft.world.item.component.ItemContainerContents;
 import org.jetbrains.annotations.Nullable;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import pwt.litematica.printer.client.config.PrinterSettings;
 import pwt.litematica.printer.client.network.PrinterServerGuard;
 import pwt.litematica.printer.client.queue.InFlightRequestRing;
 import pwt.litematica.printer.client.queue.PendingAction;
@@ -18,11 +22,15 @@ import pwt.litematica.printer.client.scheduler.ItemPredicates;
 import pwt.litematica.printer.client.scheduler.ItemSlotCache;
 import pwt.litematica.printer.client.scheduler.ScheduleMode;
 import pwt.litematica.printer.common.PrinterConstants;
+import pwt.litematica.printer.common.logic.IdleMergePlanner;
 import pwt.litematica.printer.common.protocol.BreakStatus;
 import pwt.litematica.printer.common.protocol.CreativePickItemC2S;
 import pwt.litematica.printer.common.protocol.CreativePickItemS2C;
 import pwt.litematica.printer.common.protocol.CreativePickItemStatus;
 import pwt.litematica.printer.common.protocol.InteractStatus;
+import pwt.litematica.printer.common.protocol.MergeItemC2S;
+import pwt.litematica.printer.common.protocol.MergeItemS2C;
+import pwt.litematica.printer.common.protocol.MergeStatus;
 import pwt.litematica.printer.common.protocol.PlaceStatus;
 import pwt.litematica.printer.common.protocol.RequestInventorySyncC2S;
 import pwt.litematica.printer.common.protocol.SwapAndMultiPlaceC2S;
@@ -51,6 +59,7 @@ import pwt.litematica.printer.mcnet.PrinterPayloads;
 
 import java.util.ArrayList;
 import java.util.Collections;
+import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
@@ -87,6 +96,7 @@ public final class ClientPrinterStateEngine {
     private static final Logger LOGGER = LoggerFactory.getLogger(PrinterConstants.MOD_ID + "/engine");
     private static final long HEAD_TIMEOUT_MS = 5000L;
     private static final long FAILURE_COOLDOWN_MS = 500L;
+    private static final long MERGE_FAILURE_COOLDOWN_MS = 2000L;
     private static final int MAX_DISABLE_RETURN_SWAPS = 36;
     private static final int MAX_DISABLE_RATE_LIMIT_RETRIES = 5;
     private static final ClientPrinterStateEngine INSTANCE = new ClientPrinterStateEngine();
@@ -97,6 +107,7 @@ public final class ClientPrinterStateEngine {
     private InventorySnapshot optimisticSnapshot = new InventorySnapshot();
     private final ItemSlotCache itemSlotCache = new ItemSlotCache();
     private final Map<WireBlockPos, Long> posCooldownUntilMs = new ConcurrentHashMap<>();
+    private final Map<String, Long> mergePairCooldownUntilMs = new ConcurrentHashMap<>();
 
     private volatile SchedulerState state = SchedulerState.IDLE;
     private volatile byte printerHotbarSlot = 0;
@@ -146,6 +157,10 @@ public final class ClientPrinterStateEngine {
 
     public synchronized int remainingActionBudgetThisTick() {
         return Math.max(0, maxActionsPerTick() - actionsDispatchedThisTick);
+    }
+
+    public synchronized int actionsDispatchedThisTick() {
+        return actionsDispatchedThisTick;
     }
 
     private int maxActionsPerTick() {
@@ -283,6 +298,7 @@ public final class ClientPrinterStateEngine {
         }
         ring.clear();
         posCooldownUntilMs.clear();
+        mergePairCooldownUntilMs.clear();
         deferredExternalAction = null;
         resyncAfterExternalEnd = false;
         rebuildSnapshotsFromPlayer(mc.player);
@@ -313,6 +329,7 @@ public final class ClientPrinterStateEngine {
         OptimisticBlockPlacementTracker.get().clearWithoutRollback();
         itemSlotCache.clear();
         posCooldownUntilMs.clear();
+        mergePairCooldownUntilMs.clear();
         deferredExternalAction = null;
         resyncAfterExternalEnd = false;
         suppressUseItemOpen = false;
@@ -330,6 +347,7 @@ public final class ClientPrinterStateEngine {
         OptimisticBlockPlacementTracker.get().clearWithoutRollback();
         itemSlotCache.clear();
         posCooldownUntilMs.clear();
+        mergePairCooldownUntilMs.clear();
         deferredExternalAction = null;
         resyncAfterExternalEnd = false;
         suppressUseItemOpen = false;
@@ -677,6 +695,124 @@ public final class ClientPrinterStateEngine {
         enqueueAndReplay(mc, action, mc.player.hasInfiniteMaterials());
         ClientPlayNetworking.send(new PrinterPayloads.SwapItemC2SPayload(new SwapItemC2S(reqId, slotA, slotB)));
         return true;
+    }
+
+    public synchronized boolean scheduleMerge(Minecraft mc, SlotRef slotA, SlotRef slotB, int maxStackSize) {
+        if (mc.player == null
+                || !canScheduleNewRequests()
+                || !canAffordActionCost(1)
+                || slotA.equals(slotB)
+                || ring.referencesOuterSlot(slotA.outerSlot())
+                || ring.referencesOuterSlot(slotB.outerSlot())) {
+            return false;
+        }
+        int reqId = nextRequestId();
+        PendingAction action = new PendingAction.PendingMerge(reqId, System.currentTimeMillis(), slotA, slotB, maxStackSize);
+        actionsDispatchedThisTick++;
+        enqueueAndReplay(mc, action, mc.player.hasInfiniteMaterials());
+        ClientPlayNetworking.send(new PrinterPayloads.MergeItemC2SPayload(new MergeItemC2S(reqId, slotA, slotB)));
+        return true;
+    }
+
+    public synchronized boolean tryScheduleIdleMerge(Minecraft mc) {
+        if (!PrinterSettings.get().idleMergePartialStacks()
+                || mc == null
+                || mc.player == null
+                || !canScheduleNewRequests()
+                || !canAffordActionCost(1)
+                || mc.player.containerMenu != mc.player.inventoryMenu
+                || mc.player.isUsingItem()) {
+            return false;
+        }
+        Inventory inv = mc.player.getInventory();
+        List<IdleMergePlanner.StackCandidate> candidates = new ArrayList<>();
+        Map<String, List<NativeMergeGroup>> groupsByItem = new HashMap<>();
+        int[] nextGroupKey = {1};
+
+        for (int outer = 0; outer < PrinterConstants.PLAYER_MAIN_INV_SIZE; outer++) {
+            if (ring.referencesOuterSlot(outer)) {
+                continue;
+            }
+            SlotRef ref = SlotRef.playerSlot(outer);
+            addIdleMergeCandidate(ref, inv.getItem(outer), optimisticSnapshot.getPlayerStack(outer), groupsByItem, nextGroupKey, candidates);
+        }
+
+        for (int outer : optimisticSnapshot.trackedShulkerOuterSlots()) {
+            if (ring.referencesOuterSlot(outer)) {
+                continue;
+            }
+            ItemStack outerNative = inv.getItem(outer);
+            if (outerNative.getCount() != 1 || !ClientWireConverter.isShulkerBoxItem(outerNative)) {
+                continue;
+            }
+            ItemContainerContents contents = outerNative.get(DataComponents.CONTAINER);
+            if (contents == null) {
+                continue;
+            }
+            NonNullList<ItemStack> innerNatives = NonNullList.withSize(PrinterConstants.SHULKER_SLOT_COUNT, ItemStack.EMPTY);
+            contents.copyInto(innerNatives);
+            for (int inner = 0; inner < PrinterConstants.SHULKER_SLOT_COUNT; inner++) {
+                SlotRef ref = SlotRef.shulkerSlot(outer, inner);
+                addIdleMergeCandidate(ref, innerNatives.get(inner), optimisticSnapshot.getStack(ref), groupsByItem, nextGroupKey, candidates);
+            }
+        }
+
+        IdleMergePlanner.MergePlan plan = IdleMergePlanner.findNextMergePair(
+                candidates,
+                printerHotbarSlot,
+                PrinterConstants.IDLE_MERGE_STACK_THRESHOLD,
+                this::isMergePairAllowed
+        );
+        if (plan == null) {
+            return false;
+        }
+        return scheduleMerge(mc, plan.slotA(), plan.slotB(), plan.maxStackSize());
+    }
+
+    private record NativeMergeGroup(int groupKey, ItemStack sample) {
+    }
+
+    private static void addIdleMergeCandidate(
+            SlotRef ref,
+            ItemStack nativeStack,
+            WireItemStack optStack,
+            Map<String, List<NativeMergeGroup>> groupsByItem,
+            int[] nextGroupKey,
+            List<IdleMergePlanner.StackCandidate> out
+    ) {
+        if (nativeStack.isEmpty() || optStack.empty() || !nativeStack.isStackable()) {
+            return;
+        }
+        int maxStackSize = nativeStack.getMaxStackSize();
+        if (maxStackSize <= 1 || nativeStack.getCount() >= maxStackSize) {
+            return;
+        }
+        if (ClientWireConverter.isShulkerBoxItem(nativeStack) || optStack.containerItems() != null) {
+            return;
+        }
+        WireItemStack nativeWire = ClientWireConverter.toWireItemStack(nativeStack, false);
+        if (!nativeWire.equals(optStack)) {
+            return;
+        }
+        List<NativeMergeGroup> itemGroups = groupsByItem.computeIfAbsent(nativeWire.itemId(), k -> new ArrayList<>(2));
+        int groupKey = -1;
+        for (NativeMergeGroup group : itemGroups) {
+            if (ItemStack.isSameItemSameComponents(group.sample(), nativeStack)) {
+                groupKey = group.groupKey();
+                break;
+            }
+        }
+        if (groupKey < 0) {
+            groupKey = nextGroupKey[0]++;
+            itemGroups.add(new NativeMergeGroup(groupKey, nativeStack));
+        }
+        out.add(new IdleMergePlanner.StackCandidate(
+                ref,
+                groupKey,
+                nativeStack.getCount(),
+                maxStackSize,
+                ClientWireConverter.canFitInsideShulker(optStack)
+        ));
     }
 
     public synchronized boolean scheduleInteract(
@@ -1074,6 +1210,24 @@ public final class ClientPrinterStateEngine {
         afterReconcile(mc, List.of(pending.slotA().outerSlot(), pending.slotB().outerSlot()));
     }
 
+    public synchronized void onMergeItem(Minecraft mc, MergeItemS2C resp) {
+        PendingAction head = expectHead(mc, resp.requestId());
+        if (!(head instanceof PendingAction.PendingMerge pending)) {
+            if (head != null) {
+                handleUnexpectedResponse(mc, resp.requestId(), head.requestId());
+            }
+            return;
+        }
+        if (resp.status() == MergeStatus.SUCCESS) {
+            confirmedSnapshot.applyMerge(pending.slotA(), pending.slotB(), pending.maxStackSize());
+        } else if (resp.status() != MergeStatus.RATE_LIMITED) {
+            markMergePairCooldown(pending.slotA(), pending.slotB());
+        }
+        reconcileSlotRef(pending.slotA(), resp.afterA());
+        reconcileSlotRef(pending.slotB(), resp.afterB());
+        afterReconcile(mc, List.of(pending.slotA().outerSlot(), pending.slotB().outerSlot()));
+    }
+
     public synchronized void onSwapAndPlace(Minecraft mc, SwapAndPlaceS2C resp) {
         PendingAction head = expectHead(mc, resp.requestId());
         if (!(head instanceof PendingAction.PendingSwapAndPlace pending)) {
@@ -1302,7 +1456,8 @@ public final class ClientPrinterStateEngine {
             }
             action.applyOptimistic(replay, creativeMode);
             boolean allowRelaxed = action.touchesOuterSlot(outerSlot)
-                    && !(action instanceof PendingAction.PendingSwap);
+                    && !(action instanceof PendingAction.PendingSwap)
+                    && !(action instanceof PendingAction.PendingMerge);
             if (matchesSimulatedOuterStack(actual, replay.getPlayerStack(outerSlot), allowRelaxed, touchedInnerSlots, candidateItemIds)) {
                 matched[0] = true;
             }
@@ -1324,6 +1479,10 @@ public final class ClientPrinterStateEngine {
             case PendingAction.PendingSwap s -> {
                 recordShulkerTouch(baseline, s.slotA(), s.slotB(), outerSlot, touchedInnerSlots, candidateItemIds);
                 recordShulkerTouch(baseline, s.slotB(), s.slotA(), outerSlot, touchedInnerSlots, candidateItemIds);
+            }
+            case PendingAction.PendingMerge m -> {
+                recordShulkerTouch(baseline, m.slotA(), m.slotB(), outerSlot, touchedInnerSlots, candidateItemIds);
+                recordShulkerTouch(baseline, m.slotB(), m.slotA(), outerSlot, touchedInnerSlots, candidateItemIds);
             }
             case PendingAction.PendingSwapAndPlace sp ->
                     recordShulkerTouch(baseline, sp.sourceSlot(), SlotRef.playerSlot(sp.targetOuterSlot()), outerSlot, touchedInnerSlots, candidateItemIds);
@@ -1533,6 +1692,7 @@ public final class ClientPrinterStateEngine {
                 clearDisableReturnState();
                 itemSlotCache.clear();
                 posCooldownUntilMs.clear();
+                mergePairCooldownUntilMs.clear();
                 state = SchedulerState.IDLE;
             } else {
                 state = (mc.player.containerMenu == mc.player.inventoryMenu && !mc.player.isUsingItem())
@@ -1671,6 +1831,7 @@ public final class ClientPrinterStateEngine {
         OptimisticBlockPlacementTracker.get().clearWithoutRollback();
         itemSlotCache.clear();
         posCooldownUntilMs.clear();
+        mergePairCooldownUntilMs.clear();
         deferredExternalAction = null;
         resyncAfterExternalEnd = false;
         state = SchedulerState.IDLE;
@@ -1724,6 +1885,7 @@ public final class ClientPrinterStateEngine {
             clearDisableReturnState();
             itemSlotCache.clear();
             posCooldownUntilMs.clear();
+            mergePairCooldownUntilMs.clear();
             state = SchedulerState.IDLE;
         } else if (mc.player != null) {
             state = (mc.player.containerMenu == mc.player.inventoryMenu && !mc.player.isUsingItem())
@@ -1799,10 +1961,34 @@ public final class ClientPrinterStateEngine {
             );
             case PendingAction.PendingInstantBreak p -> List.of((int) p.hotbarSlot());
             case PendingAction.PendingCreativePick p -> List.of((int) p.hotbarSlot());
+            case PendingAction.PendingMerge m -> List.of(m.slotA().outerSlot(), m.slotB().outerSlot());
         };
     }
 
     private void markCooldown(WireBlockPos pos) {
         posCooldownUntilMs.put(pos, System.currentTimeMillis() + FAILURE_COOLDOWN_MS);
+    }
+
+    private static String mergePairKey(SlotRef a, SlotRef b) {
+        return a.kind().wireId() + ":" + a.outerSlot() + ":" + a.innerSlot()
+                + "->"
+                + b.kind().wireId() + ":" + b.outerSlot() + ":" + b.innerSlot();
+    }
+
+    private boolean isMergePairAllowed(SlotRef a, SlotRef b) {
+        String key = mergePairKey(a, b);
+        Long until = mergePairCooldownUntilMs.get(key);
+        if (until == null) {
+            return true;
+        }
+        if (System.currentTimeMillis() >= until) {
+            mergePairCooldownUntilMs.remove(key);
+            return true;
+        }
+        return false;
+    }
+
+    private void markMergePairCooldown(SlotRef a, SlotRef b) {
+        mergePairCooldownUntilMs.put(mergePairKey(a, b), System.currentTimeMillis() + MERGE_FAILURE_COOLDOWN_MS);
     }
 }

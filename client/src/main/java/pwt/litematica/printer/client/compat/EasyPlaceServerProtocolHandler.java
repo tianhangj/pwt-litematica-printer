@@ -369,8 +369,8 @@ public final class EasyPlaceServerProtocolHandler {
             );
         }
 
-        // 4. Other hotbar slots (0..8)
-        for (int slot = 0; slot < PrinterConstants.HOTBAR_SLOT_COUNT; slot++) {
+        // 4. Other hotbar slots (8..0)
+        for (int slot = PrinterConstants.HOTBAR_SLOT_COUNT - 1; slot >= 0; slot--) {
             if (slot == selectedSlot) {
                 continue;
             }
@@ -394,9 +394,9 @@ public final class EasyPlaceServerProtocolHandler {
             }
         }
 
-        // 5. Main inventory (9..35) via SwapAndPlaceC2S
+        // 5. Main inventory (35..9) via SwapAndPlaceC2S
         if (!tracker.hasPendingSwap()) {
-            for (int slot = PrinterConstants.HOTBAR_SLOT_COUNT; slot < PrinterConstants.PLAYER_MAIN_INV_SIZE; slot++) {
+            for (int slot = PrinterConstants.PLAYER_MAIN_INV_SIZE - 1; slot >= PrinterConstants.HOTBAR_SLOT_COUNT; slot--) {
                 if (tracker.isOuterSlotBusy(slot)) {
                     continue;
                 }
@@ -422,9 +422,9 @@ public final class EasyPlaceServerProtocolHandler {
                 }
             }
 
-            // 6. Shulker boxes in player inventory (0..35, 40) via SwapAndPlaceC2S
-            for (int i = 0; i <= PrinterConstants.PLAYER_MAIN_INV_SIZE; i++) {
-                int outerSlot = (i == PrinterConstants.PLAYER_MAIN_INV_SIZE) ? PrinterConstants.OFFHAND_SLOT : i;
+            // 6. Shulker boxes in player inventory (35..0, 40) via SwapAndPlaceC2S
+            for (int i = PrinterConstants.PLAYER_MAIN_INV_SIZE - 1; i >= -1; i--) {
+                int outerSlot = (i < 0) ? PrinterConstants.OFFHAND_SLOT : i;
                 if (tracker.isOuterSlotBusy(outerSlot)) {
                     continue;
                 }
@@ -438,7 +438,7 @@ public final class EasyPlaceServerProtocolHandler {
                 }
                 NonNullList<ItemStack> innerItems = NonNullList.withSize(PrinterConstants.SHULKER_SLOT_COUNT, ItemStack.EMPTY);
                 contents.copyInto(innerItems);
-                for (int innerSlot = 0; innerSlot < PrinterConstants.SHULKER_SLOT_COUNT; innerSlot++) {
+                for (int innerSlot = PrinterConstants.SHULKER_SLOT_COUNT - 1; innerSlot >= 0; innerSlot--) {
                     ItemStack innerStack = innerItems.get(innerSlot);
                     if (matchesStack(innerStack, item, requireEmptyShulker, itemFilter, creative ? 1 : expectedDelta)) {
                         int destHotbar = chooseHotbarDestination(inv, selectedSlot, true, outerSlot);

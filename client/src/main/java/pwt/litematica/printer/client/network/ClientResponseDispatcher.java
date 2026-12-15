@@ -12,6 +12,7 @@ import pwt.litematica.printer.common.protocol.BreakStatus;
 import pwt.litematica.printer.common.protocol.CreativePickItemS2C;
 import pwt.litematica.printer.common.protocol.GivePlayerHeadS2C;
 import pwt.litematica.printer.common.protocol.InteractStatus;
+import pwt.litematica.printer.common.protocol.MergeItemS2C;
 import pwt.litematica.printer.common.protocol.PlaceStatus;
 import pwt.litematica.printer.common.protocol.SignUpdateStatus;
 import pwt.litematica.printer.common.protocol.SwapAndMultiPlaceS2C;
@@ -89,5 +90,9 @@ public final class ClientResponseDispatcher {
 
     public static void onCreativePickItem(Minecraft mc, CreativePickItemS2C resp) {
         ClientPrinterStateEngine.get().onCreativePickItem(mc, resp);
+    }
+
+    public static void onMergeItem(Minecraft mc, MergeItemS2C resp) {
+        ClientPrinterStateEngine.get().onMergeItem(mc, resp);
     }
 }

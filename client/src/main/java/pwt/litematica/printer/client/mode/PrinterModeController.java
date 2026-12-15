@@ -29,10 +29,12 @@ import java.util.function.Consumer;
  */
 public final class PrinterModeController {
     private static final PrinterModeController INSTANCE = new PrinterModeController();
+    private static final int IDLE_MERGE_DELAY_TICKS = 4;
 
     private final Map<PrinterMode, ModeHandler> handlers = new EnumMap<>(PrinterMode.class);
     private boolean enabled;
     private PrinterMode runningMode = PrinterMode.NONE;
+    private int idleTicks;
     private volatile Consumer<Boolean> enabledStateListener;
 
     private PrinterModeController() {
@@ -79,6 +81,7 @@ public final class PrinterModeController {
             deactivateActiveHandler(mc);
             enabled = false;
             runningMode = PrinterMode.NONE;
+            idleTicks = 0;
             DirtyRegionTracker.get().clear();
             ClientPrinterStateEngine.get().disable(mc);
             notifyEnabledState(false);
@@ -107,6 +110,7 @@ public final class PrinterModeController {
         enabled = true;
         if (runningMode != targetMode) {
             deactivateActiveHandler(mc);
+            idleTicks = 0;
             runningMode = targetMode;
             ModeHandler handler = handlers.get(runningMode);
             if (handler != null) {
@@ -129,6 +133,7 @@ public final class PrinterModeController {
         }
         if (runningMode != normalized) {
             deactivateActiveHandler(mc);
+            idleTicks = 0;
             DirtyRegionTracker.get().clear();
             runningMode = normalized;
             ModeHandler handler = handlers.get(runningMode);
@@ -142,6 +147,7 @@ public final class PrinterModeController {
         deactivateActiveHandler(Minecraft.getInstance());
         enabled = false;
         runningMode = PrinterMode.NONE;
+        idleTicks = 0;
         DirtyRegionTracker.get().clear();
         OptimisticBlockPlacementTracker.get().clearWithoutRollback();
         notifyEnabledState(false);
@@ -154,6 +160,7 @@ public final class PrinterModeController {
     }
 
     public synchronized void onRespawn(Minecraft mc) {
+        idleTicks = 0;
         DirtyRegionTracker.get().clear();
         OptimisticBlockPlacementTracker.get().clearWithoutRollback();
         SignTextSyncPlanner.get().clear();
@@ -176,6 +183,7 @@ public final class PrinterModeController {
         deactivateActiveHandler(mc);
         enabled = false;
         runningMode = PrinterMode.NONE;
+        idleTicks = 0;
         DirtyRegionTracker.get().clear();
         SignTextSyncPlanner.get().clear();
         EasyPlaceServerProtocolHandler.get().clear();
@@ -191,6 +199,7 @@ public final class PrinterModeController {
             deactivateActiveHandler(mc);
             enabled = false;
             runningMode = PrinterMode.NONE;
+            idleTicks = 0;
             DirtyRegionTracker.get().clear();
             ClientPrinterStateEngine.get().reset();
             notifyEnabledState(false);
@@ -199,11 +208,13 @@ public final class PrinterModeController {
         ClientPrinterStateEngine engine = ClientPrinterStateEngine.get();
         int blockedSlot = engine.consumeHotbarShulkerBlockedSlot();
         if (blockedSlot >= 0) {
+            idleTicks = 0;
             setEnabled(mc, false);
             notifyHotbarShulkerBlocked(mc, blockedSlot);
             return;
         }
         if (!engine.canScheduleNewRequests()) {
+            idleTicks = 0;
             return;
         }
         PrinterMode configured = PrinterSettings.get().activeMode();
@@ -213,14 +224,29 @@ public final class PrinterModeController {
                 return;
             }
         }
+        int actionsBefore = engine.actionsDispatchedThisTick();
         ModeHandler handler = handlers.get(runningMode);
         if (handler != null) {
             handler.onTick(mc);
         }
         int postTickBlockedSlot = engine.consumeHotbarShulkerBlockedSlot();
         if (postTickBlockedSlot >= 0) {
+            idleTicks = 0;
             setEnabled(mc, false);
             notifyHotbarShulkerBlocked(mc, postTickBlockedSlot);
+            return;
+        }
+        boolean modeIdle = engine.actionsDispatchedThisTick() == actionsBefore
+                && (handler == null || !handler.isBusy());
+        if (modeIdle) {
+            if (idleTicks < IDLE_MERGE_DELAY_TICKS) {
+                idleTicks++;
+            }
+            if (idleTicks >= IDLE_MERGE_DELAY_TICKS) {
+                engine.tryScheduleIdleMerge(mc);
+            }
+        } else {
+            idleTicks = 0;
         }
     }
 

@@ -13,6 +13,8 @@ import java.util.Collections;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
+import java.util.Set;
 import java.util.concurrent.atomic.AtomicInteger;
 
 /**
@@ -251,6 +253,51 @@ public final class InventorySnapshot {
         }
     }
 
+    public void applyMerge(SlotRef slotA, SlotRef slotB, int maxStackSize) {
+        if (slotA.equals(slotB) || isSelfNestedRef(slotA, slotB) || isSelfNestedRef(slotB, slotA)) {
+            return;
+        }
+        WireItemStack stackA = getStack(slotA);
+        WireItemStack stackB = getStack(slotB);
+        if (stackA.empty()) {
+            return;
+        }
+        if (slotB.kind() == SlotRef.Kind.SHULKER_IN_PLAYER && !ClientWireConverter.canFitInsideShulker(stackA)) {
+            return;
+        }
+        if (stackB.empty()) {
+            applySwap(slotA, slotB);
+            return;
+        }
+        if (!stackA.itemId().equals(stackB.itemId())
+                || stackA.damage() != stackB.damage()
+                || !Objects.equals(stackA.potionId(), stackB.potionId())
+                || stackA.hasLootOrBeData() != stackB.hasLootOrBeData()
+                || stackA.containerItems() != null
+                || stackB.containerItems() != null) {
+            return;
+        }
+        int cap = Math.max(1, maxStackSize);
+        int transfer = Math.min(stackA.count(), cap - stackB.count());
+        if (transfer <= 0) {
+            return;
+        }
+        int newCountA = stackA.count() - transfer;
+        int newCountB = stackB.count() + transfer;
+        WireItemStack nextA = newCountA <= 0
+                ? WireItemStack.EMPTY
+                : new WireItemStack(false, stackA.itemId(), newCountA, stackA.damage(), stackA.potionId(), stackA.hasLootOrBeData(), null);
+        WireItemStack nextB = new WireItemStack(
+                false, stackB.itemId(), newCountB, stackB.damage(), stackB.potionId(), stackB.hasLootOrBeData(), null
+        );
+        Integer idA = getSlotId(slotA);
+        setRawSlotStack(slotA, nextA);
+        setRawSlotStack(slotB, nextB);
+        if (newCountA <= 0 && idA != null) {
+            returnTracker.onMergeEmptiedSource(idA);
+        }
+    }
+
     public void applyDecrement(int outerSlot, int delta, boolean creativeMode) {
         if (creativeMode || delta <= 0) {
             return;
@@ -453,6 +500,10 @@ public final class InventorySnapshot {
             }
         }
         return -1;
+    }
+
+    public Set<Integer> trackedShulkerOuterSlots() {
+        return Set.copyOf(outerSlotToShulkerToken.keySet());
     }
 
     public List<SlotEntry> allEntries() {

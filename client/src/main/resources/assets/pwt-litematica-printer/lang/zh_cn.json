@@ -131,6 +131,8 @@
   "pwt_printer.config.comment.return_held_item_on_disable": "关闭打印机时，尝试将专用快捷栏槽位、挖掘槽位（及破基岩模式副手）借出的物品放回原位。",
   "pwt_printer.config.name.refresh_inventory_on_disable": "关闭时全量刷新背包",
   "pwt_printer.config.comment.refresh_inventory_on_disable": "关闭打印机排空在途队列后发送 RequestInventorySyncC2S 同步真实背包。",
+  "pwt_printer.config.name.idle_merge_partial_stacks": "闲时合并散物",
+  "pwt_printer.config.comment.idle_merge_partial_stacks": "打印机空闲时自动扫描并合并背包和潜影盒内未在途、数量小于 32 的相同堆叠物品（默认关闭）。",
 
   "pwt_printer.config.name.floating_candles_enabled": "浮空蜡烛模式",
   "pwt_printer.config.comment.floating_candles_enabled": "先放可秒破临时支撑块、放蜡烛、再 VerifiedInstantBreak 破坏支撑块，并严格自上而下放置。",

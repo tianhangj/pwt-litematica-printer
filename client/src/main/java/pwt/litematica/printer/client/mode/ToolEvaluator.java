@@ -26,6 +26,7 @@ import pwt.litematica.printer.client.scheduler.ItemPredicates;
 import pwt.litematica.printer.client.state.ClientWireConverter;
 import pwt.litematica.printer.client.state.InventorySnapshot;
 import pwt.litematica.printer.common.PrinterConstants;
+import pwt.litematica.printer.common.logic.SlotExtractionOrder;
 import pwt.litematica.printer.common.wire.SlotRef;
 import pwt.litematica.printer.common.wire.WireItemStack;
 
@@ -174,9 +175,14 @@ public final class ToolEvaluator {
             }
             boolean isPreferredHotbar = entry.ref().kind() == SlotRef.Kind.PLAYER_INV
                     && entry.ref().outerSlot() == preferredHotbarSlot;
+            boolean bestIsPreferredHotbar = best != null
+                    && best.slotRef().kind() == SlotRef.Kind.PLAYER_INV
+                    && best.slotRef().outerSlot() == preferredHotbarSlot;
             if (best == null
                     || progress > best.destroyProgress() + 1e-4F
-                    || (Math.abs(progress - best.destroyProgress()) <= 1e-4F && isPreferredHotbar)) {
+                    || (Math.abs(progress - best.destroyProgress()) <= 1e-4F
+                    && !bestIsPreferredHotbar
+                    && (isPreferredHotbar || SlotExtractionOrder.isHigherPriority(entry.ref(), best.slotRef())))) {
                 Predicate<WireItemStack> pred = durabilityFilter(nativeStack, minDurability);
                 best = new ToolCandidate(wire.itemId(), entry.ref(), nativeStack, progress, pred);
             }
@@ -209,7 +215,7 @@ public final class ToolEvaluator {
             if (entry.ref().kind() == SlotRef.Kind.PLAYER_INV && entry.ref().outerSlot() == preferredHotbarSlot) {
                 return candidate;
             }
-            if (fallback == null || entry.ref().kind() == SlotRef.Kind.PLAYER_INV) {
+            if (fallback == null || SlotExtractionOrder.isHigherPriority(entry.ref(), fallback.slotRef())) {
                 fallback = candidate;
             }
         }

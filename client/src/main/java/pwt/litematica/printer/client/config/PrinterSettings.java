@@ -55,6 +55,7 @@ public final class PrinterSettings {
     private volatile boolean easyPlaceUseServerProtocol = false;
     private volatile boolean ctrlMiddleClickPlayerHead = true;
     private volatile int toolMinRemainingDurability = 10;
+    private volatile boolean idleMergePartialStacks = false;
 
     // Special placement & safety
     private volatile boolean floatingCandlesEnabled = false;
@@ -212,6 +213,14 @@ public final class PrinterSettings {
 
     public void setToolMinRemainingDurability(int toolMinRemainingDurability) {
         this.toolMinRemainingDurability = Math.max(0, toolMinRemainingDurability);
+    }
+
+    public boolean idleMergePartialStacks() {
+        return idleMergePartialStacks;
+    }
+
+    public void setIdleMergePartialStacks(boolean idleMergePartialStacks) {
+        this.idleMergePartialStacks = idleMergePartialStacks;
     }
 
     public boolean floatingCandlesEnabled() {

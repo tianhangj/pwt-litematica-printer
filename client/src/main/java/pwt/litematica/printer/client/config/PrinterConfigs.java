@@ -110,6 +110,7 @@ public final class PrinterConfigs implements IConfigHandler {
     public static final ConfigBoolean ENABLE_ITEM_SLOT_CACHE = bool("enableItemSlotCache", true, "enable_item_slot_cache");
     public static final ConfigBoolean RETURN_HELD_ITEM_ON_DISABLE = bool("returnHeldItemOnDisable", false, "return_held_item_on_disable");
     public static final ConfigBoolean REFRESH_INVENTORY_ON_DISABLE = bool("refreshInventoryOnDisable", true, "refresh_inventory_on_disable");
+    public static final ConfigBoolean IDLE_MERGE_PARTIAL_STACKS = bool("idleMergePartialStacks", false, "idle_merge_partial_stacks");
 
     public static final ImmutableList<IConfigBase> QUEUE_OPTIONS = ImmutableList.of(
             MAX_IN_FLIGHT_REQUESTS,
@@ -118,7 +119,8 @@ public final class PrinterConfigs implements IConfigHandler {
             SCHEDULE_MODE,
             ENABLE_ITEM_SLOT_CACHE,
             RETURN_HELD_ITEM_ON_DISABLE,
-            REFRESH_INVENTORY_ON_DISABLE
+            REFRESH_INVENTORY_ON_DISABLE,
+            IDLE_MERGE_PARTIAL_STACKS
     );
 
     // ==================== Print & Special Placement ====================
@@ -546,6 +548,7 @@ public final class PrinterConfigs implements IConfigHandler {
         engine.setCacheEnabled(ENABLE_ITEM_SLOT_CACHE.getBooleanValue());
         engine.setReturnHeldItemOnDisable(RETURN_HELD_ITEM_ON_DISABLE.getBooleanValue());
         engine.setRefreshInventoryOnDisable(REFRESH_INVENTORY_ON_DISABLE.getBooleanValue());
+        settings.setIdleMergePartialStacks(IDLE_MERGE_PARTIAL_STACKS.getBooleanValue());
 
         // Print & special
         settings.setFloatingCandlesEnabled(FLOATING_CANDLES_ENABLED.getBooleanValue());

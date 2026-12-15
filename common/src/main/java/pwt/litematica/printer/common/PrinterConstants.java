@@ -11,7 +11,7 @@ public final class PrinterConstants {
     /**
      * Handshake protocol version, tracking the MINOR component of MAJOR.MINOR.PATCH (see AGENTS.md).
      */
-    public static final int PROTOCOL_VERSION = 6;
+    public static final int PROTOCOL_VERSION = 7;
     /**
      * Instant-break {@code destroyProgress} threshold synchronized with vanilla
      * {@code ServerPlayerGameMode#handleBlockBreakAction} ({@code STOP_DESTROY_BLOCK}).
@@ -27,6 +27,7 @@ public final class PrinterConstants {
     public static final int PLAYER_HEAD_MAX_TEXTURE_LENGTH = 1024;
     public static final int PLAYER_HEAD_MAX_COMMAND_COUNT = 64;
     public static final int CREATIVE_PICK_MAX_COUNT = 64;
+    public static final int IDLE_MERGE_STACK_THRESHOLD = 32;
 
     public static final int CAPABILITY_QUICKSHULKER_SYNC = 1 << 0;
 
@@ -62,6 +63,8 @@ public final class PrinterConstants {
     public static final String CHANNEL_GIVE_PLAYER_HEAD_S2C = "give_player_head_s2c";
     public static final String CHANNEL_CREATIVE_PICK_ITEM_C2S = "creative_pick_item_c2s";
     public static final String CHANNEL_CREATIVE_PICK_ITEM_S2C = "creative_pick_item_s2c";
+    public static final String CHANNEL_MERGE_ITEM_C2S = "merge_item_c2s";
+    public static final String CHANNEL_MERGE_ITEM_S2C = "merge_item_s2c";
 
     private PrinterConstants() {
     }

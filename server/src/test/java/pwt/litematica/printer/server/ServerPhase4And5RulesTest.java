@@ -42,6 +42,7 @@ import org.junit.jupiter.api.Test;
 import pwt.litematica.printer.common.PrinterConstants;
 import pwt.litematica.printer.common.logic.CandleCakeCatalog;
 import pwt.litematica.printer.common.protocol.CreativePickItemStatus;
+import pwt.litematica.printer.common.protocol.MergeStatus;
 import pwt.litematica.printer.common.protocol.PlayerHeadMode;
 import pwt.litematica.printer.common.protocol.VerifiedInstantBreakC2S;
 import pwt.litematica.printer.common.wire.WireBlockPos;
@@ -51,6 +52,7 @@ import pwt.litematica.printer.common.wire.WireItemStack;
 import pwt.litematica.printer.server.executor.BlockStateSanitizer;
 import pwt.litematica.printer.server.executor.CreativePickItemExecutor;
 import pwt.litematica.printer.server.executor.GivePlayerHeadExecutor;
+import pwt.litematica.printer.server.executor.SlotMergeExecutor;
 import pwt.litematica.printer.server.executor.VerifiedInstantBreakExecutor;
 import pwt.litematica.printer.server.executor.VerifiedInteractExecutor;
 import pwt.litematica.printer.server.executor.VerifiedSignUpdateExecutor;
@@ -392,5 +394,66 @@ class ServerPhase4And5RulesTest {
         assertTrue(new VerifiedInstantBreakC2S(
                 2, (byte) 0, pos, WireDirection.UP, stone, PrinterConstants.BREAK_FLAG_SWITCH_SELECTED_SLOT
         ).switchSelectedSlot());
+    }
+
+    @Test
+    void verifiesSlotMergeSemanticsAndRestrictions() {
+        // Full merge A(10) -> B(20)
+        var fullMerge = SlotMergeExecutor.computeMerge(new ItemStack(Items.STONE, 10), new ItemStack(Items.STONE, 20), false);
+        assertEquals(MergeStatus.SUCCESS, fullMerge.status());
+        assertTrue(fullMerge.afterA().isEmpty());
+        assertEquals(30, fullMerge.afterB().getCount());
+
+        // Partial overflow merge A(30) -> B(50)
+        var partialMerge = SlotMergeExecutor.computeMerge(new ItemStack(Items.STONE, 30), new ItemStack(Items.STONE, 50), false);
+        assertEquals(MergeStatus.SUCCESS, partialMerge.status());
+        assertEquals(16, partialMerge.afterA().getCount());
+        assertEquals(64, partialMerge.afterB().getCount());
+
+        // 16-stackable merge
+        var pearlMerge = SlotMergeExecutor.computeMerge(new ItemStack(Items.ENDER_PEARL, 10), new ItemStack(Items.ENDER_PEARL, 12), true);
+        assertEquals(MergeStatus.SUCCESS, pearlMerge.status());
+        assertEquals(6, pearlMerge.afterA().getCount());
+        assertEquals(16, pearlMerge.afterB().getCount());
+
+        // Move into empty B
+        var moveToEmpty = SlotMergeExecutor.computeMerge(new ItemStack(Items.OAK_PLANKS, 15), ItemStack.EMPTY, true);
+        assertEquals(MergeStatus.SUCCESS, moveToEmpty.status());
+        assertTrue(moveToEmpty.afterA().isEmpty());
+        assertEquals(15, moveToEmpty.afterB().getCount());
+        assertTrue(moveToEmpty.afterB().is(Items.OAK_PLANKS));
+
+        // Empty A -> non-empty B or empty B => NO_OP
+        assertEquals(MergeStatus.NO_OP, SlotMergeExecutor.computeMerge(ItemStack.EMPTY, new ItemStack(Items.STONE, 5), false).status());
+        assertEquals(MergeStatus.NO_OP, SlotMergeExecutor.computeMerge(ItemStack.EMPTY, ItemStack.EMPTY, false).status());
+
+        // Different items => INCOMPATIBLE_ITEMS
+        assertEquals(
+                MergeStatus.INCOMPATIBLE_ITEMS,
+                SlotMergeExecutor.computeMerge(new ItemStack(Items.STONE, 5), new ItemStack(Items.GRANITE, 5), false).status()
+        );
+
+        // Different components (CUSTOM_NAME) => INCOMPATIBLE_ITEMS
+        ItemStack namedA = new ItemStack(Items.STONE, 5);
+        namedA.set(DataComponents.CUSTOM_NAME, Component.literal("Alpha"));
+        ItemStack namedB = new ItemStack(Items.STONE, 5);
+        namedB.set(DataComponents.CUSTOM_NAME, Component.literal("Beta"));
+        assertEquals(MergeStatus.INCOMPATIBLE_ITEMS, SlotMergeExecutor.computeMerge(namedA, namedB, false).status());
+
+        // Full target & unstackable tool => TARGET_FULL
+        assertEquals(
+                MergeStatus.TARGET_FULL,
+                SlotMergeExecutor.computeMerge(new ItemStack(Items.STONE, 5), new ItemStack(Items.STONE, 64), false).status()
+        );
+        assertEquals(
+                MergeStatus.TARGET_FULL,
+                SlotMergeExecutor.computeMerge(new ItemStack(Items.DIAMOND_PICKAXE, 1), new ItemStack(Items.DIAMOND_PICKAXE, 1), false).status()
+        );
+
+        // Shulker box into shulker slot => NESTED_SHULKER_FORBIDDEN
+        assertEquals(
+                MergeStatus.NESTED_SHULKER_FORBIDDEN,
+                SlotMergeExecutor.computeMerge(new ItemStack(Items.SHULKER_BOX, 1), ItemStack.EMPTY, true).status()
+        );
     }
 }
