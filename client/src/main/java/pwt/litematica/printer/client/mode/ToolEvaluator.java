@@ -49,6 +49,10 @@ public final class ToolEvaluator {
     private ToolEvaluator() {
     }
 
+    public static boolean isInstantBreakProgress(float destroyProgress) {
+        return destroyProgress >= PrinterConstants.INSTANT_BREAK_DESTROY_PROGRESS_THRESHOLD;
+    }
+
     public static Predicate<WireItemStack> durabilityFilter(ItemStack nativeSample, int minRemaining) {
         if (!nativeSample.isDamageableItem() || minRemaining <= 0) {
             return ItemPredicates.ANY_NON_EMPTY;

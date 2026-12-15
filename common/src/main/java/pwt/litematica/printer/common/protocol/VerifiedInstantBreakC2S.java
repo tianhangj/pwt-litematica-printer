@@ -10,7 +10,8 @@ import pwt.litematica.printer.common.wire.WireWriter;
 import java.util.Objects;
 
 /**
- * Verified instant-break request (creative mode or {@code destroyProgress >= 1.0F}).
+ * Verified instant-break request (creative mode or {@code destroyProgress >= 0.7F},
+ * see {@link PrinterConstants#INSTANT_BREAK_DESTROY_PROGRESS_THRESHOLD}).
  */
 public record VerifiedInstantBreakC2S(
         int requestId,

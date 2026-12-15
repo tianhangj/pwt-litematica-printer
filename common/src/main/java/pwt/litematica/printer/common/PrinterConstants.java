@@ -11,7 +11,12 @@ public final class PrinterConstants {
     /**
      * Handshake protocol version, tracking the MINOR component of MAJOR.MINOR.PATCH (see AGENTS.md).
      */
-    public static final int PROTOCOL_VERSION = 4;
+    public static final int PROTOCOL_VERSION = 5;
+    /**
+     * Instant-break {@code destroyProgress} threshold synchronized with vanilla
+     * {@code ServerPlayerGameMode#handleBlockBreakAction} ({@code STOP_DESTROY_BLOCK}).
+     */
+    public static final float INSTANT_BREAK_DESTROY_PROGRESS_THRESHOLD = 0.7F;
     public static final String TARGET_SERVER_MC_VERSION = "26.1.2";
     public static final int TARGET_SERVER_DATA_VERSION = 4790;
     public static final int MAX_BATCH_SIZE = 64;

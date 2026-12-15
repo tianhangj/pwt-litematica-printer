@@ -189,7 +189,7 @@ WireItemStack:
   - 读取交互后方块状态 `actualAfter` 与交互后槽位最新 `ItemStack`（自动反映水桶变空桶、药水变玻璃瓶、工具减 1 耐久或损坏）一并回传。
 - **`VerifiedInstantBreak`**：
   - 校验 `hotbarSlot` 物品与 `pos` 处当前方块（`expectedState` 可选严格匹配，防止时延错挖后面方块）；
-  - **严格秒破校验**：`player.isCreative() || state.getDestroyProgress(player, level, pos) >= 1.0F`（同时检查 `state.getBlock().defaultDestroyTime() >= 0`）；非秒破方块直接拒绝（返回 `NOT_INSTANT_BREAKABLE`）；
+  - **严格秒破校验**：`player.isCreative() || state.getDestroyProgress(player, level, pos) >= 0.7F`（同步原版 `ServerPlayerGameMode#handleBlockBreakAction` 中 `STOP_DESTROY_BLOCK` 的 `0.7F` 阈值，并检查 `state.getDestroySpeed(level, pos) >= 0`）；非秒破方块直接拒绝（返回 `NOT_INSTANT_BREAKABLE`）；
   - 临时切换至 `hotbarSlot` 后调用 `player.gameMode.destroyBlock(pos)`，恢复原 `selectedSlot`，回传 `actualAfter`（应为空气或对应流体）与扣减耐久后的 `ItemStack`。
 
 ---
@@ -303,7 +303,7 @@ WireItemStack:
 4. **挖掘模式（`Mine`）**：
    - **唯一使用非秒破功能的模式**。
    - 双通道分离：
-     - **秒破目标**（`destroyProgress >= 1.0F` 或创造模式）：走 `VerifiedInstantBreak`（支持工具切换至 `printerHotbarSlot` 与耐久保护，可并发入循环队列）。
+     - **秒破目标**（`destroyProgress >= 0.7F` 或创造模式，与原版 `ServerPlayerGameMode#handleBlockBreakAction` 判定阈值同步）：走 `VerifiedInstantBreak`（支持工具切换至 `printerHotbarSlot` 与耐久保护，可并发入循环队列）。
      - **非秒破目标**：使用独立的串行原版挖掘通道（`ServerboundPlayerActionPacket` `START/ABORT/STOP_DESTROY_BLOCK`，严格单目标串行并等待服务端方块更新确认，避免触发服务端 `Mismatch in destroy block pos`）。
 5. **填充模式（`Fill`）**：
    - 选区内符合可替换规则的坐标，支持列表模式/手持模式，打包 `VerifiedMultiPlace` / `SwapAndMultiPlace` 批量填充。

@@ -87,8 +87,8 @@ public final class BedrockModeHandler implements ModeHandler {
                 engine.printerHotbarSlot(),
                 platform::isPickaxe
         );
-        if (pickaxe == null || pickaxe.destroyProgress() < 1.0F) {
-            warnOnce(mc, platform, "破基岩模式需要可瞬破活塞的镐子（如效率V+急迫II）");
+        if (pickaxe == null || !ToolEvaluator.isInstantBreakProgress(pickaxe.destroyProgress())) {
+            warnOnce(mc, platform, "破基岩模式需要可瞬破活塞的镐子（如效率V铁/钻石/下界合金镐或急迫效果）");
             return;
         }
 

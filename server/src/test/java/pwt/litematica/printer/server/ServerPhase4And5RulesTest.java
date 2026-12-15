@@ -48,6 +48,7 @@ import pwt.litematica.printer.common.wire.WireItemStack;
 import pwt.litematica.printer.server.executor.BlockStateSanitizer;
 import pwt.litematica.printer.server.executor.CreativePickItemExecutor;
 import pwt.litematica.printer.server.executor.GivePlayerHeadExecutor;
+import pwt.litematica.printer.server.executor.VerifiedInstantBreakExecutor;
 import pwt.litematica.printer.server.executor.VerifiedInteractExecutor;
 import pwt.litematica.printer.server.executor.VerifiedSignUpdateExecutor;
 import pwt.litematica.printer.server.protocol.ServerWireConverter;
@@ -357,5 +358,28 @@ class ServerPhase4And5RulesTest {
         BlockState waterLevel2 = Blocks.WATER_CAULDRON.defaultBlockState().setValue(LayeredCauldronBlock.LEVEL, 2);
         assertTrue(VerifiedInteractExecutor.matchesExpectedBlockState(waterLevel1, waterLevel1));
         assertFalse(VerifiedInteractExecutor.matchesExpectedBlockState(waterLevel2, waterLevel1));
+    }
+
+    @Test
+    void verifiesInstantBreakThresholdMatchesVanillaPacketRule() {
+        assertEquals(0.7F, PrinterConstants.INSTANT_BREAK_DESTROY_PROGRESS_THRESHOLD);
+
+        assertTrue(VerifiedInstantBreakExecutor.isInstantBreakable(true, -1.0F, 0.0F));
+        assertFalse(VerifiedInstantBreakExecutor.isInstantBreakable(false, -1.0F, 1.0F));
+        assertFalse(VerifiedInstantBreakExecutor.isInstantBreakable(false, 1.5F, 0.0F));
+        assertFalse(VerifiedInstantBreakExecutor.isInstantBreakable(false, 1.5F, 0.6999F));
+        assertFalse(VerifiedInstantBreakExecutor.isInstantBreakable(false, 1.5F, Float.NaN));
+
+        assertTrue(VerifiedInstantBreakExecutor.isInstantBreakable(false, 1.5F, 0.7F));
+        assertTrue(VerifiedInstantBreakExecutor.isInstantBreakable(false, 1.5F, 32.0F / 1.5F / 30.0F));
+        assertTrue(VerifiedInstantBreakExecutor.isInstantBreakable(false, 1.5F, 34.0F / 1.5F / 30.0F));
+        assertTrue(VerifiedInstantBreakExecutor.isInstantBreakable(false, 1.5F, 35.0F / 1.5F / 30.0F));
+        assertTrue(VerifiedInstantBreakExecutor.isInstantBreakable(false, 0.5F, 1.0F));
+        assertTrue(VerifiedInstantBreakExecutor.isInstantBreakable(false, 0.0F, Float.POSITIVE_INFINITY));
+
+        assertEquals(1.5F, Blocks.PISTON.defaultDestroyTime());
+        assertEquals(1.5F, Blocks.STONE.defaultDestroyTime());
+        assertEquals(0.5F, Blocks.ICE.defaultDestroyTime());
+        assertEquals(-1.0F, Blocks.BEDROCK.defaultDestroyTime());
     }
 }

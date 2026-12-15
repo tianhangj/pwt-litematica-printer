@@ -132,7 +132,7 @@ public final class WaterAndIcePlanner {
                         engine.printerHotbarSlot(),
                         stack -> ToolEvaluator.getSilkTouchLevel(level, stack) == 0
                 );
-                if (pick == null || (!player.hasInfiniteMaterials() && pick.destroyProgress() < 1.0F)) {
+                if (pick == null || (!player.hasInfiniteMaterials() && !ToolEvaluator.isInstantBreakProgress(pick.destroyProgress()))) {
                     return false;
                 }
                 ClientPrinterStateEngine.EnsureResult ensured = engine.ensureItemInHotbar(

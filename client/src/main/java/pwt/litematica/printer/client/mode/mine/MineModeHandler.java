@@ -135,7 +135,7 @@ public final class MineModeHandler implements ModeHandler {
                 return true;
             }
 
-            if (candidate.destroyProgress() >= 1.0F) {
+            if (ToolEvaluator.isInstantBreakProgress(candidate.destroyProgress())) {
                 if (autoTool) {
                     ClientPrinterStateEngine.EnsureResult ensured = engine.ensureItemInHotbar(
                             mc, candidate.itemId(), candidate.durabilityPredicate()
