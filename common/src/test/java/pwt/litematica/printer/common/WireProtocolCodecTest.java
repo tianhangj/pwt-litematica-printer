@@ -165,8 +165,13 @@ class WireProtocolCodecTest {
         VerifiedInteractS2C viS2C = new VerifiedInteractS2C(106, InteractStatus.UNSAFE_EXPLOSION_BLOCKED, air, stone);
         assertEquals(viS2C, roundTrip(viS2C, VerifiedInteractS2C::encode, VerifiedInteractS2C::decode));
 
-        VerifiedInstantBreakC2S vibC2S = new VerifiedInstantBreakC2S(107, (byte) 5, pos, WireDirection.NORTH, WireBlockState.of("minecraft:slime_block"));
+        VerifiedInstantBreakC2S vibC2S = new VerifiedInstantBreakC2S(107, (byte) 5, pos, WireDirection.NORTH, WireBlockState.of("minecraft:slime_block"), (byte) 0);
         assertEquals(vibC2S, roundTrip(vibC2S, VerifiedInstantBreakC2S::encode, VerifiedInstantBreakC2S::decode));
+        assertFalse(vibC2S.switchSelectedSlot());
+
+        VerifiedInstantBreakC2S vibSwitchC2S = new VerifiedInstantBreakC2S(107, (byte) 0, pos, WireDirection.UP, WireBlockState.of("minecraft:stone"), PrinterConstants.BREAK_FLAG_SWITCH_SELECTED_SLOT);
+        assertEquals(vibSwitchC2S, roundTrip(vibSwitchC2S, VerifiedInstantBreakC2S::encode, VerifiedInstantBreakC2S::decode));
+        assertTrue(vibSwitchC2S.switchSelectedSlot());
 
         VerifiedInstantBreakS2C vibS2C = new VerifiedInstantBreakS2C(107, BreakStatus.NOT_INSTANT_BREAKABLE, air, stone);
         assertEquals(vibS2C, roundTrip(vibS2C, VerifiedInstantBreakS2C::encode, VerifiedInstantBreakS2C::decode));

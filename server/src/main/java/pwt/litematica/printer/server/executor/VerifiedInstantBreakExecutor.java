@@ -3,11 +3,13 @@ package pwt.litematica.printer.server.executor;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Holder;
 import net.minecraft.core.registries.Registries;
+import net.minecraft.network.protocol.game.ClientboundSetHeldSlotPacket;
 import net.minecraft.resources.Identifier;
 import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.tags.FluidTags;
+import net.minecraft.world.InteractionHand;
 import net.minecraft.world.effect.MobEffectInstance;
 import net.minecraft.world.effect.MobEffectUtil;
 import net.minecraft.world.effect.MobEffects;
@@ -32,8 +34,10 @@ import java.util.Optional;
  * Server-verified instant block breaking executor.
  * Enforces {@code player.isCreative() || state.getDestroyProgress >= 0.7F}
  * ({@link PrinterConstants#INSTANT_BREAK_DESTROY_PROGRESS_THRESHOLD}, matching vanilla
- * {@code ServerPlayerGameMode#handleBlockBreakAction}) using the
- * requested {@code hotbarSlot} tool and restores the player's previous selected slot.
+ * {@code ServerPlayerGameMode#handleBlockBreakAction}) using the requested {@code hotbarSlot} tool.
+ * When {@link PrinterConstants#BREAK_FLAG_SWITCH_SELECTED_SLOT} is set, persists switching the
+ * player's selected hotbar slot to {@code req.hotbarSlot()} (and syncs via
+ * {@link ClientboundSetHeldSlotPacket}); otherwise temporarily switches and restores the previous slot.
  */
 public final class VerifiedInstantBreakExecutor {
     private static final Identifier EFFICIENCY_MAINHAND_MODIFIER_ID =
@@ -59,15 +63,29 @@ public final class VerifiedInstantBreakExecutor {
             return toBreakStatus(playerCheck);
         }
 
+        if (!ServerWireConverter.isValidHotbarSlot(req.hotbarSlot())) {
+            return BreakStatus.INVALID_STATE;
+        }
+
+        Inventory inv = player.getInventory();
+        int previousSelected = inv.getSelectedSlot();
+        boolean switchSelectedSlot = req.switchSelectedSlot();
+        if (switchSelectedSlot && previousSelected != req.hotbarSlot()) {
+            if (player.getUsedItemHand() == InteractionHand.MAIN_HAND) {
+                player.stopUsingItem();
+            }
+            inv.setSelectedSlot(req.hotbarSlot());
+            player.resetLastActionTime();
+            if (player.connection != null) {
+                player.connection.send(new ClientboundSetHeldSlotPacket(req.hotbarSlot()));
+            }
+        }
+
         ServerLevel level = player.level();
         BlockPos pos = ServerWireConverter.toBlockPos(req.pos());
         ServerSecurityGuard.PreCheckResult posCheck = securityGuard.checkWorldPos(server, player, level, pos);
         if (posCheck != ServerSecurityGuard.PreCheckResult.OK) {
             return toBreakStatus(posCheck);
-        }
-
-        if (!ServerWireConverter.isValidHotbarSlot(req.hotbarSlot())) {
-            return BreakStatus.INVALID_STATE;
         }
 
         ServerWireConverter.BlockStateResolution expectedRes = ServerWireConverter.resolveBlockState(req.expectedState());
@@ -84,10 +102,10 @@ public final class VerifiedInstantBreakExecutor {
             return BreakStatus.STATE_MISMATCH;
         }
 
-        Inventory inv = player.getInventory();
-        int previousSelected = inv.getSelectedSlot();
         try {
-            inv.setSelectedSlot(req.hotbarSlot());
+            if (!switchSelectedSlot) {
+                inv.setSelectedSlot(req.hotbarSlot());
+            }
 
             float destroyTime = currentState.getDestroySpeed(level, pos);
             float destroyProgress = player.isCreative()
@@ -103,7 +121,7 @@ public final class VerifiedInstantBreakExecutor {
             player.inventoryMenu.broadcastChanges();
             return broken ? BreakStatus.SUCCESS : BreakStatus.NOT_INSTANT_BREAKABLE;
         } finally {
-            if (inv.getSelectedSlot() != previousSelected) {
+            if (!switchSelectedSlot && inv.getSelectedSlot() != previousSelected) {
                 inv.setSelectedSlot(previousSelected);
             }
         }

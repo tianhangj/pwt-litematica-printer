@@ -102,7 +102,7 @@ WireItemStack:
 | C2S / S2C | `SwapAndPlace` | `int requestId`, `SlotRef sourceSlot`, `byte hotbarSlot`, `BlockPos pos`, `String itemId`, `WireBlockState targetState`, `byte flags` | `int requestId`, `SwapStatus swapStatus`, `PlaceStatus placeStatus`, `WireItemStack afterSource`, `WireItemStack afterHotbar` |
 | C2S / S2C | `SwapAndMultiPlace` | `int requestId`, `SlotRef sourceSlot`, `byte hotbarSlot`, `String itemId`, `List<PlaceEntry> entries` (`1..64`) | `int requestId`, `SwapStatus swapStatus`, `long successMask`, `WireItemStack afterSource`, `WireItemStack afterHotbar` |
 | C2S / S2C | `VerifiedInteract` | `int requestId`, `InteractionHand hand`, `byte hotbarSlot`, `BlockPos pos`, `Direction face`, `String expectedItemId`, `WireBlockState expectedBefore`, `byte interactFlags` | `int requestId`, `InteractStatus status`, `WireBlockState actualAfter`, `WireItemStack afterHandStack` |
-| C2S / S2C | `VerifiedInstantBreak` | `int requestId`, `byte hotbarSlot`, `BlockPos pos`, `Direction face`, `WireBlockState expectedState` | `int requestId`, `BreakStatus status`, `WireBlockState actualAfter`, `WireItemStack afterHotbarStack` |
+| C2S / S2C | `VerifiedInstantBreak` | `int requestId`, `byte hotbarSlot`, `BlockPos pos`, `Direction face`, `WireBlockState expectedState`, `byte flags` | `int requestId`, `BreakStatus status`, `WireBlockState actualAfter`, `WireItemStack afterHotbarStack` |
 | C2S | `RequestInventorySyncC2S` | `int requestId` | —（服务端直接调用 `player.inventoryMenu.broadcastFullState()`，经原版/ViaVersion 下发全量背包） |
 
 > **关键设计说明**：
@@ -190,7 +190,7 @@ WireItemStack:
 - **`VerifiedInstantBreak`**：
   - 校验 `hotbarSlot` 物品与 `pos` 处当前方块（`expectedState` 可选严格匹配，防止时延错挖后面方块）；
   - **严格秒破校验**：`player.isCreative() || state.getDestroyProgress(player, level, pos) >= 0.7F`（同步原版 `ServerPlayerGameMode#handleBlockBreakAction` 中 `STOP_DESTROY_BLOCK` 的 `0.7F` 阈值，并检查 `state.getDestroySpeed(level, pos) >= 0`）；非秒破方块直接拒绝（返回 `NOT_INSTANT_BREAKABLE`）；
-  - 临时切换至 `hotbarSlot` 后调用 `player.gameMode.destroyBlock(pos)`，恢复原 `selectedSlot`，回传 `actualAfter`（应为空气或对应流体）与扣减耐久后的 `ItemStack`。
+  - 切换至 `hotbarSlot` 后调用 `player.gameMode.destroyBlock(pos)`，回传 `actualAfter`（应为空气或对应流体）与扣减耐久后的 `ItemStack`；若 `flags` 包含 `BREAK_FLAG_SWITCH_SELECTED_SLOT`（如 `Mine` 模式），则持久化保留玩家当前选中槽位至 `hotbarSlot` 并同步 `ClientboundSetHeldSlotPacket`，否则执行后恢复原 `selectedSlot`。
 
 ---
 
@@ -303,7 +303,7 @@ WireItemStack:
 4. **挖掘模式（`Mine`）**：
    - **唯一使用非秒破功能的模式**。
    - 双通道分离：
-     - **秒破目标**（`destroyProgress >= 0.7F` 或创造模式，与原版 `ServerPlayerGameMode#handleBlockBreakAction` 判定阈值同步）：走 `VerifiedInstantBreak`（支持工具切换至 `printerHotbarSlot` 与耐久保护，可并发入循环队列）。
+     - **秒破目标**（`destroyProgress >= 0.7F` 或创造模式，与原版 `ServerPlayerGameMode#handleBlockBreakAction` 判定阈值同步）：走 `VerifiedInstantBreak`（支持独立配置 `mineHotbarSlot`（默认 1，可与 `printerHotbarSlot` 相同）、工具调度与耐久保护，并在发送破坏包前自动将玩家选中快捷栏切换至 `mineHotbarSlot` 并携带 `BREAK_FLAG_SWITCH_SELECTED_SLOT`，可并发入循环队列）。
      - **非秒破目标**：使用独立的串行原版挖掘通道（`ServerboundPlayerActionPacket` `START/ABORT/STOP_DESTROY_BLOCK`，严格单目标串行并等待服务端方块更新确认，避免触发服务端 `Mismatch in destroy block pos`）。
 5. **填充模式（`Fill`）**：
    - 选区内符合可替换规则的坐标，支持列表模式/手持模式，打包 `VerifiedMultiPlace` / `SwapAndMultiPlace` 批量填充。

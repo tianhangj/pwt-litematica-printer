@@ -4,6 +4,7 @@ import org.junit.jupiter.api.Test;
 import pwt.litematica.printer.common.wire.WireProtocolInfo;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 
 class PrinterConstantsTest {
@@ -16,8 +17,9 @@ class PrinterConstantsTest {
                 PrinterConstants.MAX_BATCH_SIZE
         );
 
-        assertEquals(5, info.protocolVersion());
+        assertEquals(6, info.protocolVersion());
         assertEquals(0.7F, PrinterConstants.INSTANT_BREAK_DESTROY_PROGRESS_THRESHOLD);
+        assertNotEquals(0, PrinterConstants.BREAK_FLAG_SWITCH_SELECTED_SLOT);
         assertEquals("26.1.2", info.serverMcVersion());
         assertEquals(4790, info.serverDataVersion());
         assertEquals(64, info.maxBatchSize());

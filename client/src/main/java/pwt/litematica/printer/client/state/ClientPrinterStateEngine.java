@@ -100,6 +100,7 @@ public final class ClientPrinterStateEngine {
 
     private volatile SchedulerState state = SchedulerState.IDLE;
     private volatile byte printerHotbarSlot = 0;
+    private volatile byte mineHotbarSlot = 0;
     private volatile ScheduleMode scheduleMode = ScheduleMode.SWAP;
     private volatile boolean refreshInventoryOnDisable = true;
     private volatile boolean returnHeldItemOnDisable = false;
@@ -191,6 +192,17 @@ public final class ClientPrinterStateEngine {
             throw new IllegalArgumentException("hotbarSlot out of range (0..8): " + slot);
         }
         this.printerHotbarSlot = (byte) slot;
+    }
+
+    public byte mineHotbarSlot() {
+        return mineHotbarSlot;
+    }
+
+    public void setMineHotbarSlot(int slot) {
+        if (slot < 0 || slot >= PrinterConstants.HOTBAR_SLOT_COUNT) {
+            throw new IllegalArgumentException("mineHotbarSlot out of range (0..8): " + slot);
+        }
+        this.mineHotbarSlot = (byte) slot;
     }
 
     public ScheduleMode scheduleMode() {
@@ -495,10 +507,21 @@ public final class ClientPrinterStateEngine {
             String itemId,
             Predicate<WireItemStack> itemFilter
     ) {
+        return ensureItemInHotbar(mc, printerHotbarSlot, itemId, itemFilter);
+    }
+
+    public synchronized EnsureResult ensureItemInHotbar(
+            Minecraft mc,
+            byte hotbar,
+            String itemId,
+            Predicate<WireItemStack> itemFilter
+    ) {
         if (mc.player == null || !canScheduleNewRequests()) {
             return EnsureResult.UNAVAILABLE;
         }
-        byte hotbar = printerHotbarSlot;
+        if (hotbar < 0 || hotbar >= PrinterConstants.HOTBAR_SLOT_COUNT) {
+            return EnsureResult.UNAVAILABLE;
+        }
         WireItemStack currentHotbar = optimisticSnapshot.getPlayerStack(hotbar);
         if (matchesSlotStack(currentHotbar, itemId, itemFilter, 1)) {
             return EnsureResult.READY_IN_HOTBAR;
@@ -758,8 +781,24 @@ public final class ClientPrinterStateEngine {
             WireBlockState expectedState,
             boolean expectsToolDamage
     ) {
+        return scheduleInstantBreak(mc, hotbarSlot, pos, face, expectedState, expectsToolDamage, (byte) 0);
+    }
+
+    public synchronized boolean scheduleInstantBreak(
+            Minecraft mc,
+            byte hotbarSlot,
+            WireBlockPos pos,
+            WireDirection face,
+            WireBlockState expectedState,
+            boolean expectsToolDamage,
+            byte flags
+    ) {
         if (mc.player == null || !canScheduleNewRequests() || !canAffordActionCost(1) || isPosOnCooldown(pos)) {
             return false;
+        }
+        if ((flags & PrinterConstants.BREAK_FLAG_SWITCH_SELECTED_SLOT) != 0
+                && mc.player.getInventory().getSelectedSlot() != hotbarSlot) {
+            mc.player.getInventory().setSelectedSlot(hotbarSlot);
         }
         int reqId = nextRequestId();
         PendingAction action = new PendingAction.PendingInstantBreak(
@@ -768,7 +807,7 @@ public final class ClientPrinterStateEngine {
         actionsDispatchedThisTick++;
         enqueueAndReplay(mc, action, mc.player.hasInfiniteMaterials());
         ClientPlayNetworking.send(new PrinterPayloads.VerifiedInstantBreakC2SPayload(
-                new VerifiedInstantBreakC2S(reqId, hotbarSlot, pos, face, expectedState)
+                new VerifiedInstantBreakC2S(reqId, hotbarSlot, pos, face, expectedState, flags)
         ));
         return true;
     }
@@ -1583,6 +1622,9 @@ public final class ClientPrinterStateEngine {
                 return;
             }
             boolean enqueued = tryEnqueueDisableReturnSwap(mc, printerHotbarSlot);
+            if (!enqueued && mineHotbarSlot != printerHotbarSlot) {
+                enqueued = tryEnqueueDisableReturnSwap(mc, mineHotbarSlot);
+            }
             if (!enqueued) {
                 enqueued = tryEnqueueDisableReturnSwap(mc, PrinterConstants.OFFHAND_SLOT);
             }

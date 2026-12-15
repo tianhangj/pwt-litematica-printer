@@ -54,28 +54,34 @@ public final class SerialVanillaMiner {
         }
 
         ClientPrinterStateEngine engine = ClientPrinterStateEngine.get();
+        byte mineHotbar = engine.mineHotbarSlot();
         if (PrinterSettings.get().mineAutoToolSwitch()) {
             ToolEvaluator.ToolCandidate best = ToolEvaluator.findBestTool(
-                    player, level, engine.optimisticSnapshot(), currentState, engine.printerHotbarSlot(), stack -> true
+                    player, level, engine.optimisticSnapshot(), currentState, mineHotbar, stack -> true
             );
             if (best == null) {
                 reset(mc);
                 return false;
             }
             ClientPrinterStateEngine.EnsureResult ensured = engine.ensureItemInHotbar(
-                    mc, best.itemId(), best.durabilityPredicate()
+                    mc, mineHotbar, best.itemId(), best.durabilityPredicate()
             );
             if (ensured != ClientPrinterStateEngine.EnsureResult.READY_IN_HOTBAR) {
                 return true;
             }
-            player.getInventory().setSelectedSlot(engine.printerHotbarSlot());
+            if (player.getInventory().getSelectedSlot() != mineHotbar) {
+                player.getInventory().setSelectedSlot(mineHotbar);
+            }
         } else {
             int minDurability = PrinterSettings.get().toolMinRemainingDurability();
-            var held = player.getMainHandItem();
-            var wire = engine.optimisticSnapshot().getPlayerStack(player.getInventory().getSelectedSlot());
+            var held = player.getInventory().getItem(mineHotbar);
+            var wire = engine.optimisticSnapshot().getPlayerStack(mineHotbar);
             if (!held.isEmpty() && !ToolEvaluator.hasEnoughDurability(held, wire, minDurability)) {
                 reset(mc);
                 return false;
+            }
+            if (player.getInventory().getSelectedSlot() != mineHotbar) {
+                player.getInventory().setSelectedSlot(mineHotbar);
             }
         }
 

@@ -93,13 +93,14 @@ public final class PrinterModeController {
             notifyEnabledState(false);
             return false;
         }
-        int hotbarSlot = ClientPrinterStateEngine.get().printerHotbarSlot();
+        ClientPrinterStateEngine engine = ClientPrinterStateEngine.get();
+        int hotbarSlot = targetMode == PrinterMode.MINE ? engine.mineHotbarSlot() : engine.printerHotbarSlot();
         if (ClientWireConverter.isShulkerBoxItem(mc.player.getInventory().getItem(hotbarSlot))) {
             notifyHotbarShulkerBlocked(mc, hotbarSlot);
             notifyEnabledState(false);
             return false;
         }
-        if (!ClientPrinterStateEngine.get().isActive() && !ClientPrinterStateEngine.get().enable(mc)) {
+        if (!engine.isActive() && !engine.enable(mc)) {
             notifyEnabledState(false);
             return false;
         }

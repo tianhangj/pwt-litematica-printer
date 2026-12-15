@@ -105,6 +105,7 @@ public final class PrinterConfigs implements IConfigHandler {
             "max_in_flight_requests"
     );
     public static final ConfigInteger PRINTER_HOTBAR_SLOT = integer("printerHotbarSlot", 1, 1, 9, "printer_hotbar_slot");
+    public static final ConfigInteger MINE_HOTBAR_SLOT = integer("mineHotbarSlot", 1, 1, 9, "mine_hotbar_slot");
     public static final ConfigOptionList SCHEDULE_MODE = optionList("scheduleMode", PrinterOptionEntries.ScheduleModeEntry.SWAP, "schedule_mode");
     public static final ConfigBoolean ENABLE_ITEM_SLOT_CACHE = bool("enableItemSlotCache", true, "enable_item_slot_cache");
     public static final ConfigBoolean RETURN_HELD_ITEM_ON_DISABLE = bool("returnHeldItemOnDisable", false, "return_held_item_on_disable");
@@ -113,6 +114,7 @@ public final class PrinterConfigs implements IConfigHandler {
     public static final ImmutableList<IConfigBase> QUEUE_OPTIONS = ImmutableList.of(
             MAX_IN_FLIGHT_REQUESTS,
             PRINTER_HOTBAR_SLOT,
+            MINE_HOTBAR_SLOT,
             SCHEDULE_MODE,
             ENABLE_ITEM_SLOT_CACHE,
             RETURN_HELD_ITEM_ON_DISABLE,
@@ -539,6 +541,7 @@ public final class PrinterConfigs implements IConfigHandler {
         // Queue & slots
         engine.setMaxInFlightRequests(MAX_IN_FLIGHT_REQUESTS.getIntegerValue());
         engine.setPrinterHotbarSlot(PRINTER_HOTBAR_SLOT.getIntegerValue() - 1);
+        engine.setMineHotbarSlot(MINE_HOTBAR_SLOT.getIntegerValue() - 1);
         engine.setScheduleMode(((PrinterOptionEntries.ScheduleModeEntry) SCHEDULE_MODE.getOptionListValue()).toScheduleMode());
         engine.setCacheEnabled(ENABLE_ITEM_SLOT_CACHE.getBooleanValue());
         engine.setReturnHeldItemOnDisable(RETURN_HELD_ITEM_ON_DISABLE.getBooleanValue());

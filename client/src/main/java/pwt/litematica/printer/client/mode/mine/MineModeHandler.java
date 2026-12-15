@@ -15,6 +15,7 @@ import pwt.litematica.printer.client.platform.ClientPlatformAdapter;
 import pwt.litematica.printer.client.scan.TimeBudgetedAreaScanner;
 import pwt.litematica.printer.client.state.ClientPrinterStateEngine;
 import pwt.litematica.printer.client.state.ClientWireConverter;
+import pwt.litematica.printer.common.PrinterConstants;
 import pwt.litematica.printer.common.logic.ScanBox;
 import pwt.litematica.printer.common.wire.WireBlockPos;
 import pwt.litematica.printer.common.wire.WireDirection;
@@ -86,6 +87,7 @@ public final class MineModeHandler implements ModeHandler {
         boolean creative = player.hasInfiniteMaterials();
         boolean autoTool = settings.mineAutoToolSwitch();
         boolean allowNonInstant = settings.mineAllowNonInstant() && !creative;
+        byte mineHotbar = engine.mineHotbarSlot();
         PrinterSettings.MineFilterMode filterMode = settings.mineFilterMode();
         Set<String> filterIds = settings.mineFilterBlockIds();
 
@@ -118,18 +120,19 @@ public final class MineModeHandler implements ModeHandler {
             if (creative) {
                 engine.scheduleInstantBreak(
                         mc,
-                        engine.printerHotbarSlot(),
+                        mineHotbar,
                         wirePos,
                         WireDirection.UP,
                         ClientWireConverter.toWireBlockState(state),
-                        false
+                        false,
+                        PrinterConstants.BREAK_FLAG_SWITCH_SELECTED_SLOT
                 );
                 return engine.canScheduleNewRequests();
             }
 
             ToolEvaluator.ToolCandidate candidate = autoTool
-                    ? ToolEvaluator.findBestTool(player, level, engine.optimisticSnapshot(), state, engine.printerHotbarSlot(), s -> true)
-                    : currentSlotCandidate(player, level, state, engine);
+                    ? ToolEvaluator.findBestTool(player, level, engine.optimisticSnapshot(), state, mineHotbar, s -> true)
+                    : slotCandidate(player, level, state, engine, mineHotbar);
 
             if (candidate == null) {
                 return true;
@@ -138,16 +141,17 @@ public final class MineModeHandler implements ModeHandler {
             if (ToolEvaluator.isInstantBreakProgress(candidate.destroyProgress())) {
                 if (autoTool) {
                     ClientPrinterStateEngine.EnsureResult ensured = engine.ensureItemInHotbar(
-                            mc, candidate.itemId(), candidate.durabilityPredicate()
+                            mc, mineHotbar, candidate.itemId(), candidate.durabilityPredicate()
                     );
                     if (ensured == ClientPrinterStateEngine.EnsureResult.READY_IN_HOTBAR) {
                         engine.scheduleInstantBreak(
                                 mc,
-                                engine.printerHotbarSlot(),
+                                mineHotbar,
                                 wirePos,
                                 WireDirection.UP,
                                 ClientWireConverter.toWireBlockState(state),
-                                true
+                                true,
+                                PrinterConstants.BREAK_FLAG_SWITCH_SELECTED_SLOT
                         );
                     } else if (ensured == ClientPrinterStateEngine.EnsureResult.SWAPPED_ENQUEUED) {
                         return false;
@@ -155,11 +159,12 @@ public final class MineModeHandler implements ModeHandler {
                 } else {
                     engine.scheduleInstantBreak(
                             mc,
-                            (byte) player.getInventory().getSelectedSlot(),
+                            mineHotbar,
                             wirePos,
                             WireDirection.UP,
                             ClientWireConverter.toWireBlockState(state),
-                            true
+                            true,
+                            PrinterConstants.BREAK_FLAG_SWITCH_SELECTED_SLOT
                     );
                 }
                 return engine.canScheduleNewRequests();
@@ -182,14 +187,14 @@ public final class MineModeHandler implements ModeHandler {
         }
     }
 
-    private static @Nullable ToolEvaluator.ToolCandidate currentSlotCandidate(
+    private static @Nullable ToolEvaluator.ToolCandidate slotCandidate(
             LocalPlayer player,
             ClientLevel level,
             BlockState state,
-            ClientPrinterStateEngine engine
+            ClientPrinterStateEngine engine,
+            int slot
     ) {
-        int slot = player.getInventory().getSelectedSlot();
-        var held = player.getMainHandItem();
+        var held = player.getInventory().getItem(slot);
         int minDurability = PrinterSettings.get().toolMinRemainingDurability();
         var wire = engine.optimisticSnapshot().getPlayerStack(slot);
         if (!held.isEmpty() && !ToolEvaluator.hasEnoughDurability(held, wire, minDurability)) {

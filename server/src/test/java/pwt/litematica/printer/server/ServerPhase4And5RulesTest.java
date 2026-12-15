@@ -43,7 +43,10 @@ import pwt.litematica.printer.common.PrinterConstants;
 import pwt.litematica.printer.common.logic.CandleCakeCatalog;
 import pwt.litematica.printer.common.protocol.CreativePickItemStatus;
 import pwt.litematica.printer.common.protocol.PlayerHeadMode;
+import pwt.litematica.printer.common.protocol.VerifiedInstantBreakC2S;
+import pwt.litematica.printer.common.wire.WireBlockPos;
 import pwt.litematica.printer.common.wire.WireBlockState;
+import pwt.litematica.printer.common.wire.WireDirection;
 import pwt.litematica.printer.common.wire.WireItemStack;
 import pwt.litematica.printer.server.executor.BlockStateSanitizer;
 import pwt.litematica.printer.server.executor.CreativePickItemExecutor;
@@ -381,5 +384,13 @@ class ServerPhase4And5RulesTest {
         assertEquals(1.5F, Blocks.STONE.defaultDestroyTime());
         assertEquals(0.5F, Blocks.ICE.defaultDestroyTime());
         assertEquals(-1.0F, Blocks.BEDROCK.defaultDestroyTime());
+
+        assertNotEquals(0, PrinterConstants.BREAK_FLAG_SWITCH_SELECTED_SLOT);
+        WireBlockPos pos = new WireBlockPos(0, 64, 0);
+        WireBlockState stone = WireBlockState.of("minecraft:stone");
+        assertFalse(new VerifiedInstantBreakC2S(1, (byte) 0, pos, WireDirection.UP, stone, (byte) 0).switchSelectedSlot());
+        assertTrue(new VerifiedInstantBreakC2S(
+                2, (byte) 0, pos, WireDirection.UP, stone, PrinterConstants.BREAK_FLAG_SWITCH_SELECTED_SLOT
+        ).switchSelectedSlot());
     }
 }

@@ -11,7 +11,7 @@ public final class PrinterConstants {
     /**
      * Handshake protocol version, tracking the MINOR component of MAJOR.MINOR.PATCH (see AGENTS.md).
      */
-    public static final int PROTOCOL_VERSION = 5;
+    public static final int PROTOCOL_VERSION = 6;
     /**
      * Instant-break {@code destroyProgress} threshold synchronized with vanilla
      * {@code ServerPlayerGameMode#handleBlockBreakAction} ({@code STOP_DESTROY_BLOCK}).
@@ -33,6 +33,7 @@ public final class PrinterConstants {
     public static final byte PLACE_FLAG_USE_OFFHAND = 1 << 0;
     public static final byte INTERACT_FLAG_ALLOW_UNSAFE_EXPLOSIONS = 1 << 0;
     public static final byte INTERACT_FLAG_EMPTY_HAND_BLOCK_USE = 1 << 1;
+    public static final byte BREAK_FLAG_SWITCH_SELECTED_SLOT = 1 << 0;
 
     public static final int SHULKER_SLOT_COUNT = 27;
     public static final int PLAYER_MAIN_INV_SIZE = 36;

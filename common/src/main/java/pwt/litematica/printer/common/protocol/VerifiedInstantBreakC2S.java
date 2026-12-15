@@ -12,13 +12,16 @@ import java.util.Objects;
 /**
  * Verified instant-break request (creative mode or {@code destroyProgress >= 0.7F},
  * see {@link PrinterConstants#INSTANT_BREAK_DESTROY_PROGRESS_THRESHOLD}).
+ * When {@link PrinterConstants#BREAK_FLAG_SWITCH_SELECTED_SLOT} is set in {@code flags},
+ * the server persists switching the player's selected hotbar slot to {@code hotbarSlot}.
  */
 public record VerifiedInstantBreakC2S(
         int requestId,
         byte hotbarSlot,
         WireBlockPos pos,
         WireDirection face,
-        WireBlockState expectedState
+        WireBlockState expectedState,
+        byte flags
 ) {
     public VerifiedInstantBreakC2S {
         if (hotbarSlot < 0 || hotbarSlot >= PrinterConstants.HOTBAR_SLOT_COUNT) {
@@ -29,12 +32,17 @@ public record VerifiedInstantBreakC2S(
         Objects.requireNonNull(expectedState, "expectedState");
     }
 
+    public boolean switchSelectedSlot() {
+        return (flags & PrinterConstants.BREAK_FLAG_SWITCH_SELECTED_SLOT) != 0;
+    }
+
     public void encode(WireWriter out) {
         out.writeVarInt(requestId);
         out.writeByte(hotbarSlot);
         pos.encode(out);
         face.encode(out);
         expectedState.encode(out);
+        out.writeByte(flags);
     }
 
     public static VerifiedInstantBreakC2S decode(WireReader in) {
@@ -43,6 +51,7 @@ public record VerifiedInstantBreakC2S(
         WireBlockPos pos = WireBlockPos.decode(in);
         WireDirection face = WireDirection.decode(in);
         WireBlockState expectedState = WireBlockState.decode(in);
-        return new VerifiedInstantBreakC2S(requestId, hotbarSlot, pos, face, expectedState);
+        byte flags = in.readByte();
+        return new VerifiedInstantBreakC2S(requestId, hotbarSlot, pos, face, expectedState, flags);
     }
 }
