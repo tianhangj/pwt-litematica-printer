@@ -1,24 +1,29 @@
 package pwt.litematica.printer.client.scheduler;
 
+import pwt.litematica.printer.client.queue.PendingAction;
 import pwt.litematica.printer.client.state.InventorySnapshot;
+import pwt.litematica.printer.common.PrinterConstants;
 import pwt.litematica.printer.common.logic.SlotExtractionOrder;
 import pwt.litematica.printer.common.wire.SlotRef;
+import pwt.litematica.printer.common.wire.WireHand;
 import pwt.litematica.printer.common.wire.WireItemStack;
 
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Optional;
 import java.util.function.Predicate;
 
 /**
  * O(1) {@code itemId -> List<slotId>} index over {@link InventorySnapshot} with
- * component-predicate filtering and fallback scan when caching is disabled.
+ * component-predicate filtering, incremental slot updates, and fallback scan when caching is disabled.
  */
 public final class ItemSlotCache {
     private boolean enabled = true;
     private final Map<String, List<Integer>> itemIdToSlotIds = new HashMap<>();
+    private final Map<Integer, String> slotIdToItemId = new HashMap<>();
 
     public boolean isEnabled() {
         return enabled;
@@ -27,23 +32,94 @@ public final class ItemSlotCache {
     public void setEnabled(boolean enabled) {
         this.enabled = enabled;
         if (!enabled) {
-            itemIdToSlotIds.clear();
+            clear();
         }
     }
 
     public void clear() {
         itemIdToSlotIds.clear();
+        slotIdToItemId.clear();
     }
 
     public void rebuild(InventorySnapshot optimisticSnapshot) {
-        itemIdToSlotIds.clear();
+        clear();
         if (!enabled) {
             return;
         }
         for (InventorySnapshot.SlotEntry entry : optimisticSnapshot.allEntries()) {
+            String itemId = entry.stack().itemId();
+            slotIdToItemId.put(entry.slotId(), itemId);
             itemIdToSlotIds
-                    .computeIfAbsent(entry.stack().itemId(), k -> new ArrayList<>(4))
+                    .computeIfAbsent(itemId, k -> new ArrayList<>(4))
                     .add(entry.slotId());
+        }
+    }
+
+    public void updateSlot(InventorySnapshot optimisticSnapshot, SlotRef ref) {
+        if (!enabled) {
+            return;
+        }
+        Integer slotId = optimisticSnapshot.getSlotId(ref);
+        if (slotId == null) {
+            return;
+        }
+        WireItemStack current = optimisticSnapshot.getStack(ref);
+        String newItemId = current.empty() ? null : current.itemId();
+        String oldItemId = slotIdToItemId.get(slotId);
+        if (Objects.equals(oldItemId, newItemId)) {
+            return;
+        }
+        if (oldItemId != null) {
+            List<Integer> oldList = itemIdToSlotIds.get(oldItemId);
+            if (oldList != null) {
+                oldList.remove(slotId);
+                if (oldList.isEmpty()) {
+                    itemIdToSlotIds.remove(oldItemId);
+                }
+            }
+        }
+        if (newItemId == null) {
+            slotIdToItemId.remove(slotId);
+        } else {
+            slotIdToItemId.put(slotId, newItemId);
+            itemIdToSlotIds.computeIfAbsent(newItemId, k -> new ArrayList<>(4)).add(slotId);
+        }
+    }
+
+    public void updateForAction(InventorySnapshot optimisticSnapshot, PendingAction action) {
+        if (!enabled) {
+            return;
+        }
+        switch (action) {
+            case PendingAction.PendingPlace p -> updateSlot(optimisticSnapshot, SlotRef.playerSlot(p.targetOuterSlot()));
+            case PendingAction.PendingMultiPlace p -> updateSlot(optimisticSnapshot, SlotRef.playerSlot(p.hotbarSlot()));
+            case PendingAction.PendingSwap p -> {
+                updateSlot(optimisticSnapshot, p.slotA());
+                updateSlot(optimisticSnapshot, p.slotB());
+            }
+            case PendingAction.PendingSwapAndPlace p -> {
+                updateSlot(optimisticSnapshot, p.sourceSlot());
+                updateSlot(optimisticSnapshot, SlotRef.playerSlot(p.targetOuterSlot()));
+            }
+            case PendingAction.PendingSwapAndMultiPlace p -> {
+                updateSlot(optimisticSnapshot, p.sourceSlot());
+                updateSlot(optimisticSnapshot, SlotRef.playerSlot(p.hotbarSlot()));
+            }
+            case PendingAction.PendingInteract p -> {
+                int outer = p.hand() == WireHand.OFF_HAND ? PrinterConstants.OFFHAND_SLOT : p.hotbarSlot();
+                updateSlot(optimisticSnapshot, SlotRef.playerSlot(outer));
+            }
+            case PendingAction.PendingInstantBreak p -> updateSlot(optimisticSnapshot, SlotRef.playerSlot(p.hotbarSlot()));
+            case PendingAction.PendingCreativePick p -> rebuild(optimisticSnapshot);
+            case PendingAction.PendingMerge p -> {
+                updateSlot(optimisticSnapshot, p.slotA());
+                updateSlot(optimisticSnapshot, p.slotB());
+            }
+            case PendingAction.PendingAtomicSequence seq -> {
+                for (PendingAction step : seq.steps()) {
+                    updateForAction(optimisticSnapshot, step);
+                }
+            }
         }
     }
 

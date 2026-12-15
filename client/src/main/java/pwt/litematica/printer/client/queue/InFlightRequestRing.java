@@ -1,12 +1,16 @@
 package pwt.litematica.printer.client.queue;
 
 import org.jetbrains.annotations.Nullable;
+import pwt.litematica.printer.common.wire.WireBlockPos;
 
+import java.util.HashMap;
+import java.util.Map;
 import java.util.function.Consumer;
 
 /**
  * Dynamic-capacity circular FIFO queue for tracking in-flight printer requests.
- * Supports safe online expansion and deferred contraction without dropping active entries.
+ * Supports safe online expansion and deferred contraction without dropping active entries,
+ * plus O(1) lookup for in-flight block positions.
  */
 public final class InFlightRequestRing {
     public static final int MIN_CAPACITY = 1;
@@ -17,6 +21,7 @@ public final class InFlightRequestRing {
     private int head;
     private int size;
     private int pendingShrinkCapacity = -1;
+    private final Map<WireBlockPos, Integer> inFlightPosCounts = new HashMap<>(64);
 
     public InFlightRequestRing() {
         this(DEFAULT_CAPACITY);
@@ -92,6 +97,9 @@ public final class InFlightRequestRing {
         int tail = (head + size) % buffer.length;
         buffer[tail] = action;
         size++;
+        if (action != null) {
+            action.forEachPos(pos -> inFlightPosCounts.merge(pos, 1, Integer::sum));
+        }
     }
 
     public @Nullable PendingAction peekHead() {
@@ -106,6 +114,9 @@ public final class InFlightRequestRing {
         buffer[head] = null;
         head = (head + 1) % buffer.length;
         size--;
+        if (action != null) {
+            action.forEachPos(pos -> inFlightPosCounts.computeIfPresent(pos, (k, v) -> v <= 1 ? null : v - 1));
+        }
         if (pendingShrinkCapacity > 0 && size <= pendingShrinkCapacity) {
             reallocate(pendingShrinkCapacity);
             pendingShrinkCapacity = -1;
@@ -119,6 +130,7 @@ public final class InFlightRequestRing {
         }
         head = 0;
         size = 0;
+        inFlightPosCounts.clear();
         if (pendingShrinkCapacity > 0) {
             buffer = new PendingAction[pendingShrinkCapacity];
             pendingShrinkCapacity = -1;
@@ -135,14 +147,8 @@ public final class InFlightRequestRing {
         return false;
     }
 
-    public boolean containsPos(pwt.litematica.printer.common.wire.WireBlockPos pos) {
-        for (int i = 0; i < size; i++) {
-            PendingAction action = buffer[(head + i) % buffer.length];
-            if (action != null && action.referencesPos(pos)) {
-                return true;
-            }
-        }
-        return false;
+    public boolean containsPos(WireBlockPos pos) {
+        return inFlightPosCounts.containsKey(pos);
     }
 
     public void forEachInOrder(Consumer<PendingAction> consumer) {

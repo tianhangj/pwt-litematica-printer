@@ -71,6 +71,8 @@ public final class TimeBudgetedAreaScanner {
     /**
      * Visits dirty positions inside {@code activeBoxes} first, then resumes the sweep cursor
      * until {@code budgetMs} elapses or {@code visitor} returns {@code false}.
+     * Note: the {@link BlockPos} passed to {@code visitor} during the cursor sweep may be mutable;
+     * callers that retain coordinates must call {@link BlockPos#immutable()}.
      */
     public void scan(
             List<ScanBox> activeBoxes,
@@ -123,7 +125,7 @@ public final class TimeBudgetedAreaScanner {
                 for (int x = xStart; x <= box.maxX(); x++) {
                     for (int z = zStart; z <= box.maxZ(); z++) {
                         mutable.set(x, y, z);
-                        if (!visitor.test(mutable.immutable())) {
+                        if (!visitor.test(mutable)) {
                             saveCursor(b, x, y, z);
                             return;
                         }

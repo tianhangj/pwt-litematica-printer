@@ -17,7 +17,7 @@ class PrinterConstantsTest {
                 PrinterConstants.MAX_BATCH_SIZE
         );
 
-        assertEquals(8, info.protocolVersion());
+        assertEquals(9, info.protocolVersion());
         assertEquals(4, PrinterConstants.MAX_ATOMIC_SEQUENCE_SIZE);
         assertEquals("atomic_action_sequence_c2s", PrinterConstants.CHANNEL_ATOMIC_ACTION_SEQUENCE_C2S);
         assertEquals("atomic_action_sequence_s2c", PrinterConstants.CHANNEL_ATOMIC_ACTION_SEQUENCE_S2C);

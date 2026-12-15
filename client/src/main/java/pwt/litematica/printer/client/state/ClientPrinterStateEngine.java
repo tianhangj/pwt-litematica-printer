@@ -731,6 +731,23 @@ public final class ClientPrinterStateEngine {
         return EnsureResult.SWAPPED_ENQUEUED;
     }
 
+    public synchronized int maxAvailableStackCountForMultiPlace(
+            String itemId,
+            Predicate<WireItemStack> itemFilter
+    ) {
+        byte hotbar = printerHotbarSlot;
+        WireItemStack held = optimisticSnapshot.getPlayerStack(hotbar);
+        if (matchesSlotStack(held, itemId, itemFilter, 1)) {
+            return held.count();
+        }
+        Optional<SlotRef> slotOpt = itemSlotCache.findBestSlot(itemId, optimisticSnapshot, itemFilter, hotbar, 1);
+        if (slotOpt.isEmpty()) {
+            return 0;
+        }
+        WireItemStack best = optimisticSnapshot.getStack(slotOpt.get());
+        return best.empty() ? 0 : best.count();
+    }
+
     public synchronized boolean scheduleMultiPlace(
             Minecraft mc,
             String itemId,
@@ -1297,9 +1314,17 @@ public final class ClientPrinterStateEngine {
                 PrinterServerGuard.get().compatFilter().markRuntimeUnsupportedItem(pending.itemId());
             }
         }
+        boolean creative = mc.player != null && mc.player.hasInfiniteMaterials();
+        boolean fastPath = false;
         OptimisticBlockPlacementTracker.get().completeSingle(mc, resp.requestId(), resp.status() == PlaceStatus.SUCCESS);
-        confirmedSnapshot.reconcileOuterSlotAuthoritative(pending.targetOuterSlot(), resp.afterHotbarStack());
-        afterReconcile(mc, List.of(pending.targetOuterSlot()));
+        if (resp.status() == PlaceStatus.SUCCESS) {
+            pending.applyOptimistic(confirmedSnapshot, creative);
+            fastPath = confirmedSnapshot.getPlayerStack(pending.targetOuterSlot()).equals(resp.afterHotbarStack());
+        }
+        if (!fastPath) {
+            confirmedSnapshot.reconcileOuterSlotAuthoritative(pending.targetOuterSlot(), resp.afterHotbarStack());
+        }
+        afterReconcile(mc, List.of(pending.targetOuterSlot()), fastPath);
     }
 
     public synchronized void onVerifiedMultiPlace(Minecraft mc, VerifiedMultiPlaceS2C resp) {
@@ -1313,13 +1338,23 @@ public final class ClientPrinterStateEngine {
         long mask = resp.successMask();
         OptimisticBlockPlacementTracker.get().completeMask(mc, resp.requestId(), mask);
         List<WireBlockPos> positions = pending.positions();
+        boolean allSucceeded = true;
         for (int i = 0; i < positions.size() && i < 64; i++) {
             if ((mask & (1L << i)) == 0L) {
+                allSucceeded = false;
                 markCooldown(positions.get(i));
             }
         }
-        confirmedSnapshot.reconcileOuterSlotAuthoritative(pending.hotbarSlot(), resp.afterHotbarStack());
-        afterReconcile(mc, List.of((int) pending.hotbarSlot()));
+        boolean creative = mc.player != null && mc.player.hasInfiniteMaterials();
+        boolean fastPath = false;
+        if (allSucceeded) {
+            pending.applyOptimistic(confirmedSnapshot, creative);
+            fastPath = confirmedSnapshot.getPlayerStack(pending.hotbarSlot()).equals(resp.afterHotbarStack());
+        }
+        if (!fastPath) {
+            confirmedSnapshot.reconcileOuterSlotAuthoritative(pending.hotbarSlot(), resp.afterHotbarStack());
+        }
+        afterReconcile(mc, List.of((int) pending.hotbarSlot()), fastPath);
     }
 
     public synchronized void onSwapItem(Minecraft mc, SwapItemS2C resp) {
@@ -1330,8 +1365,11 @@ public final class ClientPrinterStateEngine {
             }
             return;
         }
+        boolean fastPath = false;
         if (resp.status() == SwapStatus.SUCCESS) {
             confirmedSnapshot.applySwap(pending.slotA(), pending.slotB());
+            fastPath = confirmedSnapshot.getStack(pending.slotA()).equals(resp.afterA())
+                    && confirmedSnapshot.getStack(pending.slotB()).equals(resp.afterB());
         } else if (state == SchedulerState.DRAINING_FOR_DISABLE && pendingReturnOnDisable) {
             if (resp.status() == SwapStatus.RATE_LIMITED
                     && disableReturnRateLimitRetries < MAX_DISABLE_RATE_LIMIT_RETRIES) {
@@ -1341,9 +1379,11 @@ public final class ClientPrinterStateEngine {
                 pendingReturnOnDisable = false;
             }
         }
-        reconcileSlotRef(pending.slotA(), resp.afterA());
-        reconcileSlotRef(pending.slotB(), resp.afterB());
-        afterReconcile(mc, List.of(pending.slotA().outerSlot(), pending.slotB().outerSlot()));
+        if (!fastPath) {
+            reconcileSlotRef(pending.slotA(), resp.afterA());
+            reconcileSlotRef(pending.slotB(), resp.afterB());
+        }
+        afterReconcile(mc, List.of(pending.slotA().outerSlot(), pending.slotB().outerSlot()), fastPath);
     }
 
     public synchronized void onMergeItem(Minecraft mc, MergeItemS2C resp) {
@@ -1354,14 +1394,19 @@ public final class ClientPrinterStateEngine {
             }
             return;
         }
+        boolean fastPath = false;
         if (resp.status() == MergeStatus.SUCCESS) {
             confirmedSnapshot.applyMerge(pending.slotA(), pending.slotB(), pending.maxStackSize());
+            fastPath = confirmedSnapshot.getStack(pending.slotA()).equals(resp.afterA())
+                    && confirmedSnapshot.getStack(pending.slotB()).equals(resp.afterB());
         } else if (resp.status() != MergeStatus.RATE_LIMITED) {
             markMergePairCooldown(pending.slotA(), pending.slotB());
         }
-        reconcileSlotRef(pending.slotA(), resp.afterA());
-        reconcileSlotRef(pending.slotB(), resp.afterB());
-        afterReconcile(mc, List.of(pending.slotA().outerSlot(), pending.slotB().outerSlot()));
+        if (!fastPath) {
+            reconcileSlotRef(pending.slotA(), resp.afterA());
+            reconcileSlotRef(pending.slotB(), resp.afterB());
+        }
+        afterReconcile(mc, List.of(pending.slotA().outerSlot(), pending.slotB().outerSlot()), fastPath);
     }
 
     public synchronized void onSwapAndPlace(Minecraft mc, SwapAndPlaceS2C resp) {
@@ -1372,9 +1417,8 @@ public final class ClientPrinterStateEngine {
             }
             return;
         }
-        if (resp.swapStatus() == SwapStatus.SUCCESS) {
-            confirmedSnapshot.applySwap(pending.sourceSlot(), SlotRef.playerSlot(pending.targetOuterSlot()));
-        }
+        boolean creative = mc.player != null && mc.player.hasInfiniteMaterials();
+        boolean fullSuccess = resp.swapStatus() == SwapStatus.SUCCESS && resp.placeStatus() == PlaceStatus.SUCCESS;
         if (resp.placeStatus() != PlaceStatus.SUCCESS) {
             markCooldown(pending.pos());
             if (resp.placeStatus() == PlaceStatus.UNKNOWN_BLOCK) {
@@ -1383,14 +1427,20 @@ public final class ClientPrinterStateEngine {
                 PrinterServerGuard.get().compatFilter().markRuntimeUnsupportedItem(pending.itemId());
             }
         }
-        OptimisticBlockPlacementTracker.get().completeSingle(
-                mc,
-                resp.requestId(),
-                resp.swapStatus() == SwapStatus.SUCCESS && resp.placeStatus() == PlaceStatus.SUCCESS
-        );
-        reconcileSlotRef(pending.sourceSlot(), resp.afterSource());
-        confirmedSnapshot.reconcileOuterSlotAuthoritative(pending.targetOuterSlot(), resp.afterHotbar());
-        afterReconcile(mc, List.of(pending.sourceSlot().outerSlot(), pending.targetOuterSlot()));
+        OptimisticBlockPlacementTracker.get().completeSingle(mc, resp.requestId(), fullSuccess);
+        boolean fastPath = false;
+        if (fullSuccess) {
+            pending.applyOptimistic(confirmedSnapshot, creative);
+            fastPath = confirmedSnapshot.getStack(pending.sourceSlot()).equals(resp.afterSource())
+                    && confirmedSnapshot.getPlayerStack(pending.targetOuterSlot()).equals(resp.afterHotbar());
+        } else if (resp.swapStatus() == SwapStatus.SUCCESS) {
+            confirmedSnapshot.applySwap(pending.sourceSlot(), SlotRef.playerSlot(pending.targetOuterSlot()));
+        }
+        if (!fastPath) {
+            reconcileSlotRef(pending.sourceSlot(), resp.afterSource());
+            confirmedSnapshot.reconcileOuterSlotAuthoritative(pending.targetOuterSlot(), resp.afterHotbar());
+        }
+        afterReconcile(mc, List.of(pending.sourceSlot().outerSlot(), pending.targetOuterSlot()), fastPath);
     }
 
     public synchronized void onSwapAndMultiPlace(Minecraft mc, SwapAndMultiPlaceS2C resp) {
@@ -1401,9 +1451,6 @@ public final class ClientPrinterStateEngine {
             }
             return;
         }
-        if (resp.swapStatus() == SwapStatus.SUCCESS) {
-            confirmedSnapshot.applySwap(pending.sourceSlot(), SlotRef.playerSlot(pending.hotbarSlot()));
-        }
         long mask = resp.successMask();
         OptimisticBlockPlacementTracker.get().completeMask(
                 mc,
@@ -1411,14 +1458,27 @@ public final class ClientPrinterStateEngine {
                 resp.swapStatus() == SwapStatus.SUCCESS ? mask : 0L
         );
         List<WireBlockPos> positions = pending.positions();
+        boolean allSucceeded = resp.swapStatus() == SwapStatus.SUCCESS;
         for (int i = 0; i < positions.size() && i < 64; i++) {
             if ((mask & (1L << i)) == 0L) {
+                allSucceeded = false;
                 markCooldown(positions.get(i));
             }
         }
-        reconcileSlotRef(pending.sourceSlot(), resp.afterSource());
-        confirmedSnapshot.reconcileOuterSlotAuthoritative(pending.hotbarSlot(), resp.afterHotbar());
-        afterReconcile(mc, List.of(pending.sourceSlot().outerSlot(), (int) pending.hotbarSlot()));
+        boolean creative = mc.player != null && mc.player.hasInfiniteMaterials();
+        boolean fastPath = false;
+        if (allSucceeded) {
+            pending.applyOptimistic(confirmedSnapshot, creative);
+            fastPath = confirmedSnapshot.getStack(pending.sourceSlot()).equals(resp.afterSource())
+                    && confirmedSnapshot.getPlayerStack(pending.hotbarSlot()).equals(resp.afterHotbar());
+        } else if (resp.swapStatus() == SwapStatus.SUCCESS) {
+            confirmedSnapshot.applySwap(pending.sourceSlot(), SlotRef.playerSlot(pending.hotbarSlot()));
+        }
+        if (!fastPath) {
+            reconcileSlotRef(pending.sourceSlot(), resp.afterSource());
+            confirmedSnapshot.reconcileOuterSlotAuthoritative(pending.hotbarSlot(), resp.afterHotbar());
+        }
+        afterReconcile(mc, List.of(pending.sourceSlot().outerSlot(), (int) pending.hotbarSlot()), fastPath);
     }
 
     public synchronized void onVerifiedInteract(Minecraft mc, VerifiedInteractS2C resp) {
@@ -1433,8 +1493,16 @@ public final class ClientPrinterStateEngine {
             markCooldown(pending.pos());
         }
         int targetOuter = pending.hand() == WireHand.OFF_HAND ? PrinterConstants.OFFHAND_SLOT : pending.hotbarSlot();
-        confirmedSnapshot.reconcileOuterSlotAuthoritative(targetOuter, resp.afterHandStack());
-        afterReconcile(mc, List.of(targetOuter));
+        boolean creative = mc.player != null && mc.player.hasInfiniteMaterials();
+        boolean fastPath = false;
+        if (resp.status() == InteractStatus.SUCCESS) {
+            pending.applyOptimistic(confirmedSnapshot, creative);
+            fastPath = confirmedSnapshot.getPlayerStack(targetOuter).equals(resp.afterHandStack());
+        }
+        if (!fastPath) {
+            confirmedSnapshot.reconcileOuterSlotAuthoritative(targetOuter, resp.afterHandStack());
+        }
+        afterReconcile(mc, List.of(targetOuter), fastPath);
     }
 
     public synchronized void onVerifiedInstantBreak(Minecraft mc, VerifiedInstantBreakS2C resp) {
@@ -1448,8 +1516,16 @@ public final class ClientPrinterStateEngine {
         if (resp.status() != BreakStatus.SUCCESS) {
             markCooldown(pending.pos());
         }
-        confirmedSnapshot.reconcileOuterSlotAuthoritative(pending.hotbarSlot(), resp.afterHotbarStack());
-        afterReconcile(mc, List.of((int) pending.hotbarSlot()));
+        boolean creative = mc.player != null && mc.player.hasInfiniteMaterials();
+        boolean fastPath = false;
+        if (resp.status() == BreakStatus.SUCCESS) {
+            pending.applyOptimistic(confirmedSnapshot, creative);
+            fastPath = confirmedSnapshot.getPlayerStack(pending.hotbarSlot()).equals(resp.afterHotbarStack());
+        }
+        if (!fastPath) {
+            confirmedSnapshot.reconcileOuterSlotAuthoritative(pending.hotbarSlot(), resp.afterHotbarStack());
+        }
+        afterReconcile(mc, List.of((int) pending.hotbarSlot()), fastPath);
     }
 
     public synchronized void onCreativePickItem(Minecraft mc, CreativePickItemS2C resp) {
@@ -1480,12 +1556,13 @@ public final class ClientPrinterStateEngine {
         List<AtomicActionResult> results = resp.results();
         int count = Math.min(steps.size(), results.size());
         for (int i = 0; i < count; i++) {
-            reconcileAtomicStep(steps.get(i), results.get(i), touchedOuterSlots);
+            reconcileAtomicStep(mc, steps.get(i), results.get(i), touchedOuterSlots);
         }
         afterReconcile(mc, new ArrayList<>(touchedOuterSlots));
     }
 
     private void reconcileAtomicStep(
+            Minecraft mc,
             PendingAction step,
             AtomicActionResult result,
             Set<Integer> touchedOuterSlots
@@ -1540,6 +1617,11 @@ public final class ClientPrinterStateEngine {
                 confirmedSnapshot.applySwap(pending.sourceSlot(), SlotRef.playerSlot(pending.hotbarSlot()));
             }
             long mask = r.successMask();
+            OptimisticBlockPlacementTracker.get().completeMask(
+                    mc,
+                    r.requestId(),
+                    r.swapStatus() == SwapStatus.SUCCESS ? mask : 0L
+            );
             List<WireBlockPos> positions = pending.positions();
             for (int i = 0; i < positions.size() && i < 64; i++) {
                 if ((mask & (1L << i)) == 0L) {
@@ -2164,15 +2246,22 @@ public final class ClientPrinterStateEngine {
 
     private void enqueueAndReplay(Minecraft mc, PendingAction action, boolean creative) {
         ring.enqueue(action);
-        recomputeOptimistic(creative);
+        action.applyOptimistic(optimisticSnapshot, creative);
+        itemSlotCache.updateForAction(optimisticSnapshot, action);
         syncDisplayOuterSlots(mc, collectTouchedOuterSlots(action));
     }
 
     private void afterReconcile(Minecraft mc, List<Integer> touchedOuterSlots) {
+        afterReconcile(mc, touchedOuterSlots, false);
+    }
+
+    private void afterReconcile(Minecraft mc, List<Integer> touchedOuterSlots, boolean fastPathMatched) {
         if (mc.player == null) {
             return;
         }
-        recomputeOptimistic(mc.player.hasInfiniteMaterials());
+        if (!fastPathMatched) {
+            recomputeOptimistic(mc.player.hasInfiniteMaterials());
+        }
         syncDisplayOuterSlots(mc, touchedOuterSlots);
         advanceBarriers(mc);
     }

@@ -53,17 +53,24 @@ public final class FloatingCandlePlanner {
     }
 
     private static final long WARN_COOLDOWN_MS = 4000L;
+    private static final long FULL_SCOPE_RESCAN_INTERVAL_MS = 1000L;
     private static final int MAX_SCOPE_SCAN_VOLUME = 512_000;
 
     private final Set<BlockPos> activeTempSupports = new LinkedHashSet<>();
     private final List<BlockPos> incompleteCandlesInScope = new ArrayList<>();
     private FloatingCandleColumnPolicy columnPolicy = new FloatingCandleColumnPolicy(List.of());
+    private List<ScanBox> cachedScopeBoxes = List.of();
+    private boolean cachedScopeValid;
+    private long lastFullScopeScanMs;
     private long lastWarnMs;
 
     public void reset() {
         activeTempSupports.clear();
         incompleteCandlesInScope.clear();
         columnPolicy = new FloatingCandleColumnPolicy(List.of());
+        cachedScopeBoxes = List.of();
+        cachedScopeValid = false;
+        lastFullScopeScanMs = 0L;
     }
 
     public static TempSupportValidation validateTempSupportBlock(@Nullable Block block) {
@@ -87,24 +94,44 @@ public final class FloatingCandlePlanner {
     }
 
     public void refreshScope(ClientLevel clientLevel, Level schematicWorld, ClientPlatformAdapter platform) {
-        incompleteCandlesInScope.clear();
         if (!PrinterSettings.get().floatingCandlesEnabled() || clientLevel == null || schematicWorld == null) {
+            incompleteCandlesInScope.clear();
             columnPolicy = new FloatingCandleColumnPolicy(List.of());
+            cachedScopeBoxes = List.of();
+            cachedScopeValid = false;
             return;
         }
 
-        List<ScanBox> boxes = platform.getSchematicPlacementBoxes();
+        List<ScanBox> rawBoxes = platform.getSchematicPlacementBoxes();
         boolean clampToLayer = PrinterSettings.get().floatingCandleScanScope() == PrinterSettings.FloatingCandleScanScope.RENDER_LAYER;
+        List<ScanBox> effectiveBoxes = new ArrayList<>(rawBoxes.size());
+        for (ScanBox rawBox : rawBoxes) {
+            ScanBox box = clampToLayer ? platform.clampToRenderLayer(rawBox) : rawBox;
+            if (box != null) {
+                effectiveBoxes.add(box);
+            }
+        }
+
+        long now = System.currentTimeMillis();
+        if (cachedScopeValid
+                && effectiveBoxes.equals(cachedScopeBoxes)
+                && (now - lastFullScopeScanMs) < FULL_SCOPE_RESCAN_INTERVAL_MS) {
+            if (!incompleteCandlesInScope.isEmpty()) {
+                revalidateCachedCandles(clientLevel, schematicWorld);
+            }
+            return;
+        }
+
+        incompleteCandlesInScope.clear();
+        cachedScopeBoxes = List.copyOf(effectiveBoxes);
+        cachedScopeValid = true;
+        lastFullScopeScanMs = now;
 
         List<WireBlockPos> wireCandles = new ArrayList<>();
         BlockPos.MutableBlockPos mutable = new BlockPos.MutableBlockPos();
         int visited = 0;
 
-        for (ScanBox rawBox : boxes) {
-            ScanBox box = clampToLayer ? platform.clampToRenderLayer(rawBox) : rawBox;
-            if (box == null) {
-                continue;
-            }
+        for (ScanBox box : effectiveBoxes) {
             for (int y = box.maxY(); y >= box.minY(); y--) {
                 for (int x = box.minX(); x <= box.maxX(); x++) {
                     for (int z = box.minZ(); z <= box.maxZ(); z++) {
@@ -113,21 +140,7 @@ public final class FloatingCandlePlanner {
                             return;
                         }
                         mutable.set(x, y, z);
-                        BlockState schemState = schematicWorld.getBlockState(mutable);
-                        if (!(schemState.getBlock() instanceof CandleBlock)) {
-                            continue;
-                        }
-                        BlockState worldState = clientLevel.getBlockState(mutable);
-                        if (worldState.is(schemState.getBlock())
-                                && worldState.getValue(CandleBlock.CANDLES) >= schemState.getValue(CandleBlock.CANDLES)) {
-                            continue;
-                        }
-                        BlockPos belowPos = mutable.below();
-                        BlockState worldBelow = clientLevel.getBlockState(belowPos);
-                        BlockState schemBelow = schematicWorld.getBlockState(belowPos);
-                        boolean worldSupports = worldBelow.isFaceSturdy(clientLevel, belowPos, Direction.UP, SupportType.CENTER);
-                        boolean schemSupports = schemBelow.isFaceSturdy(schematicWorld, belowPos, Direction.UP, SupportType.CENTER);
-                        if (!worldSupports && !schemSupports) {
+                        if (isIncompleteFloatingCandle(clientLevel, schematicWorld, mutable)) {
                             BlockPos immutable = mutable.immutable();
                             incompleteCandlesInScope.add(immutable);
                             wireCandles.add(ClientWireConverter.toWireBlockPos(immutable));
@@ -137,6 +150,42 @@ public final class FloatingCandlePlanner {
             }
         }
         columnPolicy = new FloatingCandleColumnPolicy(wireCandles);
+    }
+
+    private void revalidateCachedCandles(ClientLevel clientLevel, Level schematicWorld) {
+        List<WireBlockPos> wireCandles = new ArrayList<>(incompleteCandlesInScope.size());
+        Iterator<BlockPos> it = incompleteCandlesInScope.iterator();
+        boolean changed = false;
+        while (it.hasNext()) {
+            BlockPos pos = it.next();
+            if (isIncompleteFloatingCandle(clientLevel, schematicWorld, pos)) {
+                wireCandles.add(ClientWireConverter.toWireBlockPos(pos));
+            } else {
+                it.remove();
+                changed = true;
+            }
+        }
+        if (changed) {
+            columnPolicy = new FloatingCandleColumnPolicy(wireCandles);
+        }
+    }
+
+    private static boolean isIncompleteFloatingCandle(ClientLevel clientLevel, Level schematicWorld, BlockPos pos) {
+        BlockState schemState = schematicWorld.getBlockState(pos);
+        if (!(schemState.getBlock() instanceof CandleBlock)) {
+            return false;
+        }
+        BlockState worldState = clientLevel.getBlockState(pos);
+        if (worldState.is(schemState.getBlock())
+                && worldState.getValue(CandleBlock.CANDLES) >= schemState.getValue(CandleBlock.CANDLES)) {
+            return false;
+        }
+        BlockPos belowPos = pos.below();
+        BlockState worldBelow = clientLevel.getBlockState(belowPos);
+        BlockState schemBelow = schematicWorld.getBlockState(belowPos);
+        boolean worldSupports = worldBelow.isFaceSturdy(clientLevel, belowPos, Direction.UP, SupportType.CENTER);
+        boolean schemSupports = schemBelow.isFaceSturdy(schematicWorld, belowPos, Direction.UP, SupportType.CENTER);
+        return !worldSupports && !schemSupports;
     }
 
     public boolean isBlockedForNormalPlacement(ClientLevel clientLevel, BlockPos pos, BlockState schematicState) {

@@ -8,6 +8,7 @@ import pwt.litematica.printer.common.wire.WireBlockPos;
 import pwt.litematica.printer.common.wire.WireHand;
 
 import java.util.List;
+import java.util.function.Consumer;
 
 /**
  * In-flight client request metadata used by Tail Replay and S2C reconciliation.
@@ -31,6 +32,8 @@ public sealed interface PendingAction permits
     boolean touchesOuterSlot(int outerSlot);
 
     boolean referencesPos(WireBlockPos pos);
+
+    void forEachPos(Consumer<WireBlockPos> consumer);
 
     void applyOptimistic(InventorySnapshot snapshot, boolean creativeMode);
 
@@ -59,6 +62,11 @@ public sealed interface PendingAction permits
         }
 
         @Override
+        public void forEachPos(Consumer<WireBlockPos> consumer) {
+            consumer.accept(pos);
+        }
+
+        @Override
         public void applyOptimistic(InventorySnapshot snapshot, boolean creativeMode) {
             snapshot.applyDecrement(targetOuterSlot(), expectedDelta, creativeMode);
         }
@@ -82,6 +90,13 @@ public sealed interface PendingAction permits
         }
 
         @Override
+        public void forEachPos(Consumer<WireBlockPos> consumer) {
+            for (WireBlockPos pos : positions) {
+                consumer.accept(pos);
+            }
+        }
+
+        @Override
         public void applyOptimistic(InventorySnapshot snapshot, boolean creativeMode) {
             snapshot.applyDecrement(hotbarSlot, totalExpectedDelta, creativeMode);
         }
@@ -101,6 +116,10 @@ public sealed interface PendingAction permits
         @Override
         public boolean referencesPos(WireBlockPos targetPos) {
             return false;
+        }
+
+        @Override
+        public void forEachPos(Consumer<WireBlockPos> consumer) {
         }
 
         @Override
@@ -135,6 +154,11 @@ public sealed interface PendingAction permits
         }
 
         @Override
+        public void forEachPos(Consumer<WireBlockPos> consumer) {
+            consumer.accept(pos);
+        }
+
+        @Override
         public void applyOptimistic(InventorySnapshot snapshot, boolean creativeMode) {
             snapshot.applySwap(sourceSlot, SlotRef.playerSlot(targetOuterSlot()));
             snapshot.applyDecrement(targetOuterSlot(), expectedDelta, creativeMode);
@@ -157,6 +181,13 @@ public sealed interface PendingAction permits
         @Override
         public boolean referencesPos(WireBlockPos targetPos) {
             return positions.contains(targetPos);
+        }
+
+        @Override
+        public void forEachPos(Consumer<WireBlockPos> consumer) {
+            for (WireBlockPos pos : positions) {
+                consumer.accept(pos);
+            }
         }
 
         @Override
@@ -194,6 +225,11 @@ public sealed interface PendingAction permits
         @Override
         public boolean referencesPos(WireBlockPos targetPos) {
             return pos.equals(targetPos);
+        }
+
+        @Override
+        public void forEachPos(Consumer<WireBlockPos> consumer) {
+            consumer.accept(pos);
         }
 
         @Override
@@ -236,6 +272,11 @@ public sealed interface PendingAction permits
         }
 
         @Override
+        public void forEachPos(Consumer<WireBlockPos> consumer) {
+            consumer.accept(pos);
+        }
+
+        @Override
         public void applyOptimistic(InventorySnapshot snapshot, boolean creativeMode) {
             if (expectsToolDamage) {
                 snapshot.applyDamageOne(hotbarSlot, creativeMode);
@@ -262,6 +303,10 @@ public sealed interface PendingAction permits
         }
 
         @Override
+        public void forEachPos(Consumer<WireBlockPos> consumer) {
+        }
+
+        @Override
         public void applyOptimistic(InventorySnapshot snapshot, boolean creativeMode) {
             snapshot.applyCreativePick(hotbarSlot, itemId, count, potionId);
         }
@@ -282,6 +327,10 @@ public sealed interface PendingAction permits
         @Override
         public boolean referencesPos(WireBlockPos targetPos) {
             return false;
+        }
+
+        @Override
+        public void forEachPos(Consumer<WireBlockPos> consumer) {
         }
 
         @Override
@@ -317,6 +366,13 @@ public sealed interface PendingAction permits
                 }
             }
             return false;
+        }
+
+        @Override
+        public void forEachPos(Consumer<WireBlockPos> consumer) {
+            for (PendingAction step : steps) {
+                step.forEachPos(consumer);
+            }
         }
 
         @Override

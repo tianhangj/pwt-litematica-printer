@@ -7,6 +7,7 @@ import net.minecraft.world.phys.Vec3;
 import pwt.litematica.printer.client.config.PrinterSettings;
 import pwt.litematica.printer.client.network.PrinterServerGuard;
 import pwt.litematica.printer.client.scheduler.ItemPredicates;
+import pwt.litematica.printer.client.scheduler.ScheduleMode;
 import pwt.litematica.printer.client.state.ClientPrinterStateEngine;
 import pwt.litematica.printer.client.state.ClientWireConverter;
 import pwt.litematica.printer.common.PrinterConstants;
@@ -15,14 +16,13 @@ import pwt.litematica.printer.common.wire.WireBlockPos;
 import pwt.litematica.printer.common.wire.WireBlockState;
 import pwt.litematica.printer.common.wire.WireItemStack;
 
+import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.HashMap;
-import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
-import java.util.Set;
 import java.util.function.Predicate;
 
 /**
@@ -116,13 +116,51 @@ public final class PlacementBatchPlanner {
                 if (budget <= 0) {
                     break;
                 }
-                boolean needsCreativePick = creative && !engine.isHotbarReadyFor(key.itemId(), filter, 1);
+                boolean hotbarReady = engine.isHotbarReadyFor(key.itemId(), filter, 1);
+                boolean needsCreativePick = creative && !hotbarReady;
                 if (needsCreativePick && budget < 2 && engine.maxInFlightRequests() >= 2) {
                     break;
                 }
-                int effectiveBudget = needsCreativePick ? Math.max(1, budget - 1) : budget;
+                boolean mayReserveReturnSwap = !creative
+                        && !hotbarReady
+                        && engine.scheduleMode() == ScheduleMode.RETURN_FIRST
+                        && budget >= 2;
+                int effectiveBudget = (needsCreativePick || mayReserveReturnSwap) ? Math.max(1, budget - 1) : budget;
                 int remaining = ordered.size() - index;
-                int count = Math.min(batchLimit, Math.min(remaining, effectiveBudget));
+                int maxEntries = Math.min(batchLimit, Math.min(remaining, effectiveBudget));
+
+                int count;
+                if (creative) {
+                    count = maxEntries;
+                } else {
+                    int available = engine.maxAvailableStackCountForMultiPlace(key.itemId(), filter);
+                    if (available <= 0) {
+                        // Let schedulePlace record missing-block telemetry if applicable.
+                        Candidate single = ordered.get(index);
+                        engine.schedulePlace(
+                                mc,
+                                ClientWireConverter.toWireBlockPos(single.pos()),
+                                single.itemId(),
+                                single.blockId(),
+                                single.targetState(),
+                                (byte) 0,
+                                single.expectedDelta(),
+                                filter
+                        );
+                        break;
+                    }
+                    int fitting = 0;
+                    int deltaSum = 0;
+                    while (fitting < maxEntries) {
+                        int d = Math.max(1, ordered.get(index + fitting).expectedDelta());
+                        if (deltaSum + d > available) {
+                            break;
+                        }
+                        deltaSum += d;
+                        fitting++;
+                    }
+                    count = Math.max(1, fitting);
+                }
 
                 if (count == 1) {
                     Candidate single = ordered.get(index);
@@ -149,7 +187,6 @@ public final class PlacementBatchPlanner {
                         totalDelta += c.expectedDelta();
                     }
                     if (!engine.scheduleMultiPlace(mc, key.itemId(), batchEntries, totalDelta, filter)) {
-                        // Fall back to single placement in case optimistic slot only has enough for a smaller prefix.
                         Candidate single = ordered.get(index);
                         if (!engine.schedulePlace(
                                 mc,
@@ -188,48 +225,49 @@ public final class PlacementBatchPlanner {
                         c.pos().getX() + 0.5, c.pos().getY() + 0.5, c.pos().getZ() + 0.5
                 )));
 
-        // Emit positions that already have at least one solid/existing neighbor before
-        // positions that only touch other candidates in the same batch.
+        // O(N) BFS topological ordering: seed positions that already touch an existing
+        // non-air world neighbor, then expand to adjacent candidates in the same batch.
         List<Candidate> ordered = new ArrayList<>(sorted.size());
-        Set<BlockPos> placed = new HashSet<>(sorted.size() * 2);
-        List<Candidate> deferred = new ArrayList<>();
+        ArrayDeque<BlockPos> queue = new ArrayDeque<>(sorted.size());
+        Map<BlockPos, Candidate> pending = new HashMap<>(sorted.size() * 2);
 
         for (Candidate c : sorted) {
-            if (hasWorldOrPlacedNeighbor(mc, c.pos(), placed)) {
+            if (hasWorldNeighbor(mc, c.pos())) {
                 ordered.add(c);
-                placed.add(c.pos());
+                queue.add(c.pos());
             } else {
-                deferred.add(c);
+                pending.put(c.pos(), c);
             }
         }
 
-        // Second pass over deferred entries after earlier batch items have been scheduled.
-        boolean progressed = true;
-        while (!deferred.isEmpty() && progressed) {
-            progressed = false;
-            List<Candidate> stillDeferred = new ArrayList<>();
-            for (Candidate c : deferred) {
-                if (hasWorldOrPlacedNeighbor(mc, c.pos(), placed)) {
-                    ordered.add(c);
-                    placed.add(c.pos());
-                    progressed = true;
-                } else {
-                    stillDeferred.add(c);
+        while (!queue.isEmpty() && !pending.isEmpty()) {
+            BlockPos placedPos = queue.poll();
+            for (Direction dir : Direction.values()) {
+                BlockPos neighbor = placedPos.relative(dir);
+                Candidate next = pending.remove(neighbor);
+                if (next != null) {
+                    ordered.add(next);
+                    queue.add(neighbor);
                 }
             }
-            deferred = stillDeferred;
         }
-        ordered.addAll(deferred);
+
+        if (!pending.isEmpty()) {
+            for (Candidate c : sorted) {
+                if (pending.containsKey(c.pos())) {
+                    ordered.add(c);
+                }
+            }
+        }
         return ordered;
     }
 
-    private static boolean hasWorldOrPlacedNeighbor(Minecraft mc, BlockPos pos, Set<BlockPos> batchPlaced) {
+    private static boolean hasWorldNeighbor(Minecraft mc, BlockPos pos) {
         if (mc.level == null) {
             return true;
         }
         for (Direction dir : Direction.values()) {
-            BlockPos neighbor = pos.relative(dir);
-            if (batchPlaced.contains(neighbor) || !mc.level.getBlockState(neighbor).isAir()) {
+            if (!mc.level.getBlockState(pos.relative(dir)).isAir()) {
                 return true;
             }
         }

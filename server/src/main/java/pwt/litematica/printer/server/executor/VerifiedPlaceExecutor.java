@@ -39,6 +39,7 @@ import net.minecraft.world.level.material.Fluids;
 import net.minecraft.world.phys.BlockHitResult;
 import net.minecraft.world.phys.Vec3;
 import net.minecraft.world.phys.shapes.CollisionContext;
+import org.jetbrains.annotations.Nullable;
 import pwt.litematica.printer.common.PrinterConstants;
 import pwt.litematica.printer.common.protocol.PlaceStatus;
 import pwt.litematica.printer.common.wire.PlaceEntry;
@@ -47,6 +48,7 @@ import pwt.litematica.printer.common.wire.WireBlockState;
 import pwt.litematica.printer.server.protocol.ServerWireConverter;
 import pwt.litematica.printer.server.security.ServerSecurityGuard;
 
+import java.util.Arrays;
 import java.util.List;
 import java.util.Optional;
 
@@ -80,7 +82,7 @@ public final class VerifiedPlaceExecutor {
                 return toPlaceStatus(playerCheck);
             }
         }
-        return executeEntry(server, player, securityGuard, hotbarSlot, itemId, blockId, wireState, wirePos, flags);
+        return executeEntry(server, player, securityGuard, hotbarSlot, itemId, null, blockId, wireState, wirePos, flags, true);
     }
 
     public static MultiPlaceResult executeBatch(
@@ -96,13 +98,20 @@ public final class VerifiedPlaceExecutor {
         if (!alreadyCheckedPlayerAndBudget) {
             ServerSecurityGuard.PreCheckResult playerCheck = securityGuard.checkPlayerAndBudget(player, entries.size(), false);
             if (playerCheck != ServerSecurityGuard.PreCheckResult.OK) {
-                byte code = toPlaceStatus(playerCheck).wireId();
-                for (int i = 0; i < reasons.length; i++) {
-                    reasons[i] = code;
-                }
+                Arrays.fill(reasons, toPlaceStatus(playerCheck).wireId());
                 return new MultiPlaceResult(0L, reasons);
             }
         }
+        if (!ServerWireConverter.isValidHotbarSlot(hotbarSlot)) {
+            Arrays.fill(reasons, PlaceStatus.ITEM_MISMATCH.wireId());
+            return new MultiPlaceResult(0L, reasons);
+        }
+        Optional<Item> itemOpt = ServerWireConverter.resolveItem(itemId);
+        if (itemOpt.isEmpty()) {
+            Arrays.fill(reasons, PlaceStatus.UNKNOWN_ITEM.wireId());
+            return new MultiPlaceResult(0L, reasons);
+        }
+        Item resolvedItem = itemOpt.get();
 
         long mask = 0L;
         for (int i = 0; i < entries.size(); i++) {
@@ -113,15 +122,21 @@ public final class VerifiedPlaceExecutor {
                     securityGuard,
                     hotbarSlot,
                     itemId,
+                    resolvedItem,
                     entry.targetState().blockId(),
                     entry.targetState(),
                     entry.pos(),
-                    (byte) 0
+                    (byte) 0,
+                    false
             );
             reasons[i] = status.wireId();
             if (status == PlaceStatus.SUCCESS) {
                 mask |= (1L << i);
             }
+        }
+        if (mask != 0L) {
+            player.getInventory().setChanged();
+            player.inventoryMenu.broadcastChanges();
         }
         return new MultiPlaceResult(mask, reasons);
     }
@@ -132,10 +147,12 @@ public final class VerifiedPlaceExecutor {
             ServerSecurityGuard securityGuard,
             byte hotbarSlot,
             String itemId,
+            @Nullable Item preResolvedItem,
             String blockId,
             WireBlockState wireState,
             WireBlockPos wirePos,
-            byte flags
+            byte flags,
+            boolean broadcastInventory
     ) {
         boolean useOffhand = (flags & PrinterConstants.PLACE_FLAG_USE_OFFHAND) != 0;
         if (!useOffhand && !ServerWireConverter.isValidHotbarSlot(hotbarSlot)) {
@@ -145,11 +162,14 @@ public final class VerifiedPlaceExecutor {
             return PlaceStatus.INVALID_STATE;
         }
 
-        Optional<Item> itemOpt = ServerWireConverter.resolveItem(itemId);
-        if (itemOpt.isEmpty()) {
-            return PlaceStatus.UNKNOWN_ITEM;
+        Item item = preResolvedItem;
+        if (item == null) {
+            Optional<Item> itemOpt = ServerWireConverter.resolveItem(itemId);
+            if (itemOpt.isEmpty()) {
+                return PlaceStatus.UNKNOWN_ITEM;
+            }
+            item = itemOpt.get();
         }
-        Item item = itemOpt.get();
 
         ServerWireConverter.BlockStateResolution stateRes = ServerWireConverter.resolveBlockState(wireState);
         if (stateRes instanceof ServerWireConverter.BlockStateResolution.UnknownBlock) {
@@ -283,8 +303,10 @@ public final class VerifiedPlaceExecutor {
                 }
             }
         }
-        inv.setChanged();
-        player.inventoryMenu.broadcastChanges();
+        if (broadcastInventory) {
+            inv.setChanged();
+            player.inventoryMenu.broadcastChanges();
+        }
         return PlaceStatus.SUCCESS;
     }
 
