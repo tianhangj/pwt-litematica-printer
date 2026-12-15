@@ -16,11 +16,14 @@ import pwt.litematica.printer.client.state.ClientPrinterStateEngine;
 import pwt.litematica.printer.client.state.ClientWireConverter;
 import pwt.litematica.printer.client.state.InventorySnapshot;
 import pwt.litematica.printer.client.state.MissingBlockTracker;
+import pwt.litematica.printer.common.logic.BedrockResourceReservation;
 import pwt.litematica.printer.common.logic.MissingItemTrackerCore;
 import pwt.litematica.printer.common.logic.ScanBox;
+import pwt.litematica.printer.common.wire.WireBlockPos;
 import pwt.litematica.printer.common.wire.WireItemStack;
 
 import java.util.ArrayList;
+import java.util.Comparator;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.Iterator;
@@ -30,9 +33,10 @@ import java.util.Set;
 
 /**
  * Survival Bedrock-breaking mode ({@code Bedrock}):
- * Keeps an instant-break piston pickaxe in {@code printerHotbarSlot} and places
- * pistons, redstone torches, and temporary slime blocks from offhand via {@code VerifiedPlace},
- * triggering headless piston retraction via {@code VerifiedInstantBreak} + {@code VerifiedPlace}.
+ * Keeps an instant-break piston pickaxe in {@code bedrockHotbarSlot}, places
+ * pistons, standing/wall redstone torches, and optional configurable temporary support blocks
+ * via offhand, and executes headless retraction atomically in a single server tick via
+ * {@code AtomicActionSequenceC2S}.
  */
 public final class BedrockModeHandler implements ModeHandler {
     private static final long WARN_COOLDOWN_MS = 3000L;
@@ -79,12 +83,13 @@ public final class BedrockModeHandler implements ModeHandler {
             return;
         }
 
+        byte bedrockSlot = engine.bedrockHotbarSlot();
         ToolEvaluator.ToolCandidate pickaxe = ToolEvaluator.findBestTool(
                 player,
                 level,
                 engine.optimisticSnapshot(),
                 Blocks.PISTON.defaultBlockState(),
-                engine.printerHotbarSlot(),
+                bedrockSlot,
                 platform::isPickaxe
         );
         if (pickaxe == null || !ToolEvaluator.isInstantBreakProgress(pickaxe.destroyProgress())) {
@@ -92,8 +97,9 @@ public final class BedrockModeHandler implements ModeHandler {
             return;
         }
 
-        // Advance active machines first.
+        // Advance active tasks in priority order (TRIGGER -> PREPARE -> CLEANUP -> WAIT -> BUILD).
         long now = System.currentTimeMillis();
+        activeTasks.sort(Comparator.comparingInt(BedrockBreakTask::schedulingPriority).reversed());
         Iterator<BedrockBreakTask> it = activeTasks.iterator();
         while (it.hasNext()) {
             BedrockBreakTask task = it.next();
@@ -112,9 +118,6 @@ public final class BedrockModeHandler implements ModeHandler {
             return;
         }
 
-        InventorySnapshot optimistic = engine.optimisticSnapshot();
-        int pistons = countItem(optimistic, "minecraft:piston");
-        int torches = countItem(optimistic, "minecraft:redstone_torch");
         ScanBox reachBox = TimeBudgetedAreaScanner.buildReachBox(player, settings.reachDistance());
         if (reachBox == null) {
             return;
@@ -129,14 +132,45 @@ public final class BedrockModeHandler implements ModeHandler {
         if (activeBoxes.isEmpty()) {
             return;
         }
-        if (pistons < 2 || torches < 1) {
-            if (settings.missingBlockRecordEnabled() && hasBedrockInReach(level, player, activeBoxes, settings, platform)) {
-                if (pistons < 2) {
+
+        BedrockLayoutPlanner.TempSupportSpec supportSpec = BedrockLayoutPlanner.validateTempSupportBlock(
+                player,
+                level,
+                settings.bedrockTempSupportBlockId(),
+                pickaxe.nativeStack()
+        );
+        if (!supportSpec.valid()) {
+            warnOnce(mc, platform, "破基岩临时支撑方块无效（" + supportSpec.invalidReason() + "），将仅使用自然支撑与墙面火把");
+        }
+
+        InventorySnapshot optimistic = engine.optimisticSnapshot();
+        int totalPistons = countItem(optimistic, "minecraft:piston");
+        int totalTorches = countItem(optimistic, "minecraft:redstone_torch");
+        int totalSupports = (supportSpec.valid() && supportSpec.itemId() != null)
+                ? countItem(optimistic, supportSpec.itemId())
+                : 0;
+
+        BedrockResourceReservation reservation = new BedrockResourceReservation(
+                totalPistons, totalTorches, totalSupports
+        );
+        for (BedrockBreakTask task : activeTasks) {
+            reservation.deductInFlight(
+                    task.remainingPistonsNeeded(level),
+                    task.remainingTorchesNeeded(level),
+                    task.remainingSupportsNeeded(level)
+            );
+        }
+
+        if (!reservation.canReserveNewTask(false)) {
+            if (activeTasks.isEmpty()
+                    && settings.missingBlockRecordEnabled()
+                    && hasBedrockInReach(level, player, activeBoxes, settings, platform)) {
+                if (totalPistons < 2) {
                     MissingBlockTracker.get().recordMissingFromOptimistic(
                             "minecraft:piston", MissingItemTrackerCore.RequirementKind.ANY, optimistic
                     );
                 }
-                if (torches < 1) {
+                if (totalTorches < 1) {
                     MissingBlockTracker.get().recordMissingFromOptimistic(
                             "minecraft:redstone_torch", MissingItemTrackerCore.RequirementKind.ANY, optimistic
                     );
@@ -144,20 +178,30 @@ public final class BedrockModeHandler implements ModeHandler {
             }
             return;
         }
-        boolean hasSlime = countItem(optimistic, "minecraft:slime_block") >= 1;
 
-        Set<BlockPos> occupiedFootprints = new HashSet<>();
-        for (BedrockBreakTask task : activeTasks) {
-            occupiedFootprints.addAll(task.footprint());
-        }
+        Set<WireBlockPos> activeFootprints = new HashSet<>();
+        Set<WireBlockPos> activePowerZones = new HashSet<>();
+        Set<WireBlockPos> activeSensitiveZones = new HashSet<>();
         Set<BlockPos> activeTargets = new HashSet<>();
         for (BedrockBreakTask task : activeTasks) {
+            activeFootprints.addAll(task.footprint());
+            activePowerZones.addAll(task.powerZone());
+            activeSensitiveZones.addAll(task.pistonSensitiveZone());
             activeTargets.add(task.bedrockPos());
         }
 
-        scanner.scan(activeBoxes, settings.scanTimeBudgetMs(), TimeBudgetedAreaScanner.ScanOrder.TOP_DOWN, pos -> {
-            if (activeTasks.size() >= maxConcurrent || !engine.canScheduleNewRequests()) {
+        TimeBudgetedAreaScanner.ScanOrder scanOrder = chooseScanOrder(player, activeBoxes, settings.bedrockAllowDownward());
+        boolean protectVoidFloor = settings.bedrockProtectVoidFloor();
+        int minWorldY = level.getMinY();
+
+        scanner.scan(activeBoxes, settings.scanTimeBudgetMs(), scanOrder, pos -> {
+            if (activeTasks.size() >= maxConcurrent
+                    || !engine.canScheduleNewRequests()
+                    || !reservation.canReserveNewTask(false)) {
                 return false;
+            }
+            if (protectVoidFloor && pos.getY() <= minWorldY) {
+                return true;
             }
             if (settings.respectRenderLayer() && !platform.isPositionWithinRenderLayer(pos)) {
                 return true;
@@ -179,22 +223,50 @@ public final class BedrockModeHandler implements ModeHandler {
                 return true;
             }
 
-            BedrockBreakTask planned = BedrockBreakTask.tryPlan(
+            BedrockLayoutPlanner.BedrockLayout layout = BedrockLayoutPlanner.planBestLayout(
+                    player,
                     level,
                     pos,
                     reachBox,
                     settings.bedrockAllowHorizontal(),
-                    hasSlime,
-                    occupiedFootprints
+                    settings.bedrockAllowDownward(),
+                    supportSpec,
+                    reservation.hasSupportAvailable(),
+                    activeFootprints,
+                    activePowerZones,
+                    activeSensitiveZones
             );
-            if (planned != null) {
-                activeTasks.add(planned);
-                activeTargets.add(planned.bedrockPos());
-                occupiedFootprints.addAll(planned.footprint());
-                planned.tick(mc, level, engine, pickaxe);
+            if (layout != null && reservation.tryReserveNewTask(layout.needsSupport())) {
+                BedrockBreakTask task = new BedrockBreakTask(layout);
+                activeTasks.add(task);
+                activeTargets.add(task.bedrockPos());
+                activeFootprints.addAll(task.footprint());
+                activePowerZones.addAll(task.powerZone());
+                activeSensitiveZones.addAll(task.pistonSensitiveZone());
+                task.tick(mc, level, engine, pickaxe);
             }
             return true;
         });
+    }
+
+    private static TimeBudgetedAreaScanner.ScanOrder chooseScanOrder(
+            LocalPlayer player,
+            List<ScanBox> boxes,
+            boolean allowDownward
+    ) {
+        if (!allowDownward || boxes.isEmpty()) {
+            return TimeBudgetedAreaScanner.ScanOrder.TOP_DOWN;
+        }
+        int minY = Integer.MAX_VALUE;
+        int maxY = Integer.MIN_VALUE;
+        for (ScanBox box : boxes) {
+            minY = Math.min(minY, box.minY());
+            maxY = Math.max(maxY, box.maxY());
+        }
+        double midY = (minY + maxY) * 0.5;
+        return player.getEyeY() < midY
+                ? TimeBudgetedAreaScanner.ScanOrder.BOTTOM_UP
+                : TimeBudgetedAreaScanner.ScanOrder.TOP_DOWN;
     }
 
     private void warnOnce(Minecraft mc, ClientPlatformAdapter platform, String message) {
@@ -214,9 +286,14 @@ public final class BedrockModeHandler implements ModeHandler {
             ClientPlatformAdapter platform
     ) {
         boolean checkLayer = settings.respectRenderLayer();
+        boolean protectVoidFloor = settings.bedrockProtectVoidFloor();
+        int minWorldY = level.getMinY();
         BlockPos.MutableBlockPos mutable = new BlockPos.MutableBlockPos();
         for (ScanBox box : activeBoxes) {
             for (int y = box.maxY(); y >= box.minY(); y--) {
+                if (protectVoidFloor && y <= minWorldY) {
+                    continue;
+                }
                 for (int x = box.minX(); x <= box.maxX(); x++) {
                     for (int z = box.minZ(); z <= box.maxZ(); z++) {
                         mutable.set(x, y, z);

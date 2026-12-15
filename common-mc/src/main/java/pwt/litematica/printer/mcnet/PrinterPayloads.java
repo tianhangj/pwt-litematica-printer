@@ -6,6 +6,8 @@ import net.minecraft.network.codec.StreamCodec;
 import net.minecraft.network.protocol.common.custom.CustomPacketPayload;
 import net.minecraft.resources.Identifier;
 import pwt.litematica.printer.common.PrinterConstants;
+import pwt.litematica.printer.common.protocol.AtomicActionSequenceC2S;
+import pwt.litematica.printer.common.protocol.AtomicActionSequenceS2C;
 import pwt.litematica.printer.common.protocol.CreativePickItemC2S;
 import pwt.litematica.printer.common.protocol.CreativePickItemS2C;
 import pwt.litematica.printer.common.protocol.GivePlayerHeadC2S;
@@ -81,6 +83,7 @@ public final class PrinterPayloads {
         c2s.register(GivePlayerHeadC2SPayload.TYPE, GivePlayerHeadC2SPayload.CODEC);
         c2s.register(CreativePickItemC2SPayload.TYPE, CreativePickItemC2SPayload.CODEC);
         c2s.register(MergeItemC2SPayload.TYPE, MergeItemC2SPayload.CODEC);
+        c2s.register(AtomicActionSequenceC2SPayload.TYPE, AtomicActionSequenceC2SPayload.CODEC);
 
         PayloadTypeRegistry<RegistryFriendlyByteBuf> s2c = PayloadTypeRegistry.clientboundPlay();
         s2c.register(ProtocolHelloS2CPayload.TYPE, ProtocolHelloS2CPayload.CODEC);
@@ -95,6 +98,7 @@ public final class PrinterPayloads {
         s2c.register(GivePlayerHeadS2CPayload.TYPE, GivePlayerHeadS2CPayload.CODEC);
         s2c.register(CreativePickItemS2CPayload.TYPE, CreativePickItemS2CPayload.CODEC);
         s2c.register(MergeItemS2CPayload.TYPE, MergeItemS2CPayload.CODEC);
+        s2c.register(AtomicActionSequenceS2CPayload.TYPE, AtomicActionSequenceS2CPayload.CODEC);
     }
 
     public record ProtocolHelloS2CPayload(ProtocolHelloS2C data) implements CustomPacketPayload {
@@ -377,6 +381,36 @@ public final class PrinterPayloads {
         public static final Type<MergeItemS2CPayload> TYPE = new Type<>(channelId(PrinterConstants.CHANNEL_MERGE_ITEM_S2C));
         public static final StreamCodec<RegistryFriendlyByteBuf, MergeItemS2CPayload> CODEC = codec(
                 MergeItemS2CPayload::data, MergeItemS2CPayload::new, MergeItemS2C::encode, MergeItemS2C::decode
+        );
+
+        @Override
+        public Type<? extends CustomPacketPayload> type() {
+            return TYPE;
+        }
+    }
+
+    public record AtomicActionSequenceC2SPayload(AtomicActionSequenceC2S data) implements CustomPacketPayload {
+        public static final Type<AtomicActionSequenceC2SPayload> TYPE = new Type<>(channelId(PrinterConstants.CHANNEL_ATOMIC_ACTION_SEQUENCE_C2S));
+        public static final StreamCodec<RegistryFriendlyByteBuf, AtomicActionSequenceC2SPayload> CODEC = codec(
+                AtomicActionSequenceC2SPayload::data,
+                AtomicActionSequenceC2SPayload::new,
+                AtomicActionSequenceC2S::encode,
+                AtomicActionSequenceC2S::decode
+        );
+
+        @Override
+        public Type<? extends CustomPacketPayload> type() {
+            return TYPE;
+        }
+    }
+
+    public record AtomicActionSequenceS2CPayload(AtomicActionSequenceS2C data) implements CustomPacketPayload {
+        public static final Type<AtomicActionSequenceS2CPayload> TYPE = new Type<>(channelId(PrinterConstants.CHANNEL_ATOMIC_ACTION_SEQUENCE_S2C));
+        public static final StreamCodec<RegistryFriendlyByteBuf, AtomicActionSequenceS2CPayload> CODEC = codec(
+                AtomicActionSequenceS2CPayload::data,
+                AtomicActionSequenceS2CPayload::new,
+                AtomicActionSequenceS2C::encode,
+                AtomicActionSequenceS2C::decode
         );
 
         @Override

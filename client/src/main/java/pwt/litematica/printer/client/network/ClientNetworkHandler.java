@@ -132,5 +132,10 @@ public final class ClientNetworkHandler {
             Minecraft mc = context.client();
             mc.execute(() -> ClientResponseDispatcher.onMergeItem(mc, payload.data()));
         });
+
+        ClientPlayNetworking.registerGlobalReceiver(PrinterPayloads.AtomicActionSequenceS2CPayload.TYPE, (payload, context) -> {
+            Minecraft mc = context.client();
+            mc.execute(() -> ClientResponseDispatcher.onAtomicActionSequence(mc, payload.data()));
+        });
     }
 }

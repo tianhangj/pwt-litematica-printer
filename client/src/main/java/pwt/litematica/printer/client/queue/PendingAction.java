@@ -21,7 +21,8 @@ public sealed interface PendingAction permits
         PendingAction.PendingInteract,
         PendingAction.PendingInstantBreak,
         PendingAction.PendingCreativePick,
-        PendingAction.PendingMerge {
+        PendingAction.PendingMerge,
+        PendingAction.PendingAtomicSequence {
 
     int requestId();
 
@@ -286,6 +287,43 @@ public sealed interface PendingAction permits
         @Override
         public void applyOptimistic(InventorySnapshot snapshot, boolean creativeMode) {
             snapshot.applyMerge(slotA, slotB, maxStackSize);
+        }
+    }
+
+    record PendingAtomicSequence(
+            int requestId,
+            long sentAtMs,
+            List<PendingAction> steps
+    ) implements PendingAction {
+        public PendingAtomicSequence {
+            steps = List.copyOf(steps);
+        }
+
+        @Override
+        public boolean touchesOuterSlot(int outerSlot) {
+            for (PendingAction step : steps) {
+                if (step.touchesOuterSlot(outerSlot)) {
+                    return true;
+                }
+            }
+            return false;
+        }
+
+        @Override
+        public boolean referencesPos(WireBlockPos targetPos) {
+            for (PendingAction step : steps) {
+                if (step.referencesPos(targetPos)) {
+                    return true;
+                }
+            }
+            return false;
+        }
+
+        @Override
+        public void applyOptimistic(InventorySnapshot snapshot, boolean creativeMode) {
+            for (PendingAction step : steps) {
+                step.applyOptimistic(snapshot, creativeMode);
+            }
         }
     }
 }

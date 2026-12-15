@@ -17,7 +17,10 @@ class PrinterConstantsTest {
                 PrinterConstants.MAX_BATCH_SIZE
         );
 
-        assertEquals(7, info.protocolVersion());
+        assertEquals(8, info.protocolVersion());
+        assertEquals(4, PrinterConstants.MAX_ATOMIC_SEQUENCE_SIZE);
+        assertEquals("atomic_action_sequence_c2s", PrinterConstants.CHANNEL_ATOMIC_ACTION_SEQUENCE_C2S);
+        assertEquals("atomic_action_sequence_s2c", PrinterConstants.CHANNEL_ATOMIC_ACTION_SEQUENCE_S2C);
         assertEquals(0.7F, PrinterConstants.INSTANT_BREAK_DESTROY_PROGRESS_THRESHOLD);
         assertEquals(32, PrinterConstants.IDLE_MERGE_STACK_THRESHOLD);
         assertEquals("merge_item_c2s", PrinterConstants.CHANNEL_MERGE_ITEM_C2S);

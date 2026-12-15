@@ -106,6 +106,7 @@ public final class PrinterConfigs implements IConfigHandler {
     );
     public static final ConfigInteger PRINTER_HOTBAR_SLOT = integer("printerHotbarSlot", 1, 1, 9, "printer_hotbar_slot");
     public static final ConfigInteger MINE_HOTBAR_SLOT = integer("mineHotbarSlot", 1, 1, 9, "mine_hotbar_slot");
+    public static final ConfigInteger BEDROCK_HOTBAR_SLOT = integer("bedrockHotbarSlot", 1, 1, 9, "bedrock_hotbar_slot");
     public static final ConfigOptionList SCHEDULE_MODE = optionList("scheduleMode", PrinterOptionEntries.ScheduleModeEntry.SWAP, "schedule_mode");
     public static final ConfigBoolean ENABLE_ITEM_SLOT_CACHE = bool("enableItemSlotCache", true, "enable_item_slot_cache");
     public static final ConfigBoolean RETURN_HELD_ITEM_ON_DISABLE = bool("returnHeldItemOnDisable", false, "return_held_item_on_disable");
@@ -116,6 +117,7 @@ public final class PrinterConfigs implements IConfigHandler {
             MAX_IN_FLIGHT_REQUESTS,
             PRINTER_HOTBAR_SLOT,
             MINE_HOTBAR_SLOT,
+            BEDROCK_HOTBAR_SLOT,
             SCHEDULE_MODE,
             ENABLE_ITEM_SLOT_CACHE,
             RETURN_HELD_ITEM_ON_DISABLE,
@@ -209,6 +211,9 @@ public final class PrinterConfigs implements IConfigHandler {
     public static final ConfigInteger BEDROCK_MAX_CONCURRENT_TARGETS = integer("bedrockMaxConcurrentTargets", 4, 1, 16, "bedrock_max_concurrent_targets");
     public static final ConfigBoolean BEDROCK_USE_SELECTION = bool("bedrockUseSelection", true, "bedrock_use_selection");
     public static final ConfigBoolean BEDROCK_ALLOW_HORIZONTAL = bool("bedrockAllowHorizontal", true, "bedrock_allow_horizontal");
+    public static final ConfigBoolean BEDROCK_ALLOW_DOWNWARD = bool("bedrockAllowDownward", true, "bedrock_allow_downward");
+    public static final ConfigBoolean BEDROCK_PROTECT_VOID_FLOOR = bool("bedrockProtectVoidFloor", true, "bedrock_protect_void_floor");
+    public static final ConfigString BEDROCK_TEMP_SUPPORT_BLOCK = str("bedrockTempSupportBlock", "minecraft:slime_block", "bedrock_temp_support_block");
 
     public static final ImmutableList<IConfigBase> MODE_OPTIONS = ImmutableList.of(
             FLUID_INCLUDE_FLOWING,
@@ -224,7 +229,10 @@ public final class PrinterConfigs implements IConfigHandler {
             MINE_USE_SELECTION,
             BEDROCK_MAX_CONCURRENT_TARGETS,
             BEDROCK_USE_SELECTION,
-            BEDROCK_ALLOW_HORIZONTAL
+            BEDROCK_ALLOW_HORIZONTAL,
+            BEDROCK_ALLOW_DOWNWARD,
+            BEDROCK_PROTECT_VOID_FLOOR,
+            BEDROCK_TEMP_SUPPORT_BLOCK
     );
 
     // ==================== HUD ====================
@@ -544,6 +552,7 @@ public final class PrinterConfigs implements IConfigHandler {
         engine.setMaxInFlightRequests(MAX_IN_FLIGHT_REQUESTS.getIntegerValue());
         engine.setPrinterHotbarSlot(PRINTER_HOTBAR_SLOT.getIntegerValue() - 1);
         engine.setMineHotbarSlot(MINE_HOTBAR_SLOT.getIntegerValue() - 1);
+        engine.setBedrockHotbarSlot(BEDROCK_HOTBAR_SLOT.getIntegerValue() - 1);
         engine.setScheduleMode(((PrinterOptionEntries.ScheduleModeEntry) SCHEDULE_MODE.getOptionListValue()).toScheduleMode());
         engine.setCacheEnabled(ENABLE_ITEM_SLOT_CACHE.getBooleanValue());
         engine.setReturnHeldItemOnDisable(RETURN_HELD_ITEM_ON_DISABLE.getBooleanValue());
@@ -596,6 +605,9 @@ public final class PrinterConfigs implements IConfigHandler {
         settings.setBedrockMaxConcurrentTargets(BEDROCK_MAX_CONCURRENT_TARGETS.getIntegerValue());
         settings.setBedrockUseSelection(BEDROCK_USE_SELECTION.getBooleanValue());
         settings.setBedrockAllowHorizontal(BEDROCK_ALLOW_HORIZONTAL.getBooleanValue());
+        settings.setBedrockAllowDownward(BEDROCK_ALLOW_DOWNWARD.getBooleanValue());
+        settings.setBedrockProtectVoidFloor(BEDROCK_PROTECT_VOID_FLOOR.getBooleanValue());
+        settings.setBedrockTempSupportBlockId(BEDROCK_TEMP_SUPPORT_BLOCK.getStringValue());
 
         // HUD
         settings.setHudDisplayMode(((PrinterOptionEntries.HudDisplayModeEntry) HUD_DISPLAY_MODE.getOptionListValue()).toHudDisplayMode());

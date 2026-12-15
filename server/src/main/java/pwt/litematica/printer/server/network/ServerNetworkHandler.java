@@ -14,6 +14,7 @@ import net.minecraft.world.level.block.state.BlockState;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import pwt.litematica.printer.common.PrinterConstants;
+import pwt.litematica.printer.common.protocol.AtomicActionSequenceS2C;
 import pwt.litematica.printer.common.protocol.BreakStatus;
 import pwt.litematica.printer.common.protocol.CreativePickItemS2C;
 import pwt.litematica.printer.common.protocol.CreativePickItemStatus;
@@ -39,6 +40,7 @@ import pwt.litematica.printer.common.wire.WireHand;
 import pwt.litematica.printer.common.wire.WireItemStack;
 import pwt.litematica.printer.mcnet.PrinterPayloads;
 import pwt.litematica.printer.server.command.PlayerHeadCommand;
+import pwt.litematica.printer.server.executor.AtomicActionSequenceExecutor;
 import pwt.litematica.printer.server.executor.CreativePickItemExecutor;
 import pwt.litematica.printer.server.executor.GivePlayerHeadExecutor;
 import pwt.litematica.printer.server.executor.SlotMergeExecutor;
@@ -361,6 +363,18 @@ public final class ServerNetworkHandler {
                     ServerPlayNetworking.send(player, new PrinterPayloads.MergeItemS2CPayload(
                             new MergeItemS2C(req.requestId(), status, afterA, afterB)
                     ));
+                }
+            });
+        });
+
+        ServerPlayNetworking.registerGlobalReceiver(PrinterPayloads.AtomicActionSequenceC2SPayload.TYPE, (payload, context) -> {
+            var req = payload.data();
+            ServerPlayer player = context.player();
+            MinecraftServer server = context.server();
+            server.execute(() -> {
+                AtomicActionSequenceS2C resp = AtomicActionSequenceExecutor.execute(server, player, SECURITY_GUARD, req);
+                if (!player.isRemoved() && player.connection != null) {
+                    ServerPlayNetworking.send(player, new PrinterPayloads.AtomicActionSequenceS2CPayload(resp));
                 }
             });
         });

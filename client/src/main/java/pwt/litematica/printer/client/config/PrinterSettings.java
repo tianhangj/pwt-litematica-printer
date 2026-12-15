@@ -111,6 +111,9 @@ public final class PrinterSettings {
     private volatile int bedrockMaxConcurrentTargets = 4;
     private volatile boolean bedrockUseSelection = true;
     private volatile boolean bedrockAllowHorizontal = true;
+    private volatile boolean bedrockAllowDownward = true;
+    private volatile boolean bedrockProtectVoidFloor = true;
+    private volatile String bedrockTempSupportBlockId = "minecraft:slime_block";
 
     // HUD
     private volatile HudDisplayMode hudDisplayMode = HudDisplayMode.RUNNING_ONLY;
@@ -560,6 +563,32 @@ public final class PrinterSettings {
 
     public void setBedrockAllowHorizontal(boolean bedrockAllowHorizontal) {
         this.bedrockAllowHorizontal = bedrockAllowHorizontal;
+    }
+
+    public boolean bedrockAllowDownward() {
+        return bedrockAllowDownward;
+    }
+
+    public void setBedrockAllowDownward(boolean bedrockAllowDownward) {
+        this.bedrockAllowDownward = bedrockAllowDownward;
+    }
+
+    public boolean bedrockProtectVoidFloor() {
+        return bedrockProtectVoidFloor;
+    }
+
+    public void setBedrockProtectVoidFloor(boolean bedrockProtectVoidFloor) {
+        this.bedrockProtectVoidFloor = bedrockProtectVoidFloor;
+    }
+
+    public String bedrockTempSupportBlockId() {
+        return bedrockTempSupportBlockId;
+    }
+
+    public void setBedrockTempSupportBlockId(String bedrockTempSupportBlockId) {
+        this.bedrockTempSupportBlockId = (bedrockTempSupportBlockId == null || bedrockTempSupportBlockId.isBlank())
+                ? "minecraft:slime_block"
+                : bedrockTempSupportBlockId.trim();
     }
 
     public HudDisplayMode hudDisplayMode() {

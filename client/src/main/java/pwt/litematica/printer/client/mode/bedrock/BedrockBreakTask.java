@@ -3,193 +3,121 @@ package pwt.litematica.printer.client.mode.bedrock;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.multiplayer.ClientLevel;
 import net.minecraft.core.BlockPos;
-import net.minecraft.core.Direction;
 import net.minecraft.world.level.block.Blocks;
-import net.minecraft.world.level.block.SupportType;
 import net.minecraft.world.level.block.piston.PistonBaseBlock;
 import net.minecraft.world.level.block.state.BlockState;
-import org.jetbrains.annotations.Nullable;
 import pwt.litematica.printer.client.mode.ToolEvaluator;
+import pwt.litematica.printer.client.queue.PendingAction;
 import pwt.litematica.printer.client.scheduler.ItemPredicates;
 import pwt.litematica.printer.client.state.ClientPrinterStateEngine;
 import pwt.litematica.printer.client.state.ClientWireConverter;
 import pwt.litematica.printer.client.state.InventorySnapshot;
-import pwt.litematica.printer.common.logic.ScanBox;
+import pwt.litematica.printer.common.PrinterConstants;
+import pwt.litematica.printer.common.protocol.AtomicActionOp;
+import pwt.litematica.printer.common.protocol.VerifiedInstantBreakC2S;
+import pwt.litematica.printer.common.protocol.VerifiedPlaceC2S;
 import pwt.litematica.printer.common.wire.WireBlockPos;
 import pwt.litematica.printer.common.wire.WireBlockState;
 import pwt.litematica.printer.common.wire.WireDirection;
 import pwt.litematica.printer.common.wire.WireItemStack;
 
-import java.util.HashSet;
+import java.util.ArrayList;
+import java.util.List;
 import java.util.Set;
 
 /**
- * Per-target headless-piston state machine for Bedrock removal using
- * offhand piston/torch/slime placement ({@code VerifiedPlace} with {@code PLACE_FLAG_USE_OFFHAND})
- * and main-hand instant pickaxe breaking ({@code VerifiedInstantBreak}).
+ * Per-target headless-piston finite state machine for Bedrock removal.
+ * Uses {@code bedrockHotbarSlot} for the instant-break pickaxe, offhand placement
+ * (without optimistic world pollution), pre-trigger offhand piston staging,
+ * single-tick {@code AtomicActionSequenceC2S} triggering, and mandatory cleanup on all exit paths.
  */
 public final class BedrockBreakTask {
     public enum Stage {
         BUILD_EXTENDED,
         WAIT_EXTENDED,
+        PREPARE_TRIGGER,
         TRIGGER_HEADLESS,
-        WAIT_CLEANUP,
+        WAIT_RETRACTION,
+        CLEANUP,
         DONE,
         FAILED
     }
 
-    private static final Direction[] HORIZONTAL = {
-            Direction.NORTH, Direction.SOUTH, Direction.EAST, Direction.WEST
-    };
+    private static final int BUILD_TIMEOUT_TICKS = 24;
+    private static final int WAIT_EXTENDED_TIMEOUT_TICKS = 16;
+    private static final int PREPARE_TIMEOUT_TICKS = 16;
+    private static final int TRIGGER_TIMEOUT_TICKS = 16;
+    private static final int MIN_RETRACTION_WAIT_TICKS = 3;
+    private static final int MAX_RETRACTION_WAIT_TICKS = 18;
+    private static final int CLEANUP_TIMEOUT_TICKS = 28;
 
-    private final BlockPos bedrockPos;
-    private final BlockPos pistonPos;
-    private final BlockPos headPos;
-    private final BlockPos torchPos;
-    private final @Nullable BlockPos slimePos;
-    private final Direction initialFacing;
-    private final Direction reversedFacing;
-    private final Set<BlockPos> footprint;
-
+    private final BedrockLayoutPlanner.BedrockLayout layout;
     private Stage stage = Stage.BUILD_EXTENDED;
     private int ticksInStage;
+    private boolean failedBeforeCleanup;
 
-    private BedrockBreakTask(
-            BlockPos bedrockPos,
-            BlockPos pistonPos,
-            BlockPos headPos,
-            BlockPos torchPos,
-            @Nullable BlockPos slimePos,
-            Direction initialFacing,
-            Direction reversedFacing
-    ) {
-        this.bedrockPos = bedrockPos.immutable();
-        this.pistonPos = pistonPos.immutable();
-        this.headPos = headPos.immutable();
-        this.torchPos = torchPos.immutable();
-        this.slimePos = slimePos == null ? null : slimePos.immutable();
-        this.initialFacing = initialFacing;
-        this.reversedFacing = reversedFacing;
-        this.footprint = new HashSet<>();
-        this.footprint.add(this.bedrockPos);
-        this.footprint.add(this.pistonPos);
-        this.footprint.add(this.headPos);
-        this.footprint.add(this.torchPos);
-        if (this.slimePos != null) {
-            this.footprint.add(this.slimePos);
-        }
+    public BedrockBreakTask(BedrockLayoutPlanner.BedrockLayout layout) {
+        this.layout = layout;
+    }
+
+    public BedrockLayoutPlanner.BedrockLayout layout() {
+        return layout;
     }
 
     public BlockPos bedrockPos() {
-        return bedrockPos;
+        return layout.bedrockPos();
     }
 
     public Stage stage() {
         return stage;
     }
 
-    public Set<BlockPos> footprint() {
-        return footprint;
+    public Set<WireBlockPos> footprint() {
+        return layout.footprint();
     }
 
-    public boolean overlaps(Set<BlockPos> occupiedFootprints) {
-        for (BlockPos pos : footprint) {
-            if (occupiedFootprints.contains(pos)) {
-                return true;
-            }
-        }
-        return false;
+    public Set<WireBlockPos> powerZone() {
+        return layout.powerZone();
     }
 
-    public static @Nullable BedrockBreakTask tryPlan(
-            ClientLevel level,
-            BlockPos bedrockPos,
-            ScanBox reachBox,
-            boolean allowHorizontal,
-            boolean hasSlimeBlocks,
-            Set<BlockPos> occupiedFootprints
-    ) {
-        BedrockBreakTask vertical = tryBuildLayout(
-                level, bedrockPos, Direction.UP, Direction.DOWN, reachBox, hasSlimeBlocks, occupiedFootprints
-        );
-        if (vertical != null) {
-            return vertical;
-        }
-        if (!allowHorizontal) {
-            return null;
-        }
-        for (Direction dir : HORIZONTAL) {
-            BedrockBreakTask horizontal = tryBuildLayout(
-                    level, bedrockPos, dir, dir.getOpposite(), reachBox, hasSlimeBlocks, occupiedFootprints
-            );
-            if (horizontal != null) {
-                return horizontal;
-            }
-        }
-        return null;
+    public Set<WireBlockPos> pistonSensitiveZone() {
+        return layout.pistonSensitiveZone();
     }
 
-    private static @Nullable BedrockBreakTask tryBuildLayout(
-            ClientLevel level,
-            BlockPos bedrockPos,
-            Direction initialFacing,
-            Direction reversedFacing,
-            ScanBox reachBox,
-            boolean hasSlimeBlocks,
-            Set<BlockPos> occupiedFootprints
-    ) {
-        BlockPos pistonPos = bedrockPos.relative(initialFacing);
-        BlockPos headPos = pistonPos.relative(initialFacing);
-        if (!isReplaceableAndInReach(level, pistonPos, reachBox)
-                || !isReplaceableAndInReach(level, headPos, reachBox)) {
-            return null;
-        }
-
-        // Prefer natural torch support first, then temporary slime block support.
-        for (boolean allowSlime : new boolean[]{false, true}) {
-            if (allowSlime && !hasSlimeBlocks) {
-                continue;
-            }
-            for (Direction side : HORIZONTAL) {
-                BlockPos torchPos = pistonPos.relative(side);
-                if (torchPos.equals(bedrockPos) || torchPos.equals(headPos)
-                        || !isReplaceableAndInReach(level, torchPos, reachBox)) {
-                    continue;
-                }
-                BlockPos belowTorch = torchPos.below();
-                boolean naturalSupport = level.getBlockState(belowTorch).isFaceSturdy(level, belowTorch, Direction.UP, SupportType.CENTER);
-                if (!allowSlime) {
-                    if (naturalSupport) {
-                        BedrockBreakTask candidate = new BedrockBreakTask(
-                                bedrockPos, pistonPos, headPos, torchPos, null, initialFacing, reversedFacing
-                        );
-                        if (!candidate.overlaps(occupiedFootprints)) {
-                            return candidate;
-                        }
-                    }
-                } else if (!naturalSupport
-                        && !belowTorch.equals(bedrockPos)
-                        && !belowTorch.equals(pistonPos)
-                        && !belowTorch.equals(headPos)
-                        && isReplaceableAndInReach(level, belowTorch, reachBox)) {
-                    BedrockBreakTask candidate = new BedrockBreakTask(
-                            bedrockPos, pistonPos, headPos, torchPos, belowTorch, initialFacing, reversedFacing
-                    );
-                    if (!candidate.overlaps(occupiedFootprints)) {
-                        return candidate;
-                    }
-                }
-            }
-        }
-        return null;
+    /**
+     * Higher priority tasks (triggering/cleaning up) advance before new builds.
+     */
+    public int schedulingPriority() {
+        return switch (stage) {
+            case TRIGGER_HEADLESS -> 5;
+            case PREPARE_TRIGGER -> 4;
+            case CLEANUP -> 3;
+            case WAIT_RETRACTION, WAIT_EXTENDED -> 2;
+            case BUILD_EXTENDED -> 1;
+            case DONE, FAILED -> 0;
+        };
     }
 
-    private static boolean isReplaceableAndInReach(ClientLevel level, BlockPos pos, ScanBox reachBox) {
-        if (!level.isInWorldBounds(pos) || !reachBox.contains(pos.getX(), pos.getY(), pos.getZ())) {
-            return false;
+    public int remainingPistonsNeeded(ClientLevel level) {
+        return switch (stage) {
+            case BUILD_EXTENDED -> level.getBlockState(layout.pistonPos()).is(Blocks.PISTON) ? 1 : 2;
+            case WAIT_EXTENDED, PREPARE_TRIGGER, TRIGGER_HEADLESS -> 1;
+            case WAIT_RETRACTION, CLEANUP, DONE, FAILED -> 0;
+        };
+    }
+
+    public int remainingTorchesNeeded(ClientLevel level) {
+        if (stage != Stage.BUILD_EXTENDED) {
+            return 0;
         }
-        BlockState state = level.getBlockState(pos);
-        return state.isAir() || state.canBeReplaced();
+        return isRedstoneTorch(level.getBlockState(layout.torchPos())) ? 0 : 1;
+    }
+
+    public int remainingSupportsNeeded(ClientLevel level) {
+        if (stage != Stage.BUILD_EXTENDED || !layout.needsSupport() || layout.supportPos() == null || layout.supportBlock() == null) {
+            return 0;
+        }
+        return level.getBlockState(layout.supportPos()).is(layout.supportBlock()) ? 0 : 1;
     }
 
     public void tick(
@@ -205,90 +133,165 @@ public final class BedrockBreakTask {
 
         switch (stage) {
             case BUILD_EXTENDED -> tickBuildExtended(mc, level, engine);
-            case WAIT_EXTENDED -> tickWaitExtended(level);
+            case WAIT_EXTENDED -> tickWaitExtended(level, engine);
+            case PREPARE_TRIGGER -> tickPrepareTrigger(mc, level, engine, pickaxe);
             case TRIGGER_HEADLESS -> tickTriggerHeadless(mc, level, engine, pickaxe);
-            case WAIT_CLEANUP -> tickWaitCleanup(mc, level, engine);
+            case WAIT_RETRACTION -> tickWaitRetraction(level, engine);
+            case CLEANUP -> tickCleanup(mc, level, engine, pickaxe);
             default -> {
             }
         }
     }
 
     private void tickBuildExtended(Minecraft mc, ClientLevel level, ClientPrinterStateEngine engine) {
-        if (!level.getBlockState(bedrockPos).is(Blocks.BEDROCK)) {
-            transition(Stage.WAIT_CLEANUP);
+        if (!level.getBlockState(layout.bedrockPos()).is(Blocks.BEDROCK)) {
+            enterCleanup(false);
             return;
         }
-        if (ticksInStage > 20) {
-            transition(Stage.FAILED);
-            return;
-        }
-
-        BlockState pistonWorld = level.getBlockState(pistonPos);
-        if (pistonWorld.is(Blocks.PISTON) && pistonWorld.getValue(PistonBaseBlock.EXTENDED)) {
-            transition(Stage.TRIGGER_HEADLESS);
+        if (ticksInStage > BUILD_TIMEOUT_TICKS) {
+            enterCleanup(true);
             return;
         }
 
-        if (!pistonWorld.is(Blocks.PISTON)) {
-            WireBlockPos wirePiston = ClientWireConverter.toWireBlockPos(pistonPos);
-            if (!engine.isPosPendingOrCooldown(wirePiston) && engine.canScheduleNewRequests()) {
-                WireBlockState pistonState = ClientWireConverter.toWireBlockState(
-                        Blocks.PISTON.defaultBlockState().setValue(PistonBaseBlock.FACING, initialFacing)
-                );
-                engine.scheduleOffhandPlace(
-                        mc, wirePiston, "minecraft:piston", "minecraft:piston", pistonState, 1, ItemPredicates.ANY_NON_EMPTY
-                );
-            }
+        BlockState pistonWorld = level.getBlockState(layout.pistonPos());
+        if (pistonWorld.is(Blocks.PISTON)
+                && pistonWorld.getValue(PistonBaseBlock.EXTENDED)
+                && isRedstoneTorch(level.getBlockState(layout.torchPos()))) {
+            transition(Stage.PREPARE_TRIGGER);
+            return;
         }
 
-        if (slimePos != null) {
-            BlockState slimeWorld = level.getBlockState(slimePos);
-            if (!slimeWorld.is(Blocks.SLIME_BLOCK)) {
-                WireBlockPos wireSlime = ClientWireConverter.toWireBlockPos(slimePos);
-                if (!engine.isPosPendingOrCooldown(wireSlime) && engine.canScheduleNewRequests()) {
+        // Step 1: Temporary support block (if needed), must be server-confirmed before placing standing torch.
+        if (layout.needsSupport() && layout.supportPos() != null && layout.supportBlock() != null
+                && layout.supportBlockId() != null && layout.supportItemId() != null) {
+            BlockState supportWorld = level.getBlockState(layout.supportPos());
+            if (!supportWorld.is(layout.supportBlock())) {
+                WireBlockPos wireSupport = ClientWireConverter.toWireBlockPos(layout.supportPos());
+                if (!engine.isPosPendingOrCooldown(wireSupport) && engine.canScheduleNewRequests()) {
                     engine.scheduleOffhandPlace(
                             mc,
-                            wireSlime,
-                            "minecraft:slime_block",
-                            "minecraft:slime_block",
-                            WireBlockState.of("minecraft:slime_block"),
+                            wireSupport,
+                            layout.supportItemId(),
+                            layout.supportBlockId(),
+                            WireBlockState.of(layout.supportBlockId()),
                             1,
-                            ItemPredicates.ANY_NON_EMPTY
+                            ItemPredicates.ANY_NON_EMPTY,
+                            false
                     );
                 }
                 return;
             }
         }
 
-        BlockState torchWorld = level.getBlockState(torchPos);
-        if (!torchWorld.is(Blocks.REDSTONE_TORCH)) {
-            WireBlockPos wireTorch = ClientWireConverter.toWireBlockPos(torchPos);
+        // Step 2: Initial piston facing initialFacing.
+        boolean pistonPlaced = pistonWorld.is(Blocks.PISTON);
+        if (!pistonPlaced) {
+            WireBlockPos wirePiston = ClientWireConverter.toWireBlockPos(layout.pistonPos());
+            if (!engine.isPosPendingOrCooldown(wirePiston) && engine.canScheduleNewRequests()) {
+                WireBlockState pistonState = ClientWireConverter.toWireBlockState(
+                        Blocks.PISTON.defaultBlockState().setValue(PistonBaseBlock.FACING, layout.initialFacing())
+                );
+                engine.scheduleOffhandPlace(
+                        mc,
+                        wirePiston,
+                        "minecraft:piston",
+                        "minecraft:piston",
+                        pistonState,
+                        1,
+                        ItemPredicates.ANY_NON_EMPTY,
+                        false
+                );
+            }
+        }
+
+        // Step 3: Standing or wall redstone torch.
+        boolean torchPlaced = isRedstoneTorch(level.getBlockState(layout.torchPos()));
+        if (!torchPlaced) {
+            WireBlockPos wireTorch = ClientWireConverter.toWireBlockPos(layout.torchPos());
             if (!engine.isPosPendingOrCooldown(wireTorch) && engine.canScheduleNewRequests()) {
+                WireBlockState torchWireState = ClientWireConverter.toWireBlockState(layout.torchState());
                 engine.scheduleOffhandPlace(
                         mc,
                         wireTorch,
                         "minecraft:redstone_torch",
-                        "minecraft:redstone_torch",
-                        WireBlockState.of("minecraft:redstone_torch"),
+                        layout.torchBlockId(),
+                        torchWireState,
                         1,
-                        ItemPredicates.ANY_NON_EMPTY
+                        ItemPredicates.ANY_NON_EMPTY,
+                        false
                 );
             }
             return;
         }
 
-        transition(Stage.WAIT_EXTENDED);
+        if (pistonPlaced) {
+            transition(Stage.WAIT_EXTENDED);
+        }
     }
 
-    private void tickWaitExtended(ClientLevel level) {
-        BlockState pistonWorld = level.getBlockState(pistonPos);
-        if (pistonWorld.is(Blocks.PISTON) && pistonWorld.getValue(PistonBaseBlock.EXTENDED)) {
-            transition(Stage.TRIGGER_HEADLESS);
+    private void tickWaitExtended(ClientLevel level, ClientPrinterStateEngine engine) {
+        if (!level.getBlockState(layout.bedrockPos()).is(Blocks.BEDROCK)) {
+            enterCleanup(false);
             return;
         }
-        if (ticksInStage > 12) {
-            transition(Stage.FAILED);
+        WireBlockPos wirePiston = ClientWireConverter.toWireBlockPos(layout.pistonPos());
+        BlockState pistonWorld = level.getBlockState(layout.pistonPos());
+        if (!engine.isPosPendingOrCooldown(wirePiston)
+                && pistonWorld.is(Blocks.PISTON)
+                && pistonWorld.getValue(PistonBaseBlock.EXTENDED)) {
+            transition(Stage.PREPARE_TRIGGER);
+            return;
         }
+        if (ticksInStage > WAIT_EXTENDED_TIMEOUT_TICKS) {
+            enterCleanup(true);
+        }
+    }
+
+    private void tickPrepareTrigger(
+            Minecraft mc,
+            ClientLevel level,
+            ClientPrinterStateEngine engine,
+            ToolEvaluator.ToolCandidate pickaxe
+    ) {
+        if (!level.getBlockState(layout.bedrockPos()).is(Blocks.BEDROCK)) {
+            enterCleanup(false);
+            return;
+        }
+        if (ticksInStage > PREPARE_TIMEOUT_TICKS) {
+            enterCleanup(true);
+            return;
+        }
+        BlockState pistonWorld = level.getBlockState(layout.pistonPos());
+        if (!pistonWorld.is(Blocks.PISTON) || !pistonWorld.getValue(PistonBaseBlock.EXTENDED)) {
+            enterCleanup(true);
+            return;
+        }
+
+        byte bedrockSlot = engine.bedrockHotbarSlot();
+        ClientPrinterStateEngine.EnsureResult pickReady = engine.ensureItemInHotbar(
+                mc, bedrockSlot, pickaxe.itemId(), pickaxe.durabilityPredicate()
+        );
+        if (pickReady == ClientPrinterStateEngine.EnsureResult.UNAVAILABLE) {
+            enterCleanup(true);
+            return;
+        }
+        if (pickReady != ClientPrinterStateEngine.EnsureResult.READY_IN_HOTBAR) {
+            return;
+        }
+
+        // Pre-stage a piston into offhand so TRIGGER_HEADLESS never stalls on RETURN_FIRST swap.
+        ClientPrinterStateEngine.EnsureResult pistonOffhandReady = engine.ensureItemInOffhand(
+                mc, "minecraft:piston", 1, ItemPredicates.ANY_NON_EMPTY
+        );
+        if (pistonOffhandReady == ClientPrinterStateEngine.EnsureResult.UNAVAILABLE) {
+            enterCleanup(true);
+            return;
+        }
+        if (pistonOffhandReady != ClientPrinterStateEngine.EnsureResult.READY_IN_HOTBAR) {
+            return;
+        }
+
+        transition(Stage.TRIGGER_HEADLESS);
     }
 
     private void tickTriggerHeadless(
@@ -297,122 +300,218 @@ public final class BedrockBreakTask {
             ClientPrinterStateEngine engine,
             ToolEvaluator.ToolCandidate pickaxe
     ) {
-        if (!level.getBlockState(bedrockPos).is(Blocks.BEDROCK)) {
-            transition(Stage.WAIT_CLEANUP);
+        if (!level.getBlockState(layout.bedrockPos()).is(Blocks.BEDROCK)) {
+            enterCleanup(false);
             return;
         }
-        if (ticksInStage > 16) {
-            transition(Stage.FAILED);
-            return;
-        }
-        if (!engine.canEnqueueCount(4)) {
+        if (ticksInStage > TRIGGER_TIMEOUT_TICKS) {
+            enterCleanup(true);
             return;
         }
 
-        ClientPrinterStateEngine.EnsureResult pickReady = engine.ensureItemInHotbar(
-                mc, pickaxe.itemId(), pickaxe.durabilityPredicate()
-        );
-        if (pickReady != ClientPrinterStateEngine.EnsureResult.READY_IN_HOTBAR) {
+        BlockState pistonWorld = level.getBlockState(layout.pistonPos());
+        if (!pistonWorld.is(Blocks.PISTON) || !pistonWorld.getValue(PistonBaseBlock.EXTENDED)) {
+            enterCleanup(true);
             return;
         }
 
+        byte bedrockSlot = engine.bedrockHotbarSlot();
         InventorySnapshot optimistic = engine.optimisticSnapshot();
-        if (countItem(optimistic, "minecraft:piston") < 1) {
+        WireItemStack hotbarStack = optimistic.getPlayerStack(bedrockSlot);
+        WireItemStack offhandStack = optimistic.getPlayerStack(PrinterConstants.OFFHAND_SLOT);
+        if (hotbarStack.empty()
+                || !pickaxe.itemId().equals(hotbarStack.itemId())
+                || !pickaxe.durabilityPredicate().test(hotbarStack)
+                || offhandStack.empty()
+                || !"minecraft:piston".equals(offhandStack.itemId())) {
+            transition(Stage.PREPARE_TRIGGER);
             return;
         }
 
-        BlockState torchWorld = level.getBlockState(torchPos);
-        BlockState pistonWorld = level.getBlockState(pistonPos);
-        if (!pistonWorld.is(Blocks.PISTON)) {
-            transition(Stage.FAILED);
+        WireBlockPos wireTorch = ClientWireConverter.toWireBlockPos(layout.torchPos());
+        WireBlockPos wirePiston = ClientWireConverter.toWireBlockPos(layout.pistonPos());
+        if (engine.isPosPendingOrCooldown(wireTorch) || engine.isPosPendingOrCooldown(wirePiston)) {
             return;
         }
 
-        byte hotbarSlot = engine.printerHotbarSlot();
-        if (torchWorld.is(Blocks.REDSTONE_TORCH)) {
-            engine.scheduleInstantBreak(
-                    mc,
-                    hotbarSlot,
-                    ClientWireConverter.toWireBlockPos(torchPos),
+        BlockState torchWorld = level.getBlockState(layout.torchPos());
+        boolean hasTorch = isRedstoneTorch(torchWorld);
+        int neededCost = hasTorch ? 3 : 2;
+        if (!engine.canEnqueueCount(1) || engine.remainingActionBudgetThisTick() < neededCost) {
+            return;
+        }
+
+        long now = System.currentTimeMillis();
+        List<ClientPrinterStateEngine.AtomicSequenceStep> steps = new ArrayList<>(neededCost);
+        if (hasTorch) {
+            VerifiedInstantBreakC2S breakTorchReq = new VerifiedInstantBreakC2S(
+                    0,
+                    bedrockSlot,
+                    wireTorch,
                     WireDirection.UP,
                     ClientWireConverter.toWireBlockState(torchWorld),
-                    false
+                    (byte) 0
             );
+            steps.add(new ClientPrinterStateEngine.AtomicSequenceStep(
+                    new AtomicActionOp.InstantBreak(breakTorchReq),
+                    new PendingAction.PendingInstantBreak(0, now, bedrockSlot, wireTorch, false)
+            ));
         }
 
-        engine.scheduleInstantBreak(
-                mc,
-                hotbarSlot,
-                ClientWireConverter.toWireBlockPos(pistonPos),
+        VerifiedInstantBreakC2S breakPistonReq = new VerifiedInstantBreakC2S(
+                0,
+                bedrockSlot,
+                wirePiston,
                 WireDirection.UP,
                 ClientWireConverter.toWireBlockState(pistonWorld),
-                true
+                PrinterConstants.BREAK_FLAG_SWITCH_SELECTED_SLOT
         );
+        steps.add(new ClientPrinterStateEngine.AtomicSequenceStep(
+                new AtomicActionOp.InstantBreak(breakPistonReq),
+                new PendingAction.PendingInstantBreak(0, now, bedrockSlot, wirePiston, true)
+        ));
 
         WireBlockState reversedPistonState = ClientWireConverter.toWireBlockState(
-                Blocks.PISTON.defaultBlockState().setValue(PistonBaseBlock.FACING, reversedFacing)
+                Blocks.PISTON.defaultBlockState().setValue(PistonBaseBlock.FACING, layout.reversedFacing())
         );
-        engine.scheduleOffhandPlace(
-                mc,
-                ClientWireConverter.toWireBlockPos(pistonPos),
+        VerifiedPlaceC2S placeReversedReq = new VerifiedPlaceC2S(
+                0,
+                bedrockSlot,
+                wirePiston,
                 "minecraft:piston",
                 "minecraft:piston",
                 reversedPistonState,
-                1,
-                ItemPredicates.ANY_NON_EMPTY
+                PrinterConstants.PLACE_FLAG_USE_OFFHAND
         );
+        steps.add(new ClientPrinterStateEngine.AtomicSequenceStep(
+                new AtomicActionOp.Place(placeReversedReq),
+                new PendingAction.PendingPlace(
+                        0, now, bedrockSlot, wirePiston, 1, true, "minecraft:piston", "minecraft:piston"
+                )
+        ));
 
-        transition(Stage.WAIT_CLEANUP);
-    }
-
-    private void tickWaitCleanup(Minecraft mc, ClientLevel level, ClientPrinterStateEngine engine) {
-        // Wait 2 ticks so headless retraction executes on the server before cleaning up the replacement piston.
-        if (ticksInStage < 2) {
+        boolean dispatched = engine.scheduleAtomicSequence(mc, true, steps);
+        if (!dispatched) {
             return;
         }
-        byte hotbarSlot = engine.printerHotbarSlot();
+        transition(Stage.WAIT_RETRACTION);
+    }
 
-        BlockState pistonWorld = level.getBlockState(pistonPos);
+    private void tickWaitRetraction(ClientLevel level, ClientPrinterStateEngine engine) {
+        WireBlockPos wirePiston = ClientWireConverter.toWireBlockPos(layout.pistonPos());
+        if (ticksInStage < MIN_RETRACTION_WAIT_TICKS || engine.isPosPendingOrCooldown(wirePiston)) {
+            if (ticksInStage > MAX_RETRACTION_WAIT_TICKS) {
+                enterCleanup(false);
+            }
+            return;
+        }
+
+        BlockState pistonWorld = level.getBlockState(layout.pistonPos());
+        if (pistonWorld.is(Blocks.MOVING_PISTON)) {
+            if (ticksInStage > MAX_RETRACTION_WAIT_TICKS) {
+                enterCleanup(false);
+            }
+            return;
+        }
+
+        enterCleanup(false);
+    }
+
+    private void tickCleanup(
+            Minecraft mc,
+            ClientLevel level,
+            ClientPrinterStateEngine engine,
+            ToolEvaluator.ToolCandidate pickaxe
+    ) {
+        if (ticksInStage > CLEANUP_TIMEOUT_TICKS) {
+            transition(Stage.FAILED);
+            return;
+        }
+
+        byte bedrockSlot = engine.bedrockHotbarSlot();
+
+        // 1. Clean up redstone torch (standing or wall) if still present.
+        BlockState torchWorld = level.getBlockState(layout.torchPos());
+        if (isRedstoneTorch(torchWorld)) {
+            WireBlockPos wireTorch = ClientWireConverter.toWireBlockPos(layout.torchPos());
+            if (!engine.isPosPendingOrCooldown(wireTorch) && engine.canScheduleNewRequests()) {
+                engine.scheduleInstantBreak(
+                        mc,
+                        bedrockSlot,
+                        wireTorch,
+                        WireDirection.UP,
+                        ClientWireConverter.toWireBlockState(torchWorld),
+                        false
+                );
+            }
+            return;
+        }
+
+        // 2. Clean up piston (wait if still MOVING_PISTON).
+        BlockState pistonWorld = level.getBlockState(layout.pistonPos());
+        if (pistonWorld.is(Blocks.MOVING_PISTON)) {
+            return;
+        }
         if (pistonWorld.is(Blocks.PISTON)) {
-            WireBlockPos wirePiston = ClientWireConverter.toWireBlockPos(pistonPos);
+            ClientPrinterStateEngine.EnsureResult pickReady = engine.ensureItemInHotbar(
+                    mc, bedrockSlot, pickaxe.itemId(), pickaxe.durabilityPredicate()
+            );
+            if (pickReady != ClientPrinterStateEngine.EnsureResult.READY_IN_HOTBAR) {
+                return;
+            }
+            WireBlockPos wirePiston = ClientWireConverter.toWireBlockPos(layout.pistonPos());
             if (!engine.isPosPendingOrCooldown(wirePiston) && engine.canScheduleNewRequests()) {
                 engine.scheduleInstantBreak(
                         mc,
-                        hotbarSlot,
+                        bedrockSlot,
                         wirePiston,
                         WireDirection.UP,
                         ClientWireConverter.toWireBlockState(pistonWorld),
-                        true
+                        true,
+                        PrinterConstants.BREAK_FLAG_SWITCH_SELECTED_SLOT
                 );
-            }
-            if (ticksInStage > 24) {
-                transition(Stage.FAILED);
             }
             return;
         }
 
-        if (slimePos != null) {
-            BlockState slimeWorld = level.getBlockState(slimePos);
-            if (slimeWorld.is(Blocks.SLIME_BLOCK)) {
-                WireBlockPos wireSlime = ClientWireConverter.toWireBlockPos(slimePos);
-                if (!engine.isPosPendingOrCooldown(wireSlime) && engine.canScheduleNewRequests()) {
+        // 3. Clean up temporary support block if placed by this task.
+        if (layout.needsSupport() && layout.supportPos() != null && layout.supportBlock() != null) {
+            BlockState supportWorld = level.getBlockState(layout.supportPos());
+            if (supportWorld.is(layout.supportBlock())) {
+                if (layout.supportExpectsToolDamage()) {
+                    ClientPrinterStateEngine.EnsureResult pickReady = engine.ensureItemInHotbar(
+                            mc, bedrockSlot, pickaxe.itemId(), pickaxe.durabilityPredicate()
+                    );
+                    if (pickReady != ClientPrinterStateEngine.EnsureResult.READY_IN_HOTBAR) {
+                        return;
+                    }
+                }
+                WireBlockPos wireSupport = ClientWireConverter.toWireBlockPos(layout.supportPos());
+                if (!engine.isPosPendingOrCooldown(wireSupport) && engine.canScheduleNewRequests()) {
                     engine.scheduleInstantBreak(
                             mc,
-                            hotbarSlot,
-                            wireSlime,
+                            bedrockSlot,
+                            wireSupport,
                             WireDirection.UP,
-                            ClientWireConverter.toWireBlockState(slimeWorld),
-                            false
+                            ClientWireConverter.toWireBlockState(supportWorld),
+                            layout.supportExpectsToolDamage(),
+                            layout.supportExpectsToolDamage()
+                                    ? PrinterConstants.BREAK_FLAG_SWITCH_SELECTED_SLOT
+                                    : (byte) 0
                     );
-                }
-                if (ticksInStage > 24) {
-                    transition(Stage.FAILED);
                 }
                 return;
             }
         }
 
-        transition(Stage.DONE);
+        transition(failedBeforeCleanup ? Stage.FAILED : Stage.DONE);
+    }
+
+    private void enterCleanup(boolean failed) {
+        if (failed) {
+            this.failedBeforeCleanup = true;
+        }
+        transition(Stage.CLEANUP);
     }
 
     private void transition(Stage next) {
@@ -420,14 +519,7 @@ public final class BedrockBreakTask {
         this.ticksInStage = 0;
     }
 
-    private static int countItem(InventorySnapshot snapshot, String itemId) {
-        int total = 0;
-        for (InventorySnapshot.SlotEntry entry : snapshot.allEntries()) {
-            WireItemStack stack = entry.stack();
-            if (!stack.empty() && itemId.equals(stack.itemId())) {
-                total += stack.count();
-            }
-        }
-        return total;
+    private static boolean isRedstoneTorch(BlockState state) {
+        return state.is(Blocks.REDSTONE_TORCH) || state.is(Blocks.REDSTONE_WALL_TORCH);
     }
 }

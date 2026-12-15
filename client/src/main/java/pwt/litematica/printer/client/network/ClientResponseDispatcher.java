@@ -8,6 +8,7 @@ import pwt.litematica.printer.client.compat.PlayerHeadPickHandler;
 import pwt.litematica.printer.client.mode.print.SignTextSyncPlanner;
 import pwt.litematica.printer.client.state.ClientPrinterStateEngine;
 import pwt.litematica.printer.common.PrinterConstants;
+import pwt.litematica.printer.common.protocol.AtomicActionSequenceS2C;
 import pwt.litematica.printer.common.protocol.BreakStatus;
 import pwt.litematica.printer.common.protocol.CreativePickItemS2C;
 import pwt.litematica.printer.common.protocol.GivePlayerHeadS2C;
@@ -94,5 +95,9 @@ public final class ClientResponseDispatcher {
 
     public static void onMergeItem(Minecraft mc, MergeItemS2C resp) {
         ClientPrinterStateEngine.get().onMergeItem(mc, resp);
+    }
+
+    public static void onAtomicActionSequence(Minecraft mc, AtomicActionSequenceS2C resp) {
+        ClientPrinterStateEngine.get().onAtomicActionSequence(mc, resp);
     }
 }
