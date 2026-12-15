@@ -159,10 +159,6 @@ public final class ClientPrinterStateEngine {
         return Math.max(0, maxActionsPerTick() - actionsDispatchedThisTick);
     }
 
-    public synchronized int actionsDispatchedThisTick() {
-        return actionsDispatchedThisTick;
-    }
-
     private int maxActionsPerTick() {
         var hello = PrinterServerGuard.get().serverHello();
         return hello != null && hello.maxActionsPerTick() > 0

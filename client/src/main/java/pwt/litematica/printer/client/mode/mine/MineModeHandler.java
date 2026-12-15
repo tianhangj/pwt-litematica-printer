@@ -50,11 +50,6 @@ public final class MineModeHandler implements ModeHandler {
     }
 
     @Override
-    public boolean isBusy() {
-        return serialMiner.isActive();
-    }
-
-    @Override
     public void onTick(Minecraft mc) {
         ClientLevel level = mc.level;
         LocalPlayer player = mc.player;
