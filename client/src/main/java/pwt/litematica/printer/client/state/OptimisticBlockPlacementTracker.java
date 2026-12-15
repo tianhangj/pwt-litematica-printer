@@ -15,6 +15,7 @@ import net.minecraft.world.level.block.state.properties.BedPart;
 import net.minecraft.world.level.block.state.properties.DoubleBlockHalf;
 import net.minecraft.world.phys.shapes.CollisionContext;
 import pwt.litematica.printer.client.config.PrinterSettings;
+import pwt.litematica.printer.client.platform.ClientPlatformAdapter;
 import pwt.litematica.printer.client.scan.DirtyRegionTracker;
 import pwt.litematica.printer.common.logic.OptimisticPlacementTrackerCore;
 import pwt.litematica.printer.common.logic.OptimisticPlacementTrackerCore.CellPrediction;
@@ -24,24 +25,23 @@ import pwt.litematica.printer.common.wire.WireBlockPos;
 import pwt.litematica.printer.common.wire.WireBlockState;
 
 import java.util.ArrayList;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Optional;
+import java.util.Set;
 
 /**
  * Client-side optimistic block prediction & rollback coordinator.
- * When {@code optimisticBlockPlacement} is enabled, renders predicted block states immediately
- * as placement packets are dispatched and restores the prior authoritative block state if the
- * server rejects or times out the request.
+ * When {@code optimisticBlockPlacement} is enabled, applies predicted placements globally
+ * on the client level (matching vanilla {@code Block.UPDATE_ALL_IMMEDIATE} placement and
+ * refreshing Litematica schematic chunks immediately), and restores the prior authoritative
+ * block state if the server rejects or times out the request.
  */
 public final class OptimisticBlockPlacementTracker {
     private static final long ORPHAN_TIMEOUT_MS = 6500L;
-    private static final int OPTIMISTIC_SET_BLOCK_FLAGS =
-            Block.UPDATE_CLIENTS
-                    | Block.UPDATE_IMMEDIATE
-                    | Block.UPDATE_KNOWN_SHAPE
-                    | Block.UPDATE_SUPPRESS_DROPS
-                    | Block.UPDATE_SKIP_BLOCK_ENTITY_SIDEEFFECTS
-                    | Block.UPDATE_SKIP_ON_PLACE;
+    private static final int OPTIMISTIC_SET_BLOCK_FLAGS = Block.UPDATE_ALL_IMMEDIATE;
+    private static final int OPTIMISTIC_STAGE_FLAGS =
+            Block.UPDATE_CLIENTS | Block.UPDATE_IMMEDIATE | Block.UPDATE_KNOWN_SHAPE;
 
     private static final OptimisticBlockPlacementTracker INSTANCE = new OptimisticBlockPlacementTracker();
 
@@ -110,6 +110,8 @@ public final class OptimisticBlockPlacementTracker {
                 : CollisionContext.placementContext(player);
 
         List<List<CellPrediction<BlockState>>> entryPredictions = new ArrayList<>(entries.size());
+        ClientPlatformAdapter platform = ClientPlatformAdapter.get();
+        Set<Long> touchedChunks = new HashSet<>();
         boolean anyApplied = false;
 
         for (PlaceEntry entry : entries) {
@@ -140,9 +142,22 @@ public final class OptimisticBlockPlacementTracker {
                 continue;
             }
 
-            for (CellPrediction<BlockState> cell : cellsForEntry) {
+            if (cellsForEntry.size() == 1) {
+                CellPrediction<BlockState> cell = cellsForEntry.get(0);
                 BlockPos cellPos = new BlockPos(cell.pos().x(), cell.pos().y(), cell.pos().z());
                 level.setBlock(cellPos, cell.predictedState(), OPTIMISTIC_SET_BLOCK_FLAGS);
+                recordSchematicTouch(platform, cellPos, touchedChunks);
+            } else {
+                for (CellPrediction<BlockState> cell : cellsForEntry) {
+                    BlockPos cellPos = new BlockPos(cell.pos().x(), cell.pos().y(), cell.pos().z());
+                    level.setBlock(cellPos, cell.predictedState(), OPTIMISTIC_STAGE_FLAGS);
+                }
+                for (CellPrediction<BlockState> cell : cellsForEntry) {
+                    BlockPos cellPos = new BlockPos(cell.pos().x(), cell.pos().y(), cell.pos().z());
+                    level.updateNeighborsAt(cellPos, cell.beforeState().getBlock());
+                    cell.predictedState().updateNeighbourShapes(level, cellPos, OPTIMISTIC_SET_BLOCK_FLAGS);
+                    recordSchematicTouch(platform, cellPos, touchedChunks);
+                }
             }
             entryPredictions.add(cellsForEntry);
             anyApplied = true;
@@ -150,6 +165,7 @@ public final class OptimisticBlockPlacementTracker {
 
         if (anyApplied) {
             core.recordPlacement(requestId, entryPredictions, nowMs);
+            flushSchematicChunkUpdates(platform, touchedChunks);
         }
     }
 
@@ -273,19 +289,58 @@ public final class OptimisticBlockPlacementTracker {
         core.clearWithoutRollback();
     }
 
+    private record AppliedRollback(BlockPos pos, BlockState previousState, BlockState restoreState) {
+    }
+
     private static void applyRollbacks(Minecraft mc, List<RollbackOp<BlockState>> rollbacks) {
         if (rollbacks.isEmpty() || mc == null || mc.level == null) {
             return;
         }
         ClientLevel level = mc.level;
+        ClientPlatformAdapter platform = ClientPlatformAdapter.get();
+        Set<Long> touchedChunks = new HashSet<>();
+        List<AppliedRollback> toRestore = new ArrayList<>(rollbacks.size());
+
         for (RollbackOp<BlockState> op : rollbacks) {
             BlockPos pos = new BlockPos(op.pos().x(), op.pos().y(), op.pos().z());
             if (level.isInWorldBounds(pos) && level.hasChunkAt(pos)) {
-                if (!level.getBlockState(pos).equals(op.restoreState())) {
-                    level.setBlock(pos, op.restoreState(), OPTIMISTIC_SET_BLOCK_FLAGS);
+                BlockState current = level.getBlockState(pos);
+                if (!current.equals(op.restoreState())) {
+                    toRestore.add(new AppliedRollback(pos, current, op.restoreState()));
                 }
+                recordSchematicTouch(platform, pos, touchedChunks);
                 DirtyRegionTracker.get().markBlockDirty(pos);
             }
         }
+
+        if (toRestore.size() == 1) {
+            AppliedRollback item = toRestore.get(0);
+            level.setBlock(item.pos(), item.restoreState(), OPTIMISTIC_SET_BLOCK_FLAGS);
+        } else if (toRestore.size() > 1) {
+            for (AppliedRollback item : toRestore) {
+                level.setBlock(item.pos(), item.restoreState(), OPTIMISTIC_STAGE_FLAGS);
+            }
+            for (AppliedRollback item : toRestore) {
+                level.updateNeighborsAt(item.pos(), item.previousState().getBlock());
+                item.restoreState().updateNeighbourShapes(level, item.pos(), OPTIMISTIC_SET_BLOCK_FLAGS);
+            }
+        }
+
+        flushSchematicChunkUpdates(platform, touchedChunks);
+    }
+
+    private static void recordSchematicTouch(ClientPlatformAdapter platform, BlockPos pos, Set<Long> touchedChunks) {
+        platform.notifySchematicVerifierBlockChange(pos);
+        touchedChunks.add(packChunkKey(pos.getX() >> 4, pos.getZ() >> 4));
+    }
+
+    private static void flushSchematicChunkUpdates(ClientPlatformAdapter platform, Set<Long> touchedChunks) {
+        for (long key : touchedChunks) {
+            platform.notifySchematicChunkRenderUpdate((int) key, (int) (key >>> 32));
+        }
+    }
+
+    private static long packChunkKey(int chunkX, int chunkZ) {
+        return (chunkX & 0xFFFFFFFFL) | ((chunkZ & 0xFFFFFFFFL) << 32);
     }
 }

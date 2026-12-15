@@ -135,6 +135,7 @@ public final class PrinterConfigs implements IConfigHandler {
     public static final ConfigBoolean PLACE_LAVA_WITH_BUCKET = bool("placeLavaWithBucket", false, "place_lava_with_bucket");
     public static final ConfigBoolean PLACE_WATER_WITH_ICE = bool("placeWaterWithIce", false, "place_water_with_ice");
     public static final ConfigBoolean COPY_SIGN_TEXT = bool("copySignText", false, "copy_sign_text");
+    public static final ConfigBoolean PRINT_GRAVITY_BLOCK_CHECK = bool("printGravityBlockCheck", true, "print_gravity_block_check");
     public static final ConfigBoolean PREVENT_INTENTIONAL_GAME_DESIGN = bool("preventIntentionalGameDesign", true, "prevent_intentional_game_design");
 
     public static final ImmutableList<IConfigBase> PRINT_SPECIAL_OPTIONS = ImmutableList.of(
@@ -146,6 +147,7 @@ public final class PrinterConfigs implements IConfigHandler {
             PLACE_LAVA_WITH_BUCKET,
             PLACE_WATER_WITH_ICE,
             COPY_SIGN_TEXT,
+            PRINT_GRAVITY_BLOCK_CHECK,
             PREVENT_INTENTIONAL_GAME_DESIGN
     );
 
@@ -202,7 +204,6 @@ public final class PrinterConfigs implements IConfigHandler {
     ), "fluid_replacement_blocks");
     public static final ConfigOptionList FILL_SOURCE_MODE = optionList("fillSourceMode", PrinterOptionEntries.FillSourceEntry.HELD_ITEM, "fill_source_mode");
     public static final ConfigStringList FILL_BLOCKS = strList("fillBlocks", ImmutableList.of(), "fill_blocks");
-    public static final ConfigBoolean FILL_GRAVITY_SUPPORT_CHECK = bool("fillGravitySupportCheck", true, "fill_gravity_support_check");
     public static final ConfigBoolean FILL_REPLACE_FLUIDS = bool("fillReplaceFluids", true, "fill_replace_fluids");
     public static final ConfigOptionList MINE_FILTER_MODE = optionList("mineFilterMode", PrinterOptionEntries.MineFilterEntry.ALL, "mine_filter_mode");
     public static final ConfigStringList MINE_FILTER_BLOCKS = strList("mineFilterBlocks", ImmutableList.of(), "mine_filter_blocks");
@@ -223,7 +224,6 @@ public final class PrinterConfigs implements IConfigHandler {
             FLUID_REPLACEMENT_BLOCKS,
             FILL_SOURCE_MODE,
             FILL_BLOCKS,
-            FILL_GRAVITY_SUPPORT_CHECK,
             FILL_REPLACE_FLUIDS,
             MINE_FILTER_MODE,
             MINE_FILTER_BLOCKS,
@@ -607,6 +607,7 @@ public final class PrinterConfigs implements IConfigHandler {
         settings.setPlaceLavaWithBucket(PLACE_LAVA_WITH_BUCKET.getBooleanValue());
         settings.setPlaceWaterWithIce(PLACE_WATER_WITH_ICE.getBooleanValue());
         settings.setCopySignText(COPY_SIGN_TEXT.getBooleanValue());
+        settings.setPrintGravityBlockCheck(PRINT_GRAVITY_BLOCK_CHECK.getBooleanValue());
         settings.setPreventIntentionalGameDesign(PREVENT_INTENTIONAL_GAME_DESIGN.getBooleanValue());
 
         // Automated interactions
@@ -634,7 +635,6 @@ public final class PrinterConfigs implements IConfigHandler {
         settings.setFluidReplacementBlockIds(FLUID_REPLACEMENT_BLOCKS.getStrings());
         settings.setFillSourceMode(((PrinterOptionEntries.FillSourceEntry) FILL_SOURCE_MODE.getOptionListValue()).toFillSourceMode());
         settings.setFillBlockIds(FILL_BLOCKS.getStrings());
-        settings.setFillGravitySupportCheck(FILL_GRAVITY_SUPPORT_CHECK.getBooleanValue());
         settings.setFillReplaceFluids(FILL_REPLACE_FLUIDS.getBooleanValue());
         settings.setMineFilterMode(((PrinterOptionEntries.MineFilterEntry) MINE_FILTER_MODE.getOptionListValue()).toMineFilterMode());
         settings.setMineFilterBlockIds(new LinkedHashSet<>(MINE_FILTER_BLOCKS.getStrings()));

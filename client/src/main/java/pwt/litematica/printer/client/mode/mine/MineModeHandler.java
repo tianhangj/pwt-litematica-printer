@@ -94,7 +94,7 @@ public final class MineModeHandler implements ModeHandler {
         final BlockPos[] fallbackNonInstant = {null};
         final double[] fallbackDistSqr = {Double.MAX_VALUE};
 
-        scanner.scan(activeBoxes, settings.scanTimeBudgetMs(), TimeBudgetedAreaScanner.ScanOrder.TOP_DOWN, pos -> {
+        scanner.scan(player, settings.reachDistance(), activeBoxes, settings.scanTimeBudgetMs(), TimeBudgetedAreaScanner.ScanOrder.TOP_DOWN, pos -> {
             if (!engine.canScheduleNewRequests()) {
                 return false;
             }

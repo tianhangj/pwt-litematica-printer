@@ -14,6 +14,7 @@ import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.level.block.CandleCakeBlock;
 import net.minecraft.world.level.block.DoorBlock;
 import net.minecraft.world.level.block.DoublePlantBlock;
+import net.minecraft.world.level.block.FallingBlock;
 import net.minecraft.world.level.block.FlowerPotBlock;
 import net.minecraft.world.level.block.ShulkerBoxBlock;
 import net.minecraft.world.level.block.state.BlockState;
@@ -143,13 +144,16 @@ public final class PrintModeHandler implements ModeHandler {
         }
 
         floatingCandlePlanner.refreshScope(clientLevel, schematicWorld, platform);
-        floatingCandlePlanner.executeInReach(mc, clientLevel, schematicWorld, player, reachBox, platform);
+        floatingCandlePlanner.executeInReach(mc, clientLevel, schematicWorld, player, reachBox, settings.reachDistance(), platform);
 
         batchPlanner.clear();
         var compat = PrinterServerGuard.get().compatFilter();
-        int maxCandidatesPerTick = Math.max(64, settings.multiPlaceBatchSize() * 4);
+        int maxCandidatesPerTick = Math.max(
+                64,
+                Math.max(settings.multiPlaceBatchSize() * 4, engine.remainingActionBudgetThisTick())
+        );
 
-        scanner.scan(activeBoxes, settings.scanTimeBudgetMs(), TimeBudgetedAreaScanner.ScanOrder.BOTTOM_UP, pos -> {
+        scanner.scan(player, settings.reachDistance(), activeBoxes, settings.scanTimeBudgetMs(), TimeBudgetedAreaScanner.ScanOrder.BOTTOM_UP, pos -> {
             if (!engine.canScheduleNewRequests() || batchPlanner.size() >= maxCandidatesPerTick) {
                 return false;
             }
@@ -256,6 +260,13 @@ public final class PrintModeHandler implements ModeHandler {
                     placementBlock = liveBlock;
                     placementState = liveBlock.withPropertiesOf(schemState);
                 }
+            }
+
+            // 6. Gravity block support check: skip placing falling blocks when the block below cannot support them.
+            if (settings.printGravityBlockCheck()
+                    && placementBlock instanceof FallingBlock
+                    && FallingBlock.isFree(clientLevel.getBlockState(pos.below()))) {
+                return true;
             }
 
             Item item = placementBlock.asItem();

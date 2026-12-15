@@ -8,7 +8,6 @@ import net.minecraft.world.item.BlockItem;
 import net.minecraft.world.item.Item;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.level.block.Block;
-import net.minecraft.world.level.block.FallingBlock;
 import net.minecraft.world.level.block.ShulkerBoxBlock;
 import net.minecraft.world.level.block.state.BlockState;
 import org.jetbrains.annotations.Nullable;
@@ -28,14 +27,12 @@ import pwt.litematica.printer.common.logic.ScanBox;
 import pwt.litematica.printer.common.wire.WireBlockPos;
 import pwt.litematica.printer.common.wire.WireItemStack;
 
-import java.util.HashSet;
 import java.util.List;
 import java.util.Optional;
-import java.util.Set;
 
 /**
  * Selection fill mode ({@code Fill}): fills replaceable coordinates in selection boxes
- * using either the held block item or a configured block list, with optional gravity support checks.
+ * using either the held block item or a configured block list.
  */
 public final class FillModeHandler implements ModeHandler {
     private record FillChoice(String itemId, String blockId, Block block) {
@@ -96,15 +93,16 @@ public final class FillModeHandler implements ModeHandler {
         }
 
         boolean requireEmptyShulker = settings.emptyShulkerBoxOnly() && choice.block() instanceof ShulkerBoxBlock;
-        boolean checkGravity = settings.fillGravitySupportCheck() && choice.block() instanceof FallingBlock;
         boolean replaceFluids = settings.fillReplaceFluids();
         var wireState = ClientWireConverter.toWireBlockState(choice.block().defaultBlockState());
-        int maxCandidates = Math.max(64, settings.multiPlaceBatchSize() * 4);
+        int maxCandidates = Math.max(
+                64,
+                Math.max(settings.multiPlaceBatchSize() * 4, engine.remainingActionBudgetThisTick())
+        );
 
         batchPlanner.clear();
-        Set<BlockPos> queuedThisTick = checkGravity ? new HashSet<>() : Set.of();
 
-        scanner.scan(activeBoxes, settings.scanTimeBudgetMs(), TimeBudgetedAreaScanner.ScanOrder.BOTTOM_UP, pos -> {
+        scanner.scan(player, settings.reachDistance(), activeBoxes, settings.scanTimeBudgetMs(), TimeBudgetedAreaScanner.ScanOrder.BOTTOM_UP, pos -> {
             if (!engine.canScheduleNewRequests() || batchPlanner.size() >= maxCandidates) {
                 return false;
             }
@@ -117,28 +115,18 @@ public final class FillModeHandler implements ModeHandler {
                     return true;
                 }
             }
-            if (checkGravity) {
-                BlockPos below = pos.below();
-                if (!queuedThisTick.contains(below) && FallingBlock.isFree(level.getBlockState(below))) {
-                    return true;
-                }
-            }
             WireBlockPos wirePos = ClientWireConverter.toWireBlockPos(pos);
             if (engine.isPosPendingOrCooldown(wirePos)) {
                 return true;
             }
-            BlockPos immutable = pos.immutable();
             batchPlanner.add(new PlacementBatchPlanner.Candidate(
-                    immutable,
+                    pos.immutable(),
                     choice.itemId(),
                     choice.blockId(),
                     wireState,
                     1,
                     requireEmptyShulker
             ));
-            if (checkGravity) {
-                queuedThisTick.add(immutable);
-            }
             return true;
         });
 

@@ -97,10 +97,13 @@ public final class FluidModeHandler implements ModeHandler {
         boolean requireEmptyShulker = settings.emptyShulkerBoxOnly() && choice.block() instanceof ShulkerBoxBlock;
         boolean includeFlowing = settings.fluidIncludeFlowing();
         var wireState = ClientWireConverter.toWireBlockState(choice.block().defaultBlockState());
-        int maxCandidates = Math.max(64, settings.multiPlaceBatchSize() * 4);
+        int maxCandidates = Math.max(
+                64,
+                Math.max(settings.multiPlaceBatchSize() * 4, engine.remainingActionBudgetThisTick())
+        );
 
         batchPlanner.clear();
-        scanner.scan(activeBoxes, settings.scanTimeBudgetMs(), TimeBudgetedAreaScanner.ScanOrder.BOTTOM_UP, pos -> {
+        scanner.scan(player, settings.reachDistance(), activeBoxes, settings.scanTimeBudgetMs(), TimeBudgetedAreaScanner.ScanOrder.BOTTOM_UP, pos -> {
             if (!engine.canScheduleNewRequests() || batchPlanner.size() >= maxCandidates) {
                 return false;
             }

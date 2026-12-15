@@ -49,6 +49,22 @@ public final class DirtyRegionTracker {
     }
 
     public synchronized int drainDirtyWithin(List<ScanBox> activeBoxes, int limit, Consumer<BlockPos> consumer) {
+        return drainDirtyWithin(activeBoxes, limit, pos -> true, pos -> {
+            consumer.accept(pos);
+            return true;
+        });
+    }
+
+    /**
+     * Drains up to {@code limit} dirty coordinates matching both {@code activeBoxes} and {@code filter},
+     * stopping early without discarding remaining dirty positions if {@code visitor} returns {@code false}.
+     */
+    public synchronized int drainDirtyWithin(
+            List<ScanBox> activeBoxes,
+            int limit,
+            java.util.function.Predicate<BlockPos> filter,
+            java.util.function.Predicate<BlockPos> visitor
+    ) {
         if (dirtyPositions.isEmpty() || activeBoxes.isEmpty() || limit <= 0) {
             return 0;
         }
@@ -57,14 +73,21 @@ public final class DirtyRegionTracker {
         Iterator<BlockPos> it = dirtyPositions.iterator();
         while (it.hasNext() && toConsume.size() < limit) {
             BlockPos pos = it.next();
-            if (containsAny(activeBoxes, pos)) {
+            if (containsAny(activeBoxes, pos) && filter.test(pos)) {
                 toConsume.add(pos);
                 it.remove();
             }
         }
-        for (BlockPos pos : toConsume) {
-            consumer.accept(pos);
+        for (int i = 0; i < toConsume.size(); i++) {
+            BlockPos pos = toConsume.get(i);
             yielded++;
+            if (!visitor.test(pos)) {
+                // Re-queue unvisited positions so they are not silently lost when the caller stops early.
+                for (int j = i + 1; j < toConsume.size(); j++) {
+                    addBounded(toConsume.get(j));
+                }
+                break;
+            }
         }
         return yielded;
     }

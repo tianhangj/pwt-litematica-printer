@@ -68,19 +68,34 @@ public final class TimeBudgetedAreaScanner {
         return result;
     }
 
+    public static boolean isWithinReach(LocalPlayer player, BlockPos pos, double reachDistance) {
+        if (player == null || pos == null) {
+            return false;
+        }
+        Vec3 eye = player.getEyePosition();
+        return ScanBox.isBlockWithinSphere(
+                eye.x, eye.y, eye.z,
+                pos.getX(), pos.getY(), pos.getZ(),
+                reachDistance
+        ) && player.isWithinBlockInteractionRange(pos, 1.0);
+    }
+
     /**
-     * Visits dirty positions inside {@code activeBoxes} first, then resumes the sweep cursor
-     * until {@code budgetMs} elapses or {@code visitor} returns {@code false}.
+     * Visits dirty positions inside {@code activeBoxes} and within spherical {@code reachDistance}
+     * of {@code player}'s eye position first, then resumes the sweep cursor until {@code budgetMs}
+     * elapses or {@code visitor} returns {@code false}.
      * Note: the {@link BlockPos} passed to {@code visitor} during the cursor sweep may be mutable;
      * callers that retain coordinates must call {@link BlockPos#immutable()}.
      */
     public void scan(
+            LocalPlayer player,
+            double reachDistance,
             List<ScanBox> activeBoxes,
             double budgetMs,
             ScanOrder order,
             Predicate<BlockPos> visitor
     ) {
-        if (activeBoxes.isEmpty()) {
+        if (player == null || activeBoxes.isEmpty() || !Double.isFinite(reachDistance) || reachDistance <= 0.0) {
             reset();
             return;
         }
@@ -94,15 +109,29 @@ public final class TimeBudgetedAreaScanner {
             hasCursor = false;
         }
 
+        Vec3 eye = player.getEyePosition();
+        double eyeX = eye.x;
+        double eyeY = eye.y;
+        double eyeZ = eye.z;
+        double reachSq = reachDistance * reachDistance;
+
         long budgetNs = Math.max(200_000L, (long) (budgetMs * 1_000_000.0));
         long deadline = System.nanoTime() + budgetNs;
 
         final boolean[] keepGoing = {true};
-        DirtyRegionTracker.get().drainDirtyWithin(activeBoxes, 256, pos -> {
-            if (keepGoing[0] && !visitor.test(pos)) {
-                keepGoing[0] = false;
-            }
-        });
+        DirtyRegionTracker.get().drainDirtyWithin(
+                activeBoxes,
+                256,
+                pos -> ScanBox.isBlockWithinSphere(eyeX, eyeY, eyeZ, pos.getX(), pos.getY(), pos.getZ(), reachDistance)
+                        && player.isWithinBlockInteractionRange(pos, 1.0),
+                pos -> {
+                    if (!visitor.test(pos)) {
+                        keepGoing[0] = false;
+                        return false;
+                    }
+                    return true;
+                }
+        );
         if (!keepGoing[0] || System.nanoTime() >= deadline) {
             return;
         }
@@ -122,22 +151,38 @@ public final class TimeBudgetedAreaScanner {
             hasCursor = false;
 
             while (order == ScanOrder.BOTTOM_UP ? (y <= yEnd) : (y >= yEnd)) {
-                for (int x = xStart; x <= box.maxX(); x++) {
-                    for (int z = zStart; z <= box.maxZ(); z++) {
-                        mutable.set(x, y, z);
-                        if (!visitor.test(mutable)) {
-                            saveCursor(b, x, y, z);
-                            return;
+                double dy = Math.max(Math.max(y - eyeY, eyeY - (y + 1.0)), 0.0);
+                double dySq = dy * dy;
+                if (dySq < reachSq) {
+                    for (int x = xStart; x <= box.maxX(); x++) {
+                        double dx = Math.max(Math.max(x - eyeX, eyeX - (x + 1.0)), 0.0);
+                        double dxDySq = dx * dx + dySq;
+                        if (dxDySq < reachSq) {
+                            for (int z = zStart; z <= box.maxZ(); z++) {
+                                double dz = Math.max(Math.max(z - eyeZ, eyeZ - (z + 1.0)), 0.0);
+                                if (dxDySq + dz * dz >= reachSq) {
+                                    continue;
+                                }
+                                mutable.set(x, y, z);
+                                if (!player.isWithinBlockInteractionRange(mutable, 1.0)) {
+                                    continue;
+                                }
+                                if (!visitor.test(mutable)) {
+                                    saveCursor(b, x, y, z);
+                                    return;
+                                }
+                                visited++;
+                                if ((visited & 63) == 0 && System.nanoTime() >= deadline) {
+                                    saveCursor(b, x, y, z);
+                                    return;
+                                }
+                            }
                         }
-                        visited++;
-                        if ((visited & 63) == 0 && System.nanoTime() >= deadline) {
-                            saveCursor(b, x, y, z);
-                            return;
-                        }
+                        zStart = box.minZ();
                     }
-                    zStart = box.minZ();
                 }
                 xStart = box.minX();
+                zStart = box.minZ();
                 y += yStep;
             }
         }

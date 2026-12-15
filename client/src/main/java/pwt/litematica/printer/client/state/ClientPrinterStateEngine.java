@@ -132,6 +132,8 @@ public final class ClientPrinterStateEngine {
     private int disableReturnRetryDelayTicks;
     private int disableReturnRateLimitRetries;
     private int actionsDispatchedThisTick;
+    private int dynamicTickBudgetCap = Integer.MAX_VALUE;
+    private boolean hitRateLimitThisTick;
     private volatile int blockedHotbarShulkerSlot = -1;
 
     private ClientPrinterStateEngine() {
@@ -164,7 +166,7 @@ public final class ClientPrinterStateEngine {
     }
 
     public synchronized int remainingActionBudgetThisTick() {
-        return Math.max(0, maxActionsPerTick() - actionsDispatchedThisTick);
+        return Math.max(0, effectiveMaxActionsPerTick() - actionsDispatchedThisTick);
     }
 
     private int maxActionsPerTick() {
@@ -174,8 +176,21 @@ public final class ClientPrinterStateEngine {
                 : PrinterConstants.DEFAULT_MAX_ACTIONS_PER_TICK;
     }
 
+    private int effectiveMaxActionsPerTick() {
+        int serverLimit = maxActionsPerTick();
+        return Math.max(1, Math.min(serverLimit, dynamicTickBudgetCap));
+    }
+
+    private void onRateLimitedFeedback() {
+        hitRateLimitThisTick = true;
+        int serverLimit = maxActionsPerTick();
+        int current = Math.min(serverLimit, dynamicTickBudgetCap);
+        int floor = Math.min(serverLimit, Math.max(16, serverLimit / 4));
+        dynamicTickBudgetCap = Math.max(floor, current / 2);
+    }
+
     private boolean canAffordActionCost(int cost) {
-        return actionsDispatchedThisTick + Math.max(1, cost) <= maxActionsPerTick();
+        return actionsDispatchedThisTick + Math.max(1, cost) <= effectiveMaxActionsPerTick();
     }
 
     public synchronized boolean hasInFlightRequests() {
@@ -305,6 +320,8 @@ public final class ClientPrinterStateEngine {
         clearDisableReturnState();
         blockedHotbarShulkerSlot = -1;
         actionsDispatchedThisTick = 0;
+        dynamicTickBudgetCap = Integer.MAX_VALUE;
+        hitRateLimitThisTick = false;
         if (state == SchedulerState.DRAINING_FOR_DISABLE && !ring.isEmpty()) {
             deferredExternalAction = null;
             resyncAfterExternalEnd = true;
@@ -349,6 +366,8 @@ public final class ClientPrinterStateEngine {
         resyncAfterExternalEnd = false;
         suppressUseItemOpen = false;
         actionsDispatchedThisTick = 0;
+        dynamicTickBudgetCap = Integer.MAX_VALUE;
+        hitRateLimitThisTick = false;
         clearDisableReturnState();
         blockedHotbarShulkerSlot = -1;
         state = SchedulerState.IDLE;
@@ -367,6 +386,8 @@ public final class ClientPrinterStateEngine {
         resyncAfterExternalEnd = false;
         suppressUseItemOpen = false;
         actionsDispatchedThisTick = 0;
+        dynamicTickBudgetCap = Integer.MAX_VALUE;
+        hitRateLimitThisTick = false;
         clearDisableReturnState();
         blockedHotbarShulkerSlot = -1;
         if (mc.player == null) {
@@ -1307,7 +1328,11 @@ public final class ClientPrinterStateEngine {
             return;
         }
         if (resp.status() != PlaceStatus.SUCCESS) {
-            markCooldown(pending.pos());
+            if (resp.status() == PlaceStatus.RATE_LIMITED) {
+                onRateLimitedFeedback();
+            } else if (resp.status() != PlaceStatus.INSUFFICIENT_ITEMS) {
+                markCooldown(pending.pos());
+            }
             if (resp.status() == PlaceStatus.UNKNOWN_BLOCK) {
                 PrinterServerGuard.get().compatFilter().markRuntimeUnsupportedBlock(pending.blockId());
             } else if (resp.status() == PlaceStatus.UNKNOWN_ITEM) {
@@ -1336,14 +1361,26 @@ public final class ClientPrinterStateEngine {
             return;
         }
         long mask = resp.successMask();
+        byte[] failReasons = resp.perEntryFailReasons();
         OptimisticBlockPlacementTracker.get().completeMask(mc, resp.requestId(), mask);
         List<WireBlockPos> positions = pending.positions();
         boolean allSucceeded = true;
+        boolean hitRateLimit = false;
         for (int i = 0; i < positions.size() && i < 64; i++) {
             if ((mask & (1L << i)) == 0L) {
                 allSucceeded = false;
-                markCooldown(positions.get(i));
+                byte reason = (failReasons != null && i < failReasons.length)
+                        ? failReasons[i]
+                        : PlaceStatus.INVALID_STATE.wireId();
+                if (reason == PlaceStatus.RATE_LIMITED.wireId()) {
+                    hitRateLimit = true;
+                } else if (reason != PlaceStatus.INSUFFICIENT_ITEMS.wireId()) {
+                    markCooldown(positions.get(i));
+                }
             }
+        }
+        if (hitRateLimit) {
+            onRateLimitedFeedback();
         }
         boolean creative = mc.player != null && mc.player.hasInfiniteMaterials();
         boolean fastPath = false;
@@ -1370,13 +1407,18 @@ public final class ClientPrinterStateEngine {
             confirmedSnapshot.applySwap(pending.slotA(), pending.slotB());
             fastPath = confirmedSnapshot.getStack(pending.slotA()).equals(resp.afterA())
                     && confirmedSnapshot.getStack(pending.slotB()).equals(resp.afterB());
-        } else if (state == SchedulerState.DRAINING_FOR_DISABLE && pendingReturnOnDisable) {
-            if (resp.status() == SwapStatus.RATE_LIMITED
-                    && disableReturnRateLimitRetries < MAX_DISABLE_RATE_LIMIT_RETRIES) {
-                disableReturnRateLimitRetries++;
-                disableReturnRetryDelayTicks = 1;
-            } else {
-                pendingReturnOnDisable = false;
+        } else {
+            if (resp.status() == SwapStatus.RATE_LIMITED) {
+                onRateLimitedFeedback();
+            }
+            if (state == SchedulerState.DRAINING_FOR_DISABLE && pendingReturnOnDisable) {
+                if (resp.status() == SwapStatus.RATE_LIMITED
+                        && disableReturnRateLimitRetries < MAX_DISABLE_RATE_LIMIT_RETRIES) {
+                    disableReturnRateLimitRetries++;
+                    disableReturnRetryDelayTicks = 1;
+                } else {
+                    pendingReturnOnDisable = false;
+                }
             }
         }
         if (!fastPath) {
@@ -1399,7 +1441,9 @@ public final class ClientPrinterStateEngine {
             confirmedSnapshot.applyMerge(pending.slotA(), pending.slotB(), pending.maxStackSize());
             fastPath = confirmedSnapshot.getStack(pending.slotA()).equals(resp.afterA())
                     && confirmedSnapshot.getStack(pending.slotB()).equals(resp.afterB());
-        } else if (resp.status() != MergeStatus.RATE_LIMITED) {
+        } else if (resp.status() == MergeStatus.RATE_LIMITED) {
+            onRateLimitedFeedback();
+        } else {
             markMergePairCooldown(pending.slotA(), pending.slotB());
         }
         if (!fastPath) {
@@ -1419,8 +1463,12 @@ public final class ClientPrinterStateEngine {
         }
         boolean creative = mc.player != null && mc.player.hasInfiniteMaterials();
         boolean fullSuccess = resp.swapStatus() == SwapStatus.SUCCESS && resp.placeStatus() == PlaceStatus.SUCCESS;
-        if (resp.placeStatus() != PlaceStatus.SUCCESS) {
-            markCooldown(pending.pos());
+        if (resp.swapStatus() == SwapStatus.RATE_LIMITED || resp.placeStatus() == PlaceStatus.RATE_LIMITED) {
+            onRateLimitedFeedback();
+        } else if (resp.placeStatus() != PlaceStatus.SUCCESS) {
+            if (resp.placeStatus() != PlaceStatus.INSUFFICIENT_ITEMS) {
+                markCooldown(pending.pos());
+            }
             if (resp.placeStatus() == PlaceStatus.UNKNOWN_BLOCK) {
                 PrinterServerGuard.get().compatFilter().markRuntimeUnsupportedBlock(pending.blockId());
             } else if (resp.placeStatus() == PlaceStatus.UNKNOWN_ITEM) {
@@ -1459,10 +1507,14 @@ public final class ClientPrinterStateEngine {
         );
         List<WireBlockPos> positions = pending.positions();
         boolean allSucceeded = resp.swapStatus() == SwapStatus.SUCCESS;
-        for (int i = 0; i < positions.size() && i < 64; i++) {
-            if ((mask & (1L << i)) == 0L) {
-                allSucceeded = false;
-                markCooldown(positions.get(i));
+        if (resp.swapStatus() == SwapStatus.RATE_LIMITED) {
+            onRateLimitedFeedback();
+        } else {
+            for (int i = 0; i < positions.size() && i < 64; i++) {
+                if ((mask & (1L << i)) == 0L) {
+                    allSucceeded = false;
+                    markCooldown(positions.get(i));
+                }
             }
         }
         boolean creative = mc.player != null && mc.player.hasInfiniteMaterials();
@@ -1489,7 +1541,9 @@ public final class ClientPrinterStateEngine {
             }
             return;
         }
-        if (resp.status() != InteractStatus.SUCCESS) {
+        if (resp.status() == InteractStatus.RATE_LIMITED) {
+            onRateLimitedFeedback();
+        } else if (resp.status() != InteractStatus.SUCCESS) {
             markCooldown(pending.pos());
         }
         int targetOuter = pending.hand() == WireHand.OFF_HAND ? PrinterConstants.OFFHAND_SLOT : pending.hotbarSlot();
@@ -1513,7 +1567,9 @@ public final class ClientPrinterStateEngine {
             }
             return;
         }
-        if (resp.status() != BreakStatus.SUCCESS) {
+        if (resp.status() == BreakStatus.RATE_LIMITED) {
+            onRateLimitedFeedback();
+        } else if (resp.status() != BreakStatus.SUCCESS) {
             markCooldown(pending.pos());
         }
         boolean creative = mc.player != null && mc.player.hasInfiniteMaterials();
@@ -1569,8 +1625,12 @@ public final class ClientPrinterStateEngine {
     ) {
         if (result instanceof AtomicActionResult.Place placeRes && step instanceof PendingAction.PendingPlace pending) {
             var r = placeRes.response();
-            if (r.status() != PlaceStatus.SUCCESS) {
-                markCooldown(pending.pos());
+            if (r.status() == PlaceStatus.RATE_LIMITED) {
+                onRateLimitedFeedback();
+            } else if (r.status() != PlaceStatus.SUCCESS) {
+                if (r.status() != PlaceStatus.INSUFFICIENT_ITEMS) {
+                    markCooldown(pending.pos());
+                }
                 if (r.status() == PlaceStatus.UNKNOWN_BLOCK) {
                     PrinterServerGuard.get().compatFilter().markRuntimeUnsupportedBlock(pending.blockId());
                 } else if (r.status() == PlaceStatus.UNKNOWN_ITEM) {
@@ -1582,11 +1642,23 @@ public final class ClientPrinterStateEngine {
         } else if (result instanceof AtomicActionResult.MultiPlace multiRes && step instanceof PendingAction.PendingMultiPlace pending) {
             var r = multiRes.response();
             long mask = r.successMask();
+            byte[] failReasons = r.perEntryFailReasons();
             List<WireBlockPos> positions = pending.positions();
+            boolean hitRateLimit = false;
             for (int i = 0; i < positions.size() && i < 64; i++) {
                 if ((mask & (1L << i)) == 0L) {
-                    markCooldown(positions.get(i));
+                    byte reason = (failReasons != null && i < failReasons.length)
+                            ? failReasons[i]
+                            : PlaceStatus.INVALID_STATE.wireId();
+                    if (reason == PlaceStatus.RATE_LIMITED.wireId()) {
+                        hitRateLimit = true;
+                    } else if (reason != PlaceStatus.INSUFFICIENT_ITEMS.wireId()) {
+                        markCooldown(positions.get(i));
+                    }
                 }
+            }
+            if (hitRateLimit) {
+                onRateLimitedFeedback();
             }
             confirmedSnapshot.reconcileOuterSlotAuthoritative(pending.hotbarSlot(), r.afterHotbarStack());
             touchedOuterSlots.add((int) pending.hotbarSlot());
@@ -1594,6 +1666,8 @@ public final class ClientPrinterStateEngine {
             var r = swapRes.response();
             if (r.status() == SwapStatus.SUCCESS) {
                 confirmedSnapshot.applySwap(pending.slotA(), pending.slotB());
+            } else if (r.status() == SwapStatus.RATE_LIMITED) {
+                onRateLimitedFeedback();
             }
             reconcileSlotRef(pending.slotA(), r.afterA());
             reconcileSlotRef(pending.slotB(), r.afterB());
@@ -1604,7 +1678,9 @@ public final class ClientPrinterStateEngine {
             if (r.swapStatus() == SwapStatus.SUCCESS) {
                 confirmedSnapshot.applySwap(pending.sourceSlot(), SlotRef.playerSlot(pending.targetOuterSlot()));
             }
-            if (r.placeStatus() != PlaceStatus.SUCCESS) {
+            if (r.swapStatus() == SwapStatus.RATE_LIMITED || r.placeStatus() == PlaceStatus.RATE_LIMITED) {
+                onRateLimitedFeedback();
+            } else if (r.placeStatus() != PlaceStatus.SUCCESS && r.placeStatus() != PlaceStatus.INSUFFICIENT_ITEMS) {
                 markCooldown(pending.pos());
             }
             reconcileSlotRef(pending.sourceSlot(), r.afterSource());
@@ -1622,10 +1698,14 @@ public final class ClientPrinterStateEngine {
                     r.requestId(),
                     r.swapStatus() == SwapStatus.SUCCESS ? mask : 0L
             );
-            List<WireBlockPos> positions = pending.positions();
-            for (int i = 0; i < positions.size() && i < 64; i++) {
-                if ((mask & (1L << i)) == 0L) {
-                    markCooldown(positions.get(i));
+            if (r.swapStatus() == SwapStatus.RATE_LIMITED) {
+                onRateLimitedFeedback();
+            } else {
+                List<WireBlockPos> positions = pending.positions();
+                for (int i = 0; i < positions.size() && i < 64; i++) {
+                    if ((mask & (1L << i)) == 0L) {
+                        markCooldown(positions.get(i));
+                    }
                 }
             }
             reconcileSlotRef(pending.sourceSlot(), r.afterSource());
@@ -1634,7 +1714,9 @@ public final class ClientPrinterStateEngine {
             touchedOuterSlots.add((int) pending.hotbarSlot());
         } else if (result instanceof AtomicActionResult.Interact interactRes && step instanceof PendingAction.PendingInteract pending) {
             var r = interactRes.response();
-            if (r.status() != InteractStatus.SUCCESS) {
+            if (r.status() == InteractStatus.RATE_LIMITED) {
+                onRateLimitedFeedback();
+            } else if (r.status() != InteractStatus.SUCCESS) {
                 markCooldown(pending.pos());
             }
             int targetOuter = pending.hand() == WireHand.OFF_HAND ? PrinterConstants.OFFHAND_SLOT : pending.hotbarSlot();
@@ -1642,7 +1724,9 @@ public final class ClientPrinterStateEngine {
             touchedOuterSlots.add(targetOuter);
         } else if (result instanceof AtomicActionResult.InstantBreak breakRes && step instanceof PendingAction.PendingInstantBreak pending) {
             var r = breakRes.response();
-            if (r.status() != BreakStatus.SUCCESS) {
+            if (r.status() == BreakStatus.RATE_LIMITED) {
+                onRateLimitedFeedback();
+            } else if (r.status() != BreakStatus.SUCCESS) {
                 markCooldown(pending.pos());
             }
             confirmedSnapshot.reconcileOuterSlotAuthoritative(pending.hotbarSlot(), r.afterHotbarStack());
@@ -1658,7 +1742,9 @@ public final class ClientPrinterStateEngine {
             var r = mergeRes.response();
             if (r.status() == MergeStatus.SUCCESS) {
                 confirmedSnapshot.applyMerge(pending.slotA(), pending.slotB(), pending.maxStackSize());
-            } else if (r.status() != MergeStatus.RATE_LIMITED) {
+            } else if (r.status() == MergeStatus.RATE_LIMITED) {
+                onRateLimitedFeedback();
+            } else {
                 markMergePairCooldown(pending.slotA(), pending.slotB());
             }
             reconcileSlotRef(pending.slotA(), r.afterA());
@@ -1843,11 +1929,13 @@ public final class ClientPrinterStateEngine {
             Set<Integer> touchedInnerSlots,
             Set<String> candidateItemIds
     ) {
-        if (maybeShulkerRef.kind() == SlotRef.Kind.SHULKER_IN_PLAYER && maybeShulkerRef.outerSlot() == outerSlot) {
-            touchedInnerSlots.add(maybeShulkerRef.innerSlot());
-            WireItemStack inner = baseline.getStack(maybeShulkerRef);
-            if (!inner.empty()) {
-                candidateItemIds.add(inner.itemId());
+        if (maybeShulkerRef.outerSlot() == outerSlot) {
+            if (maybeShulkerRef.kind() == SlotRef.Kind.SHULKER_IN_PLAYER) {
+                touchedInnerSlots.add(maybeShulkerRef.innerSlot());
+            }
+            WireItemStack self = baseline.getStack(maybeShulkerRef);
+            if (!self.empty()) {
+                candidateItemIds.add(self.itemId());
             }
             WireItemStack peer = baseline.getStack(peerRef);
             if (!peer.empty()) {
@@ -1900,7 +1988,7 @@ public final class ClientPrinterStateEngine {
             return true;
         }
         if (expected.empty()) {
-            return false;
+            return !actual.empty() && candidateItemIds.contains(actual.itemId());
         }
         if (actual.itemId().equals(expected.itemId())) {
             return true;
@@ -2015,6 +2103,11 @@ public final class ClientPrinterStateEngine {
     }
 
     public synchronized void onClientTick(Minecraft mc) {
+        if (!hitRateLimitThisTick && dynamicTickBudgetCap < maxActionsPerTick()) {
+            int step = Math.max(8, maxActionsPerTick() / 8);
+            dynamicTickBudgetCap = Math.min(maxActionsPerTick(), dynamicTickBudgetCap + step);
+        }
+        hitRateLimitThisTick = false;
         actionsDispatchedThisTick = 0;
         if (state == SchedulerState.IDLE) {
             return;

@@ -1,13 +1,16 @@
 package pwt.litematica.printer.client.platform;
 
 import com.mojang.blaze3d.platform.InputConstants;
+import fi.dy.masa.litematica.config.Configs;
 import fi.dy.masa.litematica.data.DataManager;
 import fi.dy.masa.litematica.schematic.placement.SchematicPlacement;
 import fi.dy.masa.litematica.schematic.placement.SchematicPlacementManager;
 import fi.dy.masa.litematica.schematic.placement.SubRegionPlacement;
+import fi.dy.masa.litematica.schematic.verifier.SchematicVerifier;
 import fi.dy.masa.litematica.selection.AreaSelection;
 import fi.dy.masa.litematica.selection.Box;
 import fi.dy.masa.litematica.selection.SelectionMode;
+import fi.dy.masa.litematica.util.SchematicWorldRefresher;
 import fi.dy.masa.litematica.world.SchematicWorldHandler;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.screens.Screen;
@@ -220,6 +223,21 @@ public final class ClientPlatformAdapterImpl implements ClientPlatformAdapter {
     @Override
     public @Nullable Level getSchematicWorld() {
         return SchematicWorldHandler.getSchematicWorld();
+    }
+
+    @Override
+    public void notifySchematicVerifierBlockChange(BlockPos pos) {
+        if (pos != null) {
+            SchematicVerifier.markVerifierBlockChanges(pos);
+        }
+    }
+
+    @Override
+    public void notifySchematicChunkRenderUpdate(int chunkX, int chunkZ) {
+        if (Configs.Visuals.ENABLE_RENDERING.getBooleanValue()
+                && Configs.Visuals.ENABLE_SCHEMATIC_RENDERING.getBooleanValue()) {
+            SchematicWorldRefresher.INSTANCE.markSchematicChunksForRenderUpdate(chunkX, chunkZ);
+        }
     }
 
     @Override

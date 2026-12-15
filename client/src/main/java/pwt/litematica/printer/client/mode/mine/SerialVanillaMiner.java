@@ -10,6 +10,7 @@ import net.minecraft.world.level.block.state.BlockState;
 import org.jetbrains.annotations.Nullable;
 import pwt.litematica.printer.client.config.PrinterSettings;
 import pwt.litematica.printer.client.mode.ToolEvaluator;
+import pwt.litematica.printer.client.scan.TimeBudgetedAreaScanner;
 import pwt.litematica.printer.client.state.ClientPrinterStateEngine;
 
 /**
@@ -50,9 +51,7 @@ public final class SerialVanillaMiner {
             reset(mc);
             return false;
         }
-        double reachSqr = (reachDistance + 0.5) * (reachDistance + 0.5);
-        if (player.getEyePosition().distanceToSqr(
-                activePos.getX() + 0.5, activePos.getY() + 0.5, activePos.getZ() + 0.5) > reachSqr) {
+        if (!TimeBudgetedAreaScanner.isWithinReach(player, activePos, reachDistance)) {
             reset(mc);
             return false;
         }

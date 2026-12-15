@@ -22,7 +22,9 @@ import net.minecraft.world.level.block.piston.PistonBaseBlock;
 import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.phys.shapes.CollisionContext;
 import org.jetbrains.annotations.Nullable;
+import pwt.litematica.printer.client.config.PrinterSettings;
 import pwt.litematica.printer.client.mode.ToolEvaluator;
+import pwt.litematica.printer.client.scan.TimeBudgetedAreaScanner;
 import pwt.litematica.printer.client.state.ClientWireConverter;
 import pwt.litematica.printer.common.logic.BedrockRedstoneGuard;
 import pwt.litematica.printer.common.logic.ScanBox;
@@ -475,6 +477,7 @@ public final class BedrockLayoutPlanner {
     ) {
         return isReplaceableInBounds(level, pos)
                 && reachBox.contains(pos.getX(), pos.getY(), pos.getZ())
+                && TimeBudgetedAreaScanner.isWithinReach(player, pos, PrinterSettings.get().reachDistance())
                 && player.isWithinBlockInteractionRange(pos, REACH_SAFETY_BUFFER);
     }
 

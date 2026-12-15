@@ -20,6 +20,7 @@ import org.jetbrains.annotations.Nullable;
 import pwt.litematica.printer.client.config.PrinterSettings;
 import pwt.litematica.printer.client.network.PrinterServerGuard;
 import pwt.litematica.printer.client.platform.ClientPlatformAdapter;
+import pwt.litematica.printer.client.scan.TimeBudgetedAreaScanner;
 import pwt.litematica.printer.client.scheduler.ItemPredicates;
 import pwt.litematica.printer.client.scheduler.ScheduleMode;
 import pwt.litematica.printer.client.state.ClientPrinterStateEngine;
@@ -202,6 +203,7 @@ public final class FloatingCandlePlanner {
             Level schematicWorld,
             LocalPlayer player,
             ScanBox reachBox,
+            double reachDistance,
             ClientPlatformAdapter platform
     ) {
         if (!PrinterSettings.get().floatingCandlesEnabled()) {
@@ -224,7 +226,7 @@ public final class FloatingCandlePlanner {
         String tempItemId = ClientWireConverter.getItemId(tempItem);
         WireBlockState tempWireState = ClientWireConverter.toWireBlockState(tempBlock.defaultBlockState());
 
-        cleanupCompletedTempSupports(mc, clientLevel, reachBox, tempBlock, tempWireState, engine);
+        cleanupCompletedTempSupports(mc, clientLevel, player, reachBox, reachDistance, tempBlock, tempWireState, engine);
 
         if (incompleteCandlesInScope.isEmpty() || !engine.canScheduleNewRequests()) {
             return;
@@ -233,6 +235,7 @@ public final class FloatingCandlePlanner {
         List<BlockPos> candidates = new ArrayList<>();
         for (BlockPos candlePos : incompleteCandlesInScope) {
             if (reachBox.contains(candlePos.getX(), candlePos.getY(), candlePos.getZ())
+                    && TimeBudgetedAreaScanner.isWithinReach(player, candlePos, reachDistance)
                     && columnPolicy.isHighestIncompleteCandleInColumn(candlePos.getX(), candlePos.getY(), candlePos.getZ())) {
                 candidates.add(candlePos);
             }
@@ -254,6 +257,7 @@ public final class FloatingCandlePlanner {
             }
             BlockPos supportPos = candlePos.below();
             if (!reachBox.contains(supportPos.getX(), supportPos.getY(), supportPos.getZ())
+                    || !TimeBudgetedAreaScanner.isWithinReach(player, supportPos, reachDistance)
                     || !clientLevel.isInWorldBounds(supportPos)) {
                 continue;
             }
@@ -341,7 +345,9 @@ public final class FloatingCandlePlanner {
     private void cleanupCompletedTempSupports(
             Minecraft mc,
             ClientLevel level,
+            LocalPlayer player,
             ScanBox reachBox,
+            double reachDistance,
             Block tempBlock,
             WireBlockState tempWireState,
             ClientPrinterStateEngine engine
@@ -360,7 +366,8 @@ public final class FloatingCandlePlanner {
             if (!(above.getBlock() instanceof CandleBlock)) {
                 continue;
             }
-            if (!reachBox.contains(supportPos.getX(), supportPos.getY(), supportPos.getZ())) {
+            if (!reachBox.contains(supportPos.getX(), supportPos.getY(), supportPos.getZ())
+                    || !TimeBudgetedAreaScanner.isWithinReach(player, supportPos, reachDistance)) {
                 continue;
             }
             WireBlockPos wireSupport = ClientWireConverter.toWireBlockPos(supportPos);

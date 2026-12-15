@@ -66,6 +66,7 @@ public final class PrinterSettings {
     private volatile boolean placeLavaWithBucket = false;
     private volatile boolean placeWaterWithIce = false;
     private volatile boolean copySignText = false;
+    private volatile boolean printGravityBlockCheck = true;
     private volatile boolean preventIntentionalGameDesign = true;
 
     // Automated interactions (all default false)
@@ -97,7 +98,6 @@ public final class PrinterSettings {
     // Fill mode
     private volatile FillSourceMode fillSourceMode = FillSourceMode.HELD_ITEM;
     private final List<String> fillBlockIds = new ArrayList<>();
-    private volatile boolean fillGravitySupportCheck = true;
     private volatile boolean fillReplaceFluids = true;
 
     // Mine mode
@@ -294,6 +294,14 @@ public final class PrinterSettings {
         this.copySignText = copySignText;
     }
 
+    public boolean printGravityBlockCheck() {
+        return printGravityBlockCheck;
+    }
+
+    public void setPrintGravityBlockCheck(boolean printGravityBlockCheck) {
+        this.printGravityBlockCheck = printGravityBlockCheck;
+    }
+
     public boolean preventIntentionalGameDesign() {
         return preventIntentionalGameDesign;
     }
@@ -482,14 +490,6 @@ public final class PrinterSettings {
         if (ids != null) {
             fillBlockIds.addAll(ids);
         }
-    }
-
-    public boolean fillGravitySupportCheck() {
-        return fillGravitySupportCheck;
-    }
-
-    public void setFillGravitySupportCheck(boolean fillGravitySupportCheck) {
-        this.fillGravitySupportCheck = fillGravitySupportCheck;
     }
 
     public boolean fillReplaceFluids() {

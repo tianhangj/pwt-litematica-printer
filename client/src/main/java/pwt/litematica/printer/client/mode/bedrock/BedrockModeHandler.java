@@ -301,7 +301,7 @@ public final class BedrockModeHandler implements ModeHandler {
         boolean protectVoidFloor = settings.bedrockProtectVoidFloor();
         int minWorldY = level.getMinY();
 
-        scanner.scan(activeBoxes, settings.scanTimeBudgetMs(), scanOrder, pos -> {
+        scanner.scan(player, settings.reachDistance(), activeBoxes, settings.scanTimeBudgetMs(), scanOrder, pos -> {
             if (activeTasks.size() >= maxConcurrent
                     || !engine.canScheduleNewRequests()
                     || !reservation.canReserveNewTask(false)) {
@@ -380,7 +380,7 @@ public final class BedrockModeHandler implements ModeHandler {
         final BlockPos[] fallbackNonInstant = {null};
         final double[] fallbackDistSqr = {Double.MAX_VALUE};
 
-        breakBlockScanner.scan(activeBoxes, breakBudgetMs, TimeBudgetedAreaScanner.ScanOrder.TOP_DOWN, pos -> {
+        breakBlockScanner.scan(player, settings.reachDistance(), activeBoxes, breakBudgetMs, TimeBudgetedAreaScanner.ScanOrder.TOP_DOWN, pos -> {
             if (!engine.canScheduleNewRequests()) {
                 return false;
             }

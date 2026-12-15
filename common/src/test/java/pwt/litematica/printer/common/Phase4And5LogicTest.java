@@ -68,6 +68,39 @@ class Phase4And5LogicTest {
     }
 
     @Test
+    void scanBoxIsBlockWithinSphereMatchesVanillaAabbDistance() {
+        double eyeX = 0.5;
+        double eyeY = 64.62;
+        double eyeZ = 0.5;
+        double reach = 4.5;
+
+        // Block containing eye is always within reach (dist = 0)
+        assertTrue(ScanBox.isBlockWithinSphere(eyeX, eyeY, eyeZ, 0, 64, 0, reach));
+
+        // Axis-aligned block at x=4: nearest face is x=4.0, dist = 3.5 < 4.5 -> inside
+        assertTrue(ScanBox.isBlockWithinSphere(eyeX, eyeY, eyeZ, 4, 64, 0, reach));
+        // Axis-aligned block at x=5: nearest face is x=5.0, dist = 4.5 == 4.5 -> strictly outside (<)
+        assertFalse(ScanBox.isBlockWithinSphere(eyeX, eyeY, eyeZ, 5, 64, 0, reach));
+
+        // Cube corner (4, 68, 4) is inside reachBox but outside sphere:
+        // dx = 3.5, dy = 68 - 64.62 = 3.38, dz = 3.5 -> distSq = 12.25 + 11.4244 + 12.25 = 35.9244 >= 20.25
+        ScanBox box = ScanBox.reachBox(eyeX, eyeY, eyeZ, reach, -64, 319);
+        assertNotNull(box);
+        assertTrue(box.contains(4, 68, 4));
+        assertFalse(ScanBox.isBlockWithinSphere(eyeX, eyeY, eyeZ, 4, 68, 4, reach));
+
+        // 2D diagonal (3, 64, 3): dx = 2.5, dy = 0, dz = 2.5 -> distSq = 12.5 < 20.25 -> inside
+        assertTrue(ScanBox.isBlockWithinSphere(eyeX, eyeY, eyeZ, 3, 64, 3, reach));
+        // 2D diagonal (4, 64, 4): dx = 3.5, dy = 0, dz = 3.5 -> distSq = 24.5 >= 20.25 -> outside
+        assertFalse(ScanBox.isBlockWithinSphere(eyeX, eyeY, eyeZ, 4, 64, 4, reach));
+
+        // Invalid / non-positive reach or non-finite eye
+        assertFalse(ScanBox.isBlockWithinSphere(eyeX, eyeY, eyeZ, 0, 64, 0, 0.0));
+        assertFalse(ScanBox.isBlockWithinSphere(eyeX, eyeY, eyeZ, 0, 64, 0, -1.0));
+        assertFalse(ScanBox.isBlockWithinSphere(Double.NaN, eyeY, eyeZ, 0, 64, 0, reach));
+    }
+
+    @Test
     void floatingCandleColumnPolicyEnforcesTopDownAndSupportExceptions() {
         FloatingCandleColumnPolicy policy = new FloatingCandleColumnPolicy(List.of(
                 new WireBlockPos(4, 70, 8),

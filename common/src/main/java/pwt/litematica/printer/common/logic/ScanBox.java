@@ -64,6 +64,33 @@ public record ScanBox(int minX, int minY, int minZ, int maxX, int maxY, int maxZ
                 && z >= minZ && z <= maxZ;
     }
 
+    /**
+     * Checks whether the unit block AABB {@code [blockX..blockX+1, blockY..blockY+1, blockZ..blockZ+1]}
+     * is within spherical {@code reachDistance} of the player's eye position, matching vanilla
+     * {@code Player#isWithinBlockInteractionRange} ({@code new AABB(pos).distanceToSqr(eye) < reach * reach}).
+     */
+    public static boolean isBlockWithinSphere(
+            double eyeX,
+            double eyeY,
+            double eyeZ,
+            int blockX,
+            int blockY,
+            int blockZ,
+            double reachDistance
+    ) {
+        if (!Double.isFinite(eyeX)
+                || !Double.isFinite(eyeY)
+                || !Double.isFinite(eyeZ)
+                || !Double.isFinite(reachDistance)
+                || reachDistance <= 0.0) {
+            return false;
+        }
+        double dx = Math.max(Math.max(blockX - eyeX, eyeX - (blockX + 1.0)), 0.0);
+        double dy = Math.max(Math.max(blockY - eyeY, eyeY - (blockY + 1.0)), 0.0);
+        double dz = Math.max(Math.max(blockZ - eyeZ, eyeZ - (blockZ + 1.0)), 0.0);
+        return (dx * dx + dy * dy + dz * dz) < (reachDistance * reachDistance);
+    }
+
     public ScanBox intersect(ScanBox other) {
         if (other == null) {
             return null;

@@ -56,6 +56,10 @@ public interface ClientPlatformAdapter {
 
     @Nullable Level getSchematicWorld();
 
+    void notifySchematicVerifierBlockChange(BlockPos pos);
+
+    void notifySchematicChunkRenderUpdate(int chunkX, int chunkZ);
+
     boolean isStrippableLogPair(Block currentBlock, Block targetBlock);
 
     boolean isFlattenableToPath(Block block);
