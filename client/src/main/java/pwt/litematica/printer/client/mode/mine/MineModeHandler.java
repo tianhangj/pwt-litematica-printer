@@ -77,7 +77,7 @@ public final class MineModeHandler implements ModeHandler {
         List<ScanBox> activeBoxes = TimeBudgetedAreaScanner.intersectWithReachAndLayer(
                 sourceBoxes,
                 reachBox,
-                settings.respectRenderLayer(),
+                false,
                 platform
         );
         if (activeBoxes.isEmpty()) {
@@ -97,9 +97,6 @@ public final class MineModeHandler implements ModeHandler {
         scanner.scan(activeBoxes, settings.scanTimeBudgetMs(), TimeBudgetedAreaScanner.ScanOrder.TOP_DOWN, pos -> {
             if (!engine.canScheduleNewRequests()) {
                 return false;
-            }
-            if (settings.respectRenderLayer() && !platform.isPositionWithinRenderLayer(pos)) {
-                return true;
             }
             BlockState state = level.getBlockState(pos);
             if (state.isAir() || state.getBlock() instanceof LiquidBlock) {

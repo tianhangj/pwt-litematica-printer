@@ -112,7 +112,7 @@
   "pwt_printer.config.name.multi_place_batch_size": "批量放置上限",
   "pwt_printer.config.comment.multi_place_batch_size": "单个 VerifiedMultiPlace 包打包的最大坐标数（1..64）。",
   "pwt_printer.config.name.respect_render_layer": "遵循渲染层",
-  "pwt_printer.config.comment.respect_render_layer": "将扫描与放置限制在投影当前渲染层范围内。",
+  "pwt_printer.config.comment.respect_render_layer": "仅在打印模式下将扫描与放置限制在投影当前渲染层范围内（其他模式不受渲染层限制）。",
   "pwt_printer.config.name.optimistic_block_placement": "乐观估计方块放置",
   "pwt_printer.config.comment.optimistic_block_placement": "开启后，发送放置请求时立即在本地视觉上显示对应方块；收到服务端返回包后若放置失败或超时则自动撤回（默认关闭）。",
   "pwt_printer.config.name.easy_place_use_server_protocol": "投影轻松放置也使用服务端打印机协议",

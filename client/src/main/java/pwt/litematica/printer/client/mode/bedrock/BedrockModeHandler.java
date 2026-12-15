@@ -146,7 +146,7 @@ public final class BedrockModeHandler implements ModeHandler {
         List<ScanBox> activeBoxes = TimeBudgetedAreaScanner.intersectWithReachAndLayer(
                 sourceBoxes,
                 reachBox,
-                settings.respectRenderLayer(),
+                false,
                 platform
         );
         if (activeBoxes.isEmpty()) {
@@ -163,7 +163,7 @@ public final class BedrockModeHandler implements ModeHandler {
         } else if (serialMiner.isActive()) {
             BlockPos serialPos = serialMiner.activePos();
             if (!activeTasks.isEmpty() || serialPos == null || !isSerialBreakTargetValid(
-                    level, serialPos, activeBoxes, settings, platform, breakWhitelist, supportBlockIds, protectedPositions)) {
+                    level, serialPos, activeBoxes, breakWhitelist, supportBlockIds, protectedPositions)) {
                 serialMiner.reset(mc);
             } else if (serialMiner.tickActive(mc, level, player, settings.reachDistance())) {
                 return;
@@ -182,7 +182,7 @@ public final class BedrockModeHandler implements ModeHandler {
             double elapsedMs = (System.nanoTime() - tickStartNanos) / 1_000_000.0;
             double breakBudgetMs = Math.max(0.25, settings.scanTimeBudgetMs() - elapsedMs);
             scanAndBreakWhitelistedBlocks(
-                    mc, level, player, engine, platform, settings,
+                    mc, level, player, engine, settings,
                     activeBoxes, bedrockSlot, breakBudgetMs, breakWhitelist, supportBlockIds, protectedPositions
             );
         }
@@ -270,7 +270,7 @@ public final class BedrockModeHandler implements ModeHandler {
         if (!reservation.canReserveNewTask(false)) {
             if (activeTasks.isEmpty()
                     && settings.missingBlockRecordEnabled()
-                    && hasBedrockInReach(level, player, activeBoxes, settings, platform)) {
+                    && hasBedrockInReach(level, player, activeBoxes, settings)) {
                 if (totalPistons < 2) {
                     MissingBlockTracker.get().recordMissingFromOptimistic(
                             "minecraft:piston", MissingItemTrackerCore.RequirementKind.ANY, optimistic
@@ -308,9 +308,6 @@ public final class BedrockModeHandler implements ModeHandler {
                 return false;
             }
             if (protectVoidFloor && pos.getY() <= minWorldY) {
-                return true;
-            }
-            if (settings.respectRenderLayer() && !platform.isPositionWithinRenderLayer(pos)) {
                 return true;
             }
             if (!level.getBlockState(pos).is(Blocks.BEDROCK)) {
@@ -367,7 +364,6 @@ public final class BedrockModeHandler implements ModeHandler {
             ClientLevel level,
             LocalPlayer player,
             ClientPrinterStateEngine engine,
-            ClientPlatformAdapter platform,
             PrinterSettings settings,
             List<ScanBox> activeBoxes,
             byte bedrockSlot,
@@ -387,9 +383,6 @@ public final class BedrockModeHandler implements ModeHandler {
         breakBlockScanner.scan(activeBoxes, breakBudgetMs, TimeBudgetedAreaScanner.ScanOrder.TOP_DOWN, pos -> {
             if (!engine.canScheduleNewRequests()) {
                 return false;
-            }
-            if (settings.respectRenderLayer() && !platform.isPositionWithinRenderLayer(pos)) {
-                return true;
             }
             BlockState state = level.getBlockState(pos);
             if (state.isAir() || state.getBlock() instanceof LiquidBlock) {
@@ -509,16 +502,11 @@ public final class BedrockModeHandler implements ModeHandler {
             ClientLevel level,
             BlockPos pos,
             List<ScanBox> activeBoxes,
-            PrinterSettings settings,
-            ClientPlatformAdapter platform,
             Set<String> breakWhitelist,
             List<String> supportBlockIds,
             Set<WireBlockPos> protectedPositions
     ) {
         if (!isInsideAnyBox(activeBoxes, pos)) {
-            return false;
-        }
-        if (settings.respectRenderLayer() && !platform.isPositionWithinRenderLayer(pos)) {
             return false;
         }
         if (protectedPositions.contains(ClientWireConverter.toWireBlockPos(pos))) {
@@ -574,10 +562,8 @@ public final class BedrockModeHandler implements ModeHandler {
             ClientLevel level,
             LocalPlayer player,
             List<ScanBox> activeBoxes,
-            PrinterSettings settings,
-            ClientPlatformAdapter platform
+            PrinterSettings settings
     ) {
-        boolean checkLayer = settings.respectRenderLayer();
         boolean protectVoidFloor = settings.bedrockProtectVoidFloor();
         int minWorldY = level.getMinY();
         BlockPos.MutableBlockPos mutable = new BlockPos.MutableBlockPos();
@@ -589,9 +575,6 @@ public final class BedrockModeHandler implements ModeHandler {
                 for (int x = box.minX(); x <= box.maxX(); x++) {
                     for (int z = box.minZ(); z <= box.maxZ(); z++) {
                         mutable.set(x, y, z);
-                        if (checkLayer && !platform.isPositionWithinRenderLayer(mutable)) {
-                            continue;
-                        }
                         if (!MissingBlockTracker.get().isWithinReach(player, mutable)) {
                             continue;
                         }

@@ -81,7 +81,7 @@ public final class FluidModeHandler implements ModeHandler {
         List<ScanBox> activeBoxes = TimeBudgetedAreaScanner.intersectWithReachAndLayer(
                 platform.getSelectionBoxes(),
                 reachBox,
-                settings.respectRenderLayer(),
+                false,
                 platform
         );
         if (activeBoxes.isEmpty()) {
@@ -90,7 +90,7 @@ public final class FluidModeHandler implements ModeHandler {
 
         ReplacementChoice choice = pickReplacementBlock(player, engine);
         if (choice == null) {
-            recordMissingFluidReplacementIfNeeded(level, player, activeBoxes, settings, platform, engine);
+            recordMissingFluidReplacementIfNeeded(level, player, activeBoxes, settings, engine);
             return;
         }
 
@@ -103,9 +103,6 @@ public final class FluidModeHandler implements ModeHandler {
         scanner.scan(activeBoxes, settings.scanTimeBudgetMs(), TimeBudgetedAreaScanner.ScanOrder.BOTTOM_UP, pos -> {
             if (!engine.canScheduleNewRequests() || batchPlanner.size() >= maxCandidates) {
                 return false;
-            }
-            if (settings.respectRenderLayer() && !platform.isPositionWithinRenderLayer(pos)) {
-                return true;
             }
             BlockState state = level.getBlockState(pos);
             FluidState fluid = state.getFluidState();
@@ -181,13 +178,12 @@ public final class FluidModeHandler implements ModeHandler {
             LocalPlayer player,
             List<ScanBox> activeBoxes,
             PrinterSettings settings,
-            ClientPlatformAdapter platform,
             ClientPrinterStateEngine engine
     ) {
         if (!settings.missingBlockRecordEnabled() || settings.fluidReplacementBlockIds().isEmpty()) {
             return;
         }
-        if (!hasTargetFluidInReach(level, player, activeBoxes, settings, platform)) {
+        if (!hasTargetFluidInReach(level, player, activeBoxes, settings)) {
             return;
         }
         InventorySnapshot optimistic = engine.optimisticSnapshot();
@@ -213,20 +209,15 @@ public final class FluidModeHandler implements ModeHandler {
             ClientLevel level,
             LocalPlayer player,
             List<ScanBox> activeBoxes,
-            PrinterSettings settings,
-            ClientPlatformAdapter platform
+            PrinterSettings settings
     ) {
         boolean includeFlowing = settings.fluidIncludeFlowing();
-        boolean checkLayer = settings.respectRenderLayer();
         BlockPos.MutableBlockPos mutable = new BlockPos.MutableBlockPos();
         for (ScanBox box : activeBoxes) {
             for (int y = box.minY(); y <= box.maxY(); y++) {
                 for (int x = box.minX(); x <= box.maxX(); x++) {
                     for (int z = box.minZ(); z <= box.maxZ(); z++) {
                         mutable.set(x, y, z);
-                        if (checkLayer && !platform.isPositionWithinRenderLayer(mutable)) {
-                            continue;
-                        }
                         if (!MissingBlockTracker.get().isWithinReach(player, mutable)) {
                             continue;
                         }

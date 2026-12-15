@@ -82,7 +82,7 @@ public final class FillModeHandler implements ModeHandler {
         List<ScanBox> activeBoxes = TimeBudgetedAreaScanner.intersectWithReachAndLayer(
                 platform.getSelectionBoxes(),
                 reachBox,
-                settings.respectRenderLayer(),
+                false,
                 platform
         );
         if (activeBoxes.isEmpty()) {
@@ -91,7 +91,7 @@ public final class FillModeHandler implements ModeHandler {
 
         FillChoice choice = resolveFillChoice(player, engine, settings);
         if (choice == null) {
-            recordMissingFillBlocksIfNeeded(level, player, activeBoxes, settings, platform, engine);
+            recordMissingFillBlocksIfNeeded(level, player, activeBoxes, settings, engine);
             return;
         }
 
@@ -107,9 +107,6 @@ public final class FillModeHandler implements ModeHandler {
         scanner.scan(activeBoxes, settings.scanTimeBudgetMs(), TimeBudgetedAreaScanner.ScanOrder.BOTTOM_UP, pos -> {
             if (!engine.canScheduleNewRequests() || batchPlanner.size() >= maxCandidates) {
                 return false;
-            }
-            if (settings.respectRenderLayer() && !platform.isPositionWithinRenderLayer(pos)) {
-                return true;
             }
             BlockState state = level.getBlockState(pos);
             if (!state.isAir()) {
@@ -215,7 +212,6 @@ public final class FillModeHandler implements ModeHandler {
             LocalPlayer player,
             List<ScanBox> activeBoxes,
             PrinterSettings settings,
-            ClientPlatformAdapter platform,
             ClientPrinterStateEngine engine
     ) {
         if (!settings.missingBlockRecordEnabled()
@@ -223,7 +219,7 @@ public final class FillModeHandler implements ModeHandler {
                 || settings.fillBlockIds().isEmpty()) {
             return;
         }
-        if (!hasFillablePosInReach(level, player, activeBoxes, settings, platform)) {
+        if (!hasFillablePosInReach(level, player, activeBoxes, settings)) {
             return;
         }
         InventorySnapshot optimistic = engine.optimisticSnapshot();
@@ -248,20 +244,15 @@ public final class FillModeHandler implements ModeHandler {
             ClientLevel level,
             LocalPlayer player,
             List<ScanBox> activeBoxes,
-            PrinterSettings settings,
-            ClientPlatformAdapter platform
+            PrinterSettings settings
     ) {
         boolean replaceFluids = settings.fillReplaceFluids();
-        boolean checkLayer = settings.respectRenderLayer();
         BlockPos.MutableBlockPos mutable = new BlockPos.MutableBlockPos();
         for (ScanBox box : activeBoxes) {
             for (int y = box.minY(); y <= box.maxY(); y++) {
                 for (int x = box.minX(); x <= box.maxX(); x++) {
                     for (int z = box.minZ(); z <= box.maxZ(); z++) {
                         mutable.set(x, y, z);
-                        if (checkLayer && !platform.isPositionWithinRenderLayer(mutable)) {
-                            continue;
-                        }
                         if (!MissingBlockTracker.get().isWithinReach(player, mutable)) {
                             continue;
                         }
