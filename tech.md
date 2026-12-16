@@ -320,7 +320,7 @@ WireItemStack:
 | `autoStripLogs`（去皮） | 现有方块为可去皮原木/木头/菌柄/竹块，投影为对应去皮方块 | `AXE` 工具（带耐久保护） |
 | `autoPathShovelTop`（铲顶草径） | 现有方块为草方块/泥土/灰化土/砂土/菌丝/缠根泥土，投影为 `DIRT_PATH` | `SHOVEL` 工具（带耐久保护，且要求上方为空气） |
 | `autoCarvePumpkin`（去籽南瓜） | 现有方块为 `PUMPKIN`，投影为 `CARVED_PUMPKIN` | `SHEARS`（带耐久保护，服务端按点击面或玩家朝向计算 `FACING`） |
-| `autoBonemealCrops`（催熟作物） | 投影要求 `AGE` 高于当前态的 `CropBlock` / `BeetrootBlock` / `BonemealableBlock` | `BONE_MEAL` |
+| `autoBonemealCrops`（催熟作物） | 投影要求 `AGE` 高于当前态的 `CropBlock` / `BeetrootBlock` / `BonemealableBlock`，或从 `SHORT_GRASS`/`FERN`/`SEAGRASS` 催熟为高形态（`TALL_GRASS`/`LARGE_FERN`/`TALL_SEAGRASS`） | `BONE_MEAL` |
 | `autoChargeRespawnAnchor`（充能重生锚） | 现有与投影均为 `RESPAWN_ANCHOR`，且当前 `CHARGE < 目标 CHARGE` | `GLOWSTONE`（仅 `CHARGE < 4` 允许充能，受防爆炸守卫保护） |
 | **已有通用交互（均设独立开关且默认关闭）** | 红石中继器延迟、比较器模式、音符盒调音、阳光探测器反转、活板门/门/栅栏门/拉杆开关、蜡烛熄灭、堆肥桶填充、死珊瑚用活珊瑚替代放置等 | 通过 `VerifiedInteract` / 替代物品 `VerifiedPlace` 执行 |
 

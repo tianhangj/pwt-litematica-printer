@@ -5,6 +5,7 @@ import net.minecraft.client.multiplayer.ClientLevel;
 import net.minecraft.client.player.LocalPlayer;
 import net.minecraft.core.BlockPos;
 import net.minecraft.network.chat.Component;
+import net.minecraft.tags.FluidTags;
 import net.minecraft.world.item.Item;
 import net.minecraft.world.item.Items;
 import net.minecraft.world.level.Level;
@@ -255,6 +256,44 @@ public final class PrintModeHandler implements ModeHandler {
                 }
                 placementBlock = Blocks.CAULDRON;
                 placementState = Blocks.CAULDRON.defaultBlockState();
+            } else if (settings.autoBonemealCrops()
+                    && AutoInteractPlanner.getShortPlantForTallTarget(targetBlock) != null) {
+                Block shortBlock = AutoInteractPlanner.getShortPlantForTallTarget(targetBlock);
+                if (worldState.is(shortBlock)) {
+                    if (targetBlock.asItem() == Items.AIR
+                            || (!player.hasInfiniteMaterials()
+                                && !AutoInteractPlanner.hasItemAvailable(
+                                        engine.optimisticSnapshot(),
+                                        ClientWireConverter.getItemId(targetBlock.asItem())))) {
+                        return true;
+                    }
+                } else if (targetBlock == Blocks.TALL_SEAGRASS) {
+                    if (!compat.isBlockSupported(shortBlock)
+                            || !worldState.getFluidState().is(FluidTags.WATER)
+                            || !worldState.getFluidState().isSource()
+                            || !clientLevel.getBlockState(pos.above()).is(Blocks.WATER)) {
+                        return true;
+                    }
+                    placementBlock = shortBlock;
+                    placementState = shortBlock.defaultBlockState();
+                } else {
+                    Item tallItem = targetBlock.asItem();
+                    Item shortItem = shortBlock.asItem();
+                    if (!player.hasInfiniteMaterials()
+                            && compat.isBlockSupported(shortBlock)
+                            && (tallItem == Items.AIR || !AutoInteractPlanner.hasItemAvailable(
+                                    engine.optimisticSnapshot(), ClientWireConverter.getItemId(tallItem)))
+                            && shortItem != Items.AIR
+                            && AutoInteractPlanner.hasItemAvailable(
+                                    engine.optimisticSnapshot(), ClientWireConverter.getItemId(shortItem))
+                            && AutoInteractPlanner.hasItemAvailable(
+                                    engine.optimisticSnapshot(), "minecraft:bone_meal")
+                            && clientLevel.getBlockState(pos.above()).isAir()
+                            && shortBlock.defaultBlockState().canSurvive(clientLevel, pos)) {
+                        placementBlock = shortBlock;
+                        placementState = shortBlock.defaultBlockState();
+                    }
+                }
             } else if (settings.interactDeadCoralWithLive() && DEAD_CORAL_TO_LIVE.containsKey(targetBlock)) {
                 Block liveBlock = DEAD_CORAL_TO_LIVE.get(targetBlock);
                 if (liveBlock != null && compat.isBlockSupported(liveBlock)) {

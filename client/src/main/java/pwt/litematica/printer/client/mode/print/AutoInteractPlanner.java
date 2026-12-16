@@ -22,6 +22,7 @@ import net.minecraft.world.level.block.ComparatorBlock;
 import net.minecraft.world.level.block.ComposterBlock;
 import net.minecraft.world.level.block.DaylightDetectorBlock;
 import net.minecraft.world.level.block.DoorBlock;
+import net.minecraft.world.level.block.DoublePlantBlock;
 import net.minecraft.world.level.block.FenceGateBlock;
 import net.minecraft.world.level.block.FlowerPotBlock;
 import net.minecraft.world.level.block.LayeredCauldronBlock;
@@ -32,6 +33,7 @@ import net.minecraft.world.level.block.RespawnAnchorBlock;
 import net.minecraft.world.level.block.TrapDoorBlock;
 import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.level.block.state.properties.BlockStateProperties;
+import net.minecraft.world.level.block.state.properties.DoubleBlockHalf;
 import net.minecraft.world.level.block.state.properties.IntegerProperty;
 import net.minecraft.world.level.block.state.properties.Property;
 import net.minecraft.world.level.portal.PortalShape;
@@ -55,6 +57,7 @@ import pwt.litematica.printer.common.wire.WireDirection;
 import pwt.litematica.printer.common.wire.WireHand;
 import pwt.litematica.printer.common.wire.WireItemStack;
 
+import java.util.Map;
 import java.util.Optional;
 import java.util.function.Predicate;
 
@@ -64,7 +67,40 @@ import java.util.function.Predicate;
  * {@code VerifiedInteract} with {@link ExplosionSafetyGuard}.
  */
 public final class AutoInteractPlanner {
+    private static final Map<Block, Block> TALL_TO_SHORT_BONEMEAL_PLANTS = Map.of(
+            Blocks.TALL_GRASS, Blocks.SHORT_GRASS,
+            Blocks.LARGE_FERN, Blocks.FERN,
+            Blocks.TALL_SEAGRASS, Blocks.SEAGRASS
+    );
+
     private AutoInteractPlanner() {
+    }
+
+    static @Nullable Block getShortPlantForTallTarget(Block tallBlock) {
+        return TALL_TO_SHORT_BONEMEAL_PLANTS.get(tallBlock);
+    }
+
+    private static boolean canGrowTallPlant(
+            ClientLevel level,
+            BlockPos pos,
+            BlockState worldState,
+            BlockState schemState
+    ) {
+        Block expectedShort = getShortPlantForTallTarget(schemState.getBlock());
+        if (expectedShort == null
+                || !worldState.is(expectedShort)
+                || !schemState.hasProperty(DoublePlantBlock.HALF)
+                || schemState.getValue(DoublePlantBlock.HALF) != DoubleBlockHalf.LOWER) {
+            return false;
+        }
+        BlockPos above = pos.above();
+        if (!level.isInWorldBounds(above)) {
+            return false;
+        }
+        if (expectedShort == Blocks.SEAGRASS) {
+            return level.getBlockState(above).is(Blocks.WATER);
+        }
+        return level.getBlockState(above).isAir() && schemState.canSurvive(level, pos);
     }
 
     public static boolean tryHandle(
@@ -106,7 +142,7 @@ public final class AutoInteractPlanner {
         if (settings.autoCarvePumpkin() && tryCarvePumpkin(mc, level, player, pos, worldState, schemState, engine)) {
             return true;
         }
-        if (settings.autoBonemealCrops() && tryBonemeal(mc, level, pos, worldState, schemState, engine)) {
+        if (settings.autoBonemealCrops() && tryBonemeal(mc, level, player, pos, worldState, schemState, engine)) {
             return true;
         }
         if (settings.autoChargeRespawnAnchor() && tryChargeAnchor(mc, level, pos, worldState, schemState, engine)) {
@@ -434,19 +470,41 @@ public final class AutoInteractPlanner {
     private static boolean tryBonemeal(
             Minecraft mc,
             ClientLevel level,
+            LocalPlayer player,
             BlockPos pos,
             BlockState worldState,
             BlockState schemState,
             ClientPrinterStateEngine engine
     ) {
-        if (!worldState.is(schemState.getBlock()) || !(worldState.getBlock() instanceof BonemealableBlock)) {
+        if (!(worldState.getBlock() instanceof BonemealableBlock bonemealable)) {
             return false;
         }
-        IntegerProperty ageProp = findAgeProperty(worldState);
-        if (ageProp == null) {
+        boolean canGrow = false;
+        boolean hasDirectPlacementAlternative = false;
+        if (worldState.is(schemState.getBlock())) {
+            IntegerProperty ageProp = findAgeProperty(worldState);
+            canGrow = ageProp != null && worldState.getValue(ageProp) < schemState.getValue(ageProp);
+        } else {
+            Block expectedShort = getShortPlantForTallTarget(schemState.getBlock());
+            if (expectedShort != null && canGrowTallPlant(level, pos, worldState, schemState)) {
+                canGrow = true;
+                Item tallItem = schemState.getBlock().asItem();
+                if (tallItem != Items.AIR) {
+                    hasDirectPlacementAlternative = hasItemAvailable(
+                            engine.optimisticSnapshot(),
+                            ClientWireConverter.getItemId(tallItem)
+                    );
+                }
+            }
+        }
+        if (!canGrow) {
             return false;
         }
-        if (worldState.getValue(ageProp) >= schemState.getValue(ageProp)) {
+        InventorySnapshot optimistic = engine.optimisticSnapshot();
+        if (!player.hasInfiniteMaterials() && !hasItemAvailable(optimistic, "minecraft:bone_meal")) {
+            if (!hasDirectPlacementAlternative) {
+                recordMissingInteractItem(player, pos, optimistic, "minecraft:bone_meal", MissingItemTrackerCore.RequirementKind.ANY);
+            }
             return false;
         }
         return sendInteract(mc, level, pos, worldState, WireDirection.UP, "minecraft:bone_meal",
@@ -700,7 +758,7 @@ public final class AutoInteractPlanner {
         return null;
     }
 
-    private static boolean hasItemAvailable(InventorySnapshot snapshot, String itemId) {
+    static boolean hasItemAvailable(InventorySnapshot snapshot, String itemId) {
         return hasMatchingItemAvailable(snapshot, itemId, ItemPredicates.ANY_NON_EMPTY);
     }
 

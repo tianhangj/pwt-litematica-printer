@@ -177,7 +177,7 @@
   "pwt_printer.config.name.auto_carve_pumpkin": "自动去籽（南瓜）",
   "pwt_printer.config.comment.auto_carve_pumpkin": "使用剪刀将普通南瓜雕刻为雕刻南瓜（默认关闭）。",
   "pwt_printer.config.name.auto_bonemeal_crops": "自动催熟（作物）",
-  "pwt_printer.config.comment.auto_bonemeal_crops": "使用骨粉催熟作物至投影所需生长阶段（默认关闭）。",
+  "pwt_printer.config.comment.auto_bonemeal_crops": "使用骨粉催熟作物至投影所需生长阶段，并将草、蕨、海草催熟为对应高形态（默认关闭）。",
   "pwt_printer.config.name.auto_charge_respawn_anchor": "自动充能重生锚",
   "pwt_printer.config.comment.auto_charge_respawn_anchor": "使用萤石为重生锚充能至投影目标值（默认关闭）。",
   "pwt_printer.config.name.auto_pot_plants": "自动插花",
