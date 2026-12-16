@@ -50,6 +50,7 @@ public final class PrintModeHandler implements ModeHandler {
             Blocks.VOID_AIR,
             Blocks.WATER,
             Blocks.LAVA,
+            Blocks.BUBBLE_COLUMN,
             Blocks.BIG_DRIPLEAF_STEM,
             Blocks.MOVING_PISTON,
             Blocks.PISTON_HEAD,

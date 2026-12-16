@@ -80,6 +80,7 @@ public final class EasyPlaceServerProtocolHandler {
             Blocks.VOID_AIR,
             Blocks.WATER,
             Blocks.LAVA,
+            Blocks.BUBBLE_COLUMN,
             Blocks.WATER_CAULDRON,
             Blocks.LAVA_CAULDRON,
             Blocks.POWDER_SNOW_CAULDRON,

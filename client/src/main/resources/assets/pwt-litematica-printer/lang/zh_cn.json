@@ -150,7 +150,7 @@
   "pwt_printer.config.name.empty_shulker_box_only": "仅允许放置空潜影盒",
   "pwt_printer.config.comment.empty_shulker_box_only": "过滤所有含物品、战利品表或实体数据的非空潜影盒。",
   "pwt_printer.config.name.place_water_with_bucket": "水桶放水",
-  "pwt_printer.config.comment.place_water_with_bucket": "使用水桶放置水源或对可含水方块注水。",
+  "pwt_printer.config.comment.place_water_with_bucket": "使用水桶放置水源、气泡柱或对可含水方块注水。",
   "pwt_printer.config.name.place_lava_with_bucket": "岩浆桶放岩浆",
   "pwt_printer.config.comment.place_lava_with_bucket": "使用岩浆桶放置熔岩源。",
   "pwt_printer.config.name.place_water_with_ice": "放冰破水",

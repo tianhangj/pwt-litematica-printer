@@ -67,7 +67,7 @@ public final class WaterAndIcePlanner {
                         && worldState.getBlock() instanceof SimpleWaterloggedBlock
                         && worldState.hasProperty(BlockStateProperties.WATERLOGGED)
                         && !worldState.getValue(BlockStateProperties.WATERLOGGED);
-                boolean canFillFluidPos = schemState.is(Blocks.WATER)
+                boolean canFillFluidPos = (schemState.is(Blocks.WATER) || schemState.is(Blocks.BUBBLE_COLUMN))
                         && (worldState.isAir() || worldState.canBeReplaced(Fluids.WATER))
                         && !(worldState.getBlock() instanceof LiquidBlockContainer);
                 if (canWaterlogSameBlock || canFillFluidPos) {

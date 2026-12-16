@@ -150,7 +150,7 @@
   "pwt_printer.config.name.empty_shulker_box_only": "Empty Shulker Boxes Only",
   "pwt_printer.config.comment.empty_shulker_box_only": "Prevents placing non-empty shulker boxes from inventory.",
   "pwt_printer.config.name.place_water_with_bucket": "Place Water With Bucket",
-  "pwt_printer.config.comment.place_water_with_bucket": "Uses water buckets to place water sources / waterlog blocks.",
+  "pwt_printer.config.comment.place_water_with_bucket": "Uses water buckets to place water sources, bubble columns, or waterlog blocks.",
   "pwt_printer.config.name.place_lava_with_bucket": "Place Lava With Bucket",
   "pwt_printer.config.comment.place_lava_with_bucket": "Uses lava buckets to place lava sources.",
   "pwt_printer.config.name.place_water_with_ice": "Place Water With Ice",
