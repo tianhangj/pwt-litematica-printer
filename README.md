@@ -6,18 +6,16 @@
 
 - **运行环境**：Java 25、Fabric Loader `>= 0.19.3`
 - **服务端**：固定 Minecraft `26.1.2`
-  - 必需：Fabric API
-  - 可选：QuickShulker
+  - 必需：Fabric API、QuickShulker
 - **客户端**：Minecraft `26.1.2` / `26.2` / `26.3`（通用单包，高版本可通过 ViaVersion 连接 `26.1.2` 服务端；`26.1.2` 客户端内嵌服务端支持单人模式）
-  - 必需：Fabric API、MaLiLib、Litematica
-  - 可选：QuickShulker、ModMenu
+  - 必需：Fabric API、MaLiLib、Litematica、QuickShulker
 
 ## 主要功能
 
-- **五大工作模式**：打印（`Print`，不自动破坏错误/多余方块）、排流体（`Fluid`）、填充（`Fill`）、挖掘（`Mine`）、破基岩（`Bedrock`）。
+- **五大工作模式**：打印（`Print`）、排流体（`Fluid`）、填充（`Fill`）、挖掘（`Mine`）、破基岩（`Bedrock`）。
 - **高性能与安全校验**：无状态服务端权威校验与批量放置、客户端动态在途队列与单一专用快捷栏槽位调度、QuickShulker 并发防刷/防吞物品兼容。
-- **实用细节**：空潜影盒保护、浮空蜡烛、默认关闭的自动化交互（炼药锅、点火、去皮、催熟等）与防“刻意的游戏设计”维度爆炸拦截。
-- **配置与界面**：MaLiLib 配置面板（默认快捷键 `P + C`，总开关 `Caps Lock`）、支持拼音/模糊搜索的可视化方块选择器、状态 HUD 与右下角缺失方块记录。
+- **实用细节**：非空潜影盒保护、浮空蜡烛、默认关闭的自动化交互（炼药锅、点火、去皮、催熟等）与防“刻意的游戏设计”维度爆炸拦截。
+- **配置与界面**：MaLiLib 配置面板（默认快捷键 `Z + Y`，总开关 `Caps Lock`）、支持拼音/模糊搜索的可视化方块选择器、状态 HUD 与右下角缺失方块记录。
 
 ## 安装
 
