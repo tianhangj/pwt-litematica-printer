@@ -316,15 +316,16 @@ public final class AutoInteractPlanner {
                 && worldState.getValue(BlockStateProperties.AXIS) != schemState.getValue(BlockStateProperties.AXIS)) {
             return false;
         }
+        byte toolHotbar = engine.toolHotbarSlot();
         ToolEvaluator.ToolCandidate axe = ToolEvaluator.findMatchingTool(
-                player, engine.optimisticSnapshot(), engine.printerHotbarSlot(), platform::isAxe
+                player, engine.optimisticSnapshot(), toolHotbar, platform::isAxe
         );
         if (axe != null) {
-            return sendInteract(mc, level, pos, worldState, WireDirection.UP, axe.itemId(),
+            return sendInteract(mc, level, pos, worldState, WireDirection.UP, toolHotbar, axe.itemId(),
                     (byte) 0, PendingAction.ExpectedInteractEffect.DAMAGE_ONE, axe.durabilityPredicate(), engine);
         }
         if (player.hasInfiniteMaterials()) {
-            return sendInteract(mc, level, pos, worldState, WireDirection.UP, "minecraft:iron_axe",
+            return sendInteract(mc, level, pos, worldState, WireDirection.UP, toolHotbar, "minecraft:iron_axe",
                     (byte) 0, PendingAction.ExpectedInteractEffect.NONE, ItemPredicates.ANY_NON_EMPTY, engine);
         }
         return false;
@@ -394,15 +395,16 @@ public final class AutoInteractPlanner {
                 || !level.getBlockState(pos.above()).isAir()) {
             return false;
         }
+        byte toolHotbar = engine.toolHotbarSlot();
         ToolEvaluator.ToolCandidate shovel = ToolEvaluator.findMatchingTool(
-                player, engine.optimisticSnapshot(), engine.printerHotbarSlot(), platform::isShovel
+                player, engine.optimisticSnapshot(), toolHotbar, platform::isShovel
         );
         if (shovel != null) {
-            return sendInteract(mc, level, pos, worldState, WireDirection.UP, shovel.itemId(),
+            return sendInteract(mc, level, pos, worldState, WireDirection.UP, toolHotbar, shovel.itemId(),
                     (byte) 0, PendingAction.ExpectedInteractEffect.DAMAGE_ONE, shovel.durabilityPredicate(), engine);
         }
         if (player.hasInfiniteMaterials()) {
-            return sendInteract(mc, level, pos, worldState, WireDirection.UP, "minecraft:iron_shovel",
+            return sendInteract(mc, level, pos, worldState, WireDirection.UP, toolHotbar, "minecraft:iron_shovel",
                     (byte) 0, PendingAction.ExpectedInteractEffect.NONE, ItemPredicates.ANY_NON_EMPTY, engine);
         }
         return false;
@@ -423,15 +425,16 @@ public final class AutoInteractPlanner {
                 || !level.getBlockState(pos.above()).isAir()) {
             return false;
         }
+        byte toolHotbar = engine.toolHotbarSlot();
         ToolEvaluator.ToolCandidate hoe = ToolEvaluator.findMatchingTool(
-                player, engine.optimisticSnapshot(), engine.printerHotbarSlot(), platform::isHoe
+                player, engine.optimisticSnapshot(), toolHotbar, platform::isHoe
         );
         if (hoe != null) {
-            return sendInteract(mc, level, pos, worldState, WireDirection.UP, hoe.itemId(),
+            return sendInteract(mc, level, pos, worldState, WireDirection.UP, toolHotbar, hoe.itemId(),
                     (byte) 0, PendingAction.ExpectedInteractEffect.DAMAGE_ONE, hoe.durabilityPredicate(), engine);
         }
         if (player.hasInfiniteMaterials()) {
-            return sendInteract(mc, level, pos, worldState, WireDirection.UP, "minecraft:iron_hoe",
+            return sendInteract(mc, level, pos, worldState, WireDirection.UP, toolHotbar, "minecraft:iron_hoe",
                     (byte) 0, PendingAction.ExpectedInteractEffect.NONE, ItemPredicates.ANY_NON_EMPTY, engine);
         }
         return false;
@@ -449,19 +452,20 @@ public final class AutoInteractPlanner {
         if (!worldState.is(Blocks.PUMPKIN) || !schemState.is(Blocks.CARVED_PUMPKIN)) {
             return false;
         }
+        byte toolHotbar = engine.toolHotbarSlot();
         ToolEvaluator.ToolCandidate shears = ToolEvaluator.findMatchingTool(
-                player, engine.optimisticSnapshot(), engine.printerHotbarSlot(),
+                player, engine.optimisticSnapshot(), toolHotbar,
                 stack -> ClientWireConverter.getItemId(stack.getItem()).equals("minecraft:shears")
         );
         Direction facing = schemState.getValue(CarvedPumpkinBlock.FACING);
         if (shears != null) {
             return sendInteract(mc, level, pos, worldState, ClientWireConverter.toWireDirection(facing),
-                    "minecraft:shears", (byte) 0, PendingAction.ExpectedInteractEffect.DAMAGE_ONE,
+                    toolHotbar, "minecraft:shears", (byte) 0, PendingAction.ExpectedInteractEffect.DAMAGE_ONE,
                     shears.durabilityPredicate(), engine);
         }
         if (player.hasInfiniteMaterials()) {
             return sendInteract(mc, level, pos, worldState, ClientWireConverter.toWireDirection(facing),
-                    "minecraft:shears", (byte) 0, PendingAction.ExpectedInteractEffect.NONE,
+                    toolHotbar, "minecraft:shears", (byte) 0, PendingAction.ExpectedInteractEffect.NONE,
                     ItemPredicates.ANY_NON_EMPTY, engine);
         }
         return false;
@@ -637,17 +641,18 @@ public final class AutoInteractPlanner {
             if (block instanceof CampfireBlock
                     && worldState.getValue(CampfireBlock.LIT)
                     && !schemState.getValue(CampfireBlock.LIT)) {
+                byte toolHotbar = engine.toolHotbarSlot();
                 ToolEvaluator.ToolCandidate shovel = ToolEvaluator.findMatchingTool(
-                        player, engine.optimisticSnapshot(), engine.printerHotbarSlot(),
+                        player, engine.optimisticSnapshot(), toolHotbar,
                         ClientPlatformAdapter.get()::isShovel
                 );
                 if (shovel != null) {
-                    return sendInteract(mc, level, pos, worldState, WireDirection.UP, shovel.itemId(),
+                    return sendInteract(mc, level, pos, worldState, WireDirection.UP, toolHotbar, shovel.itemId(),
                             (byte) 0, PendingAction.ExpectedInteractEffect.DAMAGE_ONE,
                             shovel.durabilityPredicate(), engine);
                 }
                 if (player.hasInfiniteMaterials()) {
-                    return sendInteract(mc, level, pos, worldState, WireDirection.UP, "minecraft:iron_shovel",
+                    return sendInteract(mc, level, pos, worldState, WireDirection.UP, toolHotbar, "minecraft:iron_shovel",
                             (byte) 0, PendingAction.ExpectedInteractEffect.NONE,
                             ItemPredicates.ANY_NON_EMPTY, engine);
                 }
@@ -678,12 +683,13 @@ public final class AutoInteractPlanner {
             WireDirection face,
             ClientPrinterStateEngine engine
     ) {
+        byte toolHotbar = engine.toolHotbarSlot();
         ToolEvaluator.ToolCandidate flint = ToolEvaluator.findMatchingTool(
-                player, engine.optimisticSnapshot(), engine.printerHotbarSlot(),
+                player, engine.optimisticSnapshot(), toolHotbar,
                 stack -> "minecraft:flint_and_steel".equals(ClientWireConverter.getItemId(stack.getItem()))
         );
         if (flint != null) {
-            return sendInteract(mc, level, targetPos, targetState, face, "minecraft:flint_and_steel",
+            return sendInteract(mc, level, targetPos, targetState, face, toolHotbar, "minecraft:flint_and_steel",
                     (byte) 0, PendingAction.ExpectedInteractEffect.DAMAGE_ONE, flint.durabilityPredicate(), engine);
         }
         return sendInteract(mc, level, targetPos, targetState, face, "minecraft:fire_charge",
@@ -723,6 +729,34 @@ public final class AutoInteractPlanner {
             Predicate<WireItemStack> filter,
             ClientPrinterStateEngine engine
     ) {
+        return sendInteract(
+                mc,
+                level,
+                pos,
+                worldState,
+                face,
+                engine.printerHotbarSlot(),
+                expectedItemId,
+                flags,
+                effect,
+                filter,
+                engine
+        );
+    }
+
+    private static boolean sendInteract(
+            Minecraft mc,
+            ClientLevel level,
+            BlockPos pos,
+            BlockState worldState,
+            WireDirection face,
+            byte hotbarSlot,
+            String expectedItemId,
+            byte flags,
+            PendingAction.ExpectedInteractEffect effect,
+            Predicate<WireItemStack> filter,
+            ClientPrinterStateEngine engine
+    ) {
         if (!ExplosionSafetyGuard.isSafeToInteract(level, pos, worldState, expectedItemId)) {
             return false;
         }
@@ -731,6 +765,7 @@ public final class AutoInteractPlanner {
                 : (byte) (flags | PrinterConstants.INTERACT_FLAG_ALLOW_UNSAFE_EXPLOSIONS);
         return engine.scheduleInteract(
                 mc,
+                hotbarSlot,
                 WireHand.MAIN_HAND,
                 ClientWireConverter.toWireBlockPos(pos),
                 face,

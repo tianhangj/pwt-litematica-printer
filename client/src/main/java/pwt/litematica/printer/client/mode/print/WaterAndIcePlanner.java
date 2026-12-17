@@ -4,7 +4,9 @@ import net.minecraft.client.Minecraft;
 import net.minecraft.client.multiplayer.ClientLevel;
 import net.minecraft.client.player.LocalPlayer;
 import net.minecraft.core.BlockPos;
+import net.minecraft.core.Direction;
 import net.minecraft.tags.FluidTags;
+import net.minecraft.world.level.Level;
 import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.level.block.KelpBlock;
 import net.minecraft.world.level.block.KelpPlantBlock;
@@ -16,6 +18,7 @@ import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.level.block.state.properties.BlockStateProperties;
 import net.minecraft.world.level.material.FluidState;
 import net.minecraft.world.level.material.Fluids;
+import org.jetbrains.annotations.Nullable;
 import pwt.litematica.printer.client.config.PrinterSettings;
 import pwt.litematica.printer.client.mode.ToolEvaluator;
 import pwt.litematica.printer.client.platform.ClientPlatformAdapter;
@@ -127,30 +130,35 @@ public final class WaterAndIcePlanner {
             if (alreadyWaterSource) {
                 return false;
             }
+            if (settings.placeWaterWithIceEdgeOnly()
+                    && !isWaterBodyEdgeInSchematic(platform.getSchematicWorld(), platform, pos)) {
+                return false;
+            }
             BlockState below = level.getBlockState(pos.below());
             if (!platform.canIceMeltIntoWaterBelow(below)) {
                 return false;
             }
 
             if (worldState.is(Blocks.ICE)) {
+                byte toolHotbar = engine.toolHotbarSlot();
                 ToolEvaluator.ToolCandidate pick = ToolEvaluator.findBestTool(
                         player,
                         level,
                         engine.optimisticSnapshot(),
                         worldState,
-                        engine.printerHotbarSlot(),
+                        toolHotbar,
                         stack -> ToolEvaluator.getSilkTouchLevel(level, stack) == 0
                 );
                 if (pick == null || (!player.hasInfiniteMaterials() && !ToolEvaluator.isInstantBreakProgress(pick.destroyProgress()))) {
                     return false;
                 }
                 ClientPrinterStateEngine.EnsureResult ensured = engine.ensureItemInHotbar(
-                        mc, pick.itemId(), pick.durabilityPredicate()
+                        mc, toolHotbar, pick.itemId(), pick.durabilityPredicate()
                 );
                 if (ensured == ClientPrinterStateEngine.EnsureResult.READY_IN_HOTBAR) {
                     return engine.scheduleInstantBreak(
                             mc,
-                            engine.printerHotbarSlot(),
+                            toolHotbar,
                             wirePos,
                             WireDirection.UP,
                             ClientWireConverter.toWireBlockState(worldState),
@@ -176,6 +184,32 @@ public final class WaterAndIcePlanner {
         }
 
         return false;
+    }
+
+    private static boolean isWaterBodyEdgeInSchematic(
+            @Nullable Level schematicWorld,
+            ClientPlatformAdapter platform,
+            BlockPos pos
+    ) {
+        if (schematicWorld == null) {
+            return true;
+        }
+        BlockPos.MutableBlockPos cursor = new BlockPos.MutableBlockPos();
+        for (Direction dir : Direction.Plane.HORIZONTAL) {
+            cursor.setWithOffset(pos, dir);
+            if (!platform.isSchematicBlock(cursor) || !isSchematicWaterSource(schematicWorld.getBlockState(cursor))) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private static boolean isSchematicWaterSource(BlockState state) {
+        if (state.hasProperty(BlockStateProperties.WATERLOGGED)) {
+            return false;
+        }
+        FluidState fluid = state.getFluidState();
+        return fluid.is(FluidTags.WATER) && fluid.isSource();
     }
 
     private static void recordMissingIfOutOfItem(

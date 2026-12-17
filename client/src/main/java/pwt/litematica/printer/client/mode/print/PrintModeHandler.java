@@ -305,7 +305,7 @@ public final class PrintModeHandler implements ModeHandler {
                                 && AutoInteractPlanner.hasItemAvailable(
                                         engine.optimisticSnapshot(), ClientWireConverter.getItemId(unstrippedItem))
                                 && ToolEvaluator.findMatchingTool(
-                                        player, engine.optimisticSnapshot(), engine.printerHotbarSlot(), platform::isAxe) != null) {
+                                        player, engine.optimisticSnapshot(), engine.toolHotbarSlot(), platform::isAxe) != null) {
                             placementBlock = unstrippedBlock;
                             placementState = unstrippedBlock.withPropertiesOf(schemState);
                         }
@@ -320,7 +320,7 @@ public final class PrintModeHandler implements ModeHandler {
                     && ToolEvaluator.findMatchingTool(
                             player,
                             engine.optimisticSnapshot(),
-                            engine.printerHotbarSlot(),
+                            engine.toolHotbarSlot(),
                             stack -> "minecraft:shears".equals(ClientWireConverter.getItemId(stack.getItem()))) != null) {
                 placementBlock = Blocks.PUMPKIN;
                 placementState = Blocks.PUMPKIN.defaultBlockState();

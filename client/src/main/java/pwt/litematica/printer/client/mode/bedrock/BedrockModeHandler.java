@@ -41,7 +41,7 @@ import java.util.Set;
 
 /**
  * Survival Bedrock-breaking mode ({@code Bedrock}):
- * Keeps an instant-break piston pickaxe in {@code bedrockHotbarSlot}, places
+ * Keeps an instant-break piston pickaxe in {@code toolHotbarSlot}, places
  * pistons, standing/wall redstone torches, and optional configurable temporary support blocks
  * via offhand, executes headless retraction atomically in a single server tick via
  * {@code AtomicActionSequenceC2S}, and optionally mines whitelisted blocks using the same
@@ -99,13 +99,13 @@ public final class BedrockModeHandler implements ModeHandler {
             return;
         }
 
-        byte bedrockSlot = engine.bedrockHotbarSlot();
+        byte toolSlot = engine.toolHotbarSlot();
         ToolEvaluator.ToolCandidate pickaxe = ToolEvaluator.findBestTool(
                 player,
                 level,
                 engine.optimisticSnapshot(),
                 Blocks.PISTON.defaultBlockState(),
-                bedrockSlot,
+                toolSlot,
                 platform::isPickaxe
         );
         if (pickaxe == null || !ToolEvaluator.isInstantBreakProgress(pickaxe.destroyProgress())) {
@@ -183,7 +183,7 @@ public final class BedrockModeHandler implements ModeHandler {
             double breakBudgetMs = Math.max(0.25, settings.scanTimeBudgetMs() - elapsedMs);
             scanAndBreakWhitelistedBlocks(
                     mc, level, player, engine, settings,
-                    activeBoxes, bedrockSlot, breakBudgetMs, breakWhitelist, supportBlockIds, protectedPositions
+                    activeBoxes, toolSlot, breakBudgetMs, breakWhitelist, supportBlockIds, protectedPositions
             );
         }
     }
@@ -366,7 +366,7 @@ public final class BedrockModeHandler implements ModeHandler {
             ClientPrinterStateEngine engine,
             PrinterSettings settings,
             List<ScanBox> activeBoxes,
-            byte bedrockSlot,
+            byte toolHotbar,
             double breakBudgetMs,
             Set<String> breakWhitelist,
             List<String> supportBlockIds,
@@ -374,8 +374,7 @@ public final class BedrockModeHandler implements ModeHandler {
     ) {
         boolean autoTool = settings.mineAutoToolSwitch();
         boolean allowNonInstant = settings.mineAllowNonInstant();
-        byte mineHotbar = engine.mineHotbarSlot();
-        boolean bedrockSlotBusy = (mineHotbar == bedrockSlot) && anyActiveTaskNeedsPickaxe(activeTasks);
+        boolean toolSlotBusy = anyActiveTaskNeedsPickaxe(activeTasks);
 
         final BlockPos[] fallbackNonInstant = {null};
         final double[] fallbackDistSqr = {Double.MAX_VALUE};
@@ -401,24 +400,24 @@ public final class BedrockModeHandler implements ModeHandler {
             }
 
             ToolEvaluator.ToolCandidate candidate = autoTool
-                    ? ToolEvaluator.findBestTool(player, level, engine.optimisticSnapshot(), state, mineHotbar, s -> true)
-                    : ToolEvaluator.evaluateSlotCandidate(player, level, state, engine.optimisticSnapshot(), mineHotbar);
+                    ? ToolEvaluator.findBestTool(player, level, engine.optimisticSnapshot(), state, toolHotbar, s -> true)
+                    : ToolEvaluator.evaluateSlotCandidate(player, level, state, engine.optimisticSnapshot(), toolHotbar);
             if (candidate == null) {
                 return true;
             }
 
             if (ToolEvaluator.isInstantBreakProgress(candidate.destroyProgress())) {
                 if (autoTool) {
-                    if (bedrockSlotBusy && !matchesHotbarTool(engine.optimisticSnapshot(), mineHotbar, candidate)) {
+                    if (toolSlotBusy && !matchesHotbarTool(engine.optimisticSnapshot(), toolHotbar, candidate)) {
                         return true;
                     }
                     ClientPrinterStateEngine.EnsureResult ensured = engine.ensureItemInHotbar(
-                            mc, mineHotbar, candidate.itemId(), candidate.durabilityPredicate()
+                            mc, toolHotbar, candidate.itemId(), candidate.durabilityPredicate()
                     );
                     if (ensured == ClientPrinterStateEngine.EnsureResult.READY_IN_HOTBAR) {
                         engine.scheduleInstantBreak(
                                 mc,
-                                mineHotbar,
+                                toolHotbar,
                                 wirePos,
                                 WireDirection.UP,
                                 ClientWireConverter.toWireBlockState(state),
@@ -431,7 +430,7 @@ public final class BedrockModeHandler implements ModeHandler {
                 } else {
                     engine.scheduleInstantBreak(
                             mc,
-                            mineHotbar,
+                            toolHotbar,
                             wirePos,
                             WireDirection.UP,
                             ClientWireConverter.toWireBlockState(state),

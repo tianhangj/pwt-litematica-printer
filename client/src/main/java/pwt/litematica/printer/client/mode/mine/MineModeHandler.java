@@ -87,7 +87,7 @@ public final class MineModeHandler implements ModeHandler {
         boolean creative = player.hasInfiniteMaterials();
         boolean autoTool = settings.mineAutoToolSwitch();
         boolean allowNonInstant = settings.mineAllowNonInstant() && !creative;
-        byte mineHotbar = engine.mineHotbarSlot();
+        byte mineHotbar = engine.toolHotbarSlot();
         PrinterSettings.MineFilterMode filterMode = settings.mineFilterMode();
         Set<String> filterIds = settings.mineFilterBlockIds();
 

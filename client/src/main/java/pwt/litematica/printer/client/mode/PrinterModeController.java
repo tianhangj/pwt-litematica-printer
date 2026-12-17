@@ -94,7 +94,9 @@ public final class PrinterModeController {
             return false;
         }
         ClientPrinterStateEngine engine = ClientPrinterStateEngine.get();
-        int hotbarSlot = targetMode == PrinterMode.MINE ? engine.mineHotbarSlot() : engine.printerHotbarSlot();
+        int hotbarSlot = (targetMode == PrinterMode.MINE || targetMode == PrinterMode.BEDROCK)
+                ? engine.toolHotbarSlot()
+                : engine.printerHotbarSlot();
         if (ClientWireConverter.isShulkerBoxItem(mc.player.getInventory().getItem(hotbarSlot))) {
             notifyHotbarShulkerBlocked(mc, hotbarSlot);
             notifyEnabledState(false);

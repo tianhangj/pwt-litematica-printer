@@ -57,7 +57,7 @@ public final class SerialVanillaMiner {
         }
 
         ClientPrinterStateEngine engine = ClientPrinterStateEngine.get();
-        byte mineHotbar = engine.mineHotbarSlot();
+        byte mineHotbar = engine.toolHotbarSlot();
         if (PrinterSettings.get().mineAutoToolSwitch()) {
             ToolEvaluator.ToolCandidate best = ToolEvaluator.findBestTool(
                     player, level, engine.optimisticSnapshot(), currentState, mineHotbar, stack -> true

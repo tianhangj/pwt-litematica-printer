@@ -108,8 +108,7 @@ public final class PrinterConfigs implements IConfigHandler {
             "max_in_flight_requests"
     );
     public static final ConfigInteger PRINTER_HOTBAR_SLOT = integer("printerHotbarSlot", 1, 1, 9, "printer_hotbar_slot");
-    public static final ConfigInteger MINE_HOTBAR_SLOT = integer("mineHotbarSlot", 1, 1, 9, "mine_hotbar_slot");
-    public static final ConfigInteger BEDROCK_HOTBAR_SLOT = integer("bedrockHotbarSlot", 1, 1, 9, "bedrock_hotbar_slot");
+    public static final ConfigInteger TOOL_HOTBAR_SLOT = integer("toolHotbarSlot", 1, 1, 9, "tool_hotbar_slot");
     public static final ConfigOptionList SCHEDULE_MODE = optionList("scheduleMode", PrinterOptionEntries.ScheduleModeEntry.SWAP, "schedule_mode");
     public static final ConfigBoolean ENABLE_ITEM_SLOT_CACHE = bool("enableItemSlotCache", true, "enable_item_slot_cache");
     public static final ConfigBoolean RETURN_HELD_ITEM_ON_DISABLE = bool("returnHeldItemOnDisable", false, "return_held_item_on_disable");
@@ -119,8 +118,7 @@ public final class PrinterConfigs implements IConfigHandler {
     public static final ImmutableList<IConfigBase> QUEUE_OPTIONS = ImmutableList.of(
             MAX_IN_FLIGHT_REQUESTS,
             PRINTER_HOTBAR_SLOT,
-            MINE_HOTBAR_SLOT,
-            BEDROCK_HOTBAR_SLOT,
+            TOOL_HOTBAR_SLOT,
             SCHEDULE_MODE,
             ENABLE_ITEM_SLOT_CACHE,
             RETURN_HELD_ITEM_ON_DISABLE,
@@ -136,6 +134,7 @@ public final class PrinterConfigs implements IConfigHandler {
     public static final ConfigBoolean PLACE_WATER_WITH_BUCKET = bool("placeWaterWithBucket", false, "place_water_with_bucket");
     public static final ConfigBoolean PLACE_LAVA_WITH_BUCKET = bool("placeLavaWithBucket", false, "place_lava_with_bucket");
     public static final ConfigBoolean PLACE_WATER_WITH_ICE = bool("placeWaterWithIce", false, "place_water_with_ice");
+    public static final ConfigBoolean PLACE_WATER_WITH_ICE_EDGE_ONLY = bool("placeWaterWithIceEdgeOnly", false, "place_water_with_ice_edge_only");
     public static final ConfigBoolean COPY_SIGN_TEXT = bool("copySignText", false, "copy_sign_text");
     public static final ConfigBoolean PRINT_GRAVITY_BLOCK_CHECK = bool("printGravityBlockCheck", true, "print_gravity_block_check");
     public static final ConfigBoolean PREVENT_INTENTIONAL_GAME_DESIGN = bool("preventIntentionalGameDesign", true, "prevent_intentional_game_design");
@@ -148,6 +147,7 @@ public final class PrinterConfigs implements IConfigHandler {
             PLACE_WATER_WITH_BUCKET,
             PLACE_LAVA_WITH_BUCKET,
             PLACE_WATER_WITH_ICE,
+            PLACE_WATER_WITH_ICE_EDGE_ONLY,
             COPY_SIGN_TEXT,
             PRINT_GRAVITY_BLOCK_CHECK,
             PREVENT_INTENTIONAL_GAME_DESIGN
@@ -349,6 +349,16 @@ public final class PrinterConfigs implements IConfigHandler {
                 JsonObject root = rootElem.getAsJsonObject();
                 ConfigUtils.readConfigBase(root, "Core", CORE_OPTIONS);
                 ConfigUtils.readConfigBase(root, "QueueAndSlots", QUEUE_OPTIONS);
+                if (root.has("QueueAndSlots") && root.get("QueueAndSlots").isJsonObject()) {
+                    JsonObject queueObj = root.getAsJsonObject("QueueAndSlots");
+                    if (!queueObj.has("toolHotbarSlot")) {
+                        if (queueObj.has("mineHotbarSlot") && queueObj.get("mineHotbarSlot").isJsonPrimitive()) {
+                            TOOL_HOTBAR_SLOT.setValueFromJsonElement(queueObj.get("mineHotbarSlot"));
+                        } else if (queueObj.has("bedrockHotbarSlot") && queueObj.get("bedrockHotbarSlot").isJsonPrimitive()) {
+                            TOOL_HOTBAR_SLOT.setValueFromJsonElement(queueObj.get("bedrockHotbarSlot"));
+                        }
+                    }
+                }
                 ConfigUtils.readConfigBase(root, "PrintAndSpecial", PRINT_SPECIAL_OPTIONS);
                 ConfigUtils.readConfigBase(root, "AutoInteract", AUTO_INTERACT_OPTIONS);
                 ConfigUtils.readConfigBase(root, "Modes", MODE_OPTIONS);
@@ -593,8 +603,7 @@ public final class PrinterConfigs implements IConfigHandler {
         // Queue & slots
         engine.setMaxInFlightRequests(MAX_IN_FLIGHT_REQUESTS.getIntegerValue());
         engine.setPrinterHotbarSlot(PRINTER_HOTBAR_SLOT.getIntegerValue() - 1);
-        engine.setMineHotbarSlot(MINE_HOTBAR_SLOT.getIntegerValue() - 1);
-        engine.setBedrockHotbarSlot(BEDROCK_HOTBAR_SLOT.getIntegerValue() - 1);
+        engine.setToolHotbarSlot(TOOL_HOTBAR_SLOT.getIntegerValue() - 1);
         engine.setScheduleMode(((PrinterOptionEntries.ScheduleModeEntry) SCHEDULE_MODE.getOptionListValue()).toScheduleMode());
         engine.setCacheEnabled(ENABLE_ITEM_SLOT_CACHE.getBooleanValue());
         engine.setReturnHeldItemOnDisable(RETURN_HELD_ITEM_ON_DISABLE.getBooleanValue());
@@ -609,6 +618,7 @@ public final class PrinterConfigs implements IConfigHandler {
         settings.setPlaceWaterWithBucket(PLACE_WATER_WITH_BUCKET.getBooleanValue());
         settings.setPlaceLavaWithBucket(PLACE_LAVA_WITH_BUCKET.getBooleanValue());
         settings.setPlaceWaterWithIce(PLACE_WATER_WITH_ICE.getBooleanValue());
+        settings.setPlaceWaterWithIceEdgeOnly(PLACE_WATER_WITH_ICE_EDGE_ONLY.getBooleanValue());
         settings.setCopySignText(COPY_SIGN_TEXT.getBooleanValue());
         settings.setPrintGravityBlockCheck(PRINT_GRAVITY_BLOCK_CHECK.getBooleanValue());
         settings.setPreventIntentionalGameDesign(PREVENT_INTENTIONAL_GAME_DESIGN.getBooleanValue());

@@ -270,14 +270,14 @@ WireItemStack:
      5. 清空旧映射，以当前真实背包全量重建 `ConfirmedSnapshot`、`slotId` 绑定及 `item_id -> slots` 缓存后恢复工作。
 
 ### 5.3 单快捷栏槽位、`item_id -> slots` 缓存与物品调度模式
-- **单快捷栏槽位**：配置 `printerHotbarSlot`（`0..8`）。所有 `Print` / `Fluid` / `Fill` / `Mine`（及非破基岩交互）统一调度物品到此槽位，不再像旧版轮换 Litematica 的 `PICK_BLOCKABLE_SLOTS`。**破基岩模式**例外允许同时使用副手（放活塞/红石火把/史莱姆块）与主手（秒破镐子）。
+- **双专用快捷栏槽位**：配置 `printerHotbarSlot`（打印快捷栏槽位，`0..8`）与 `toolHotbarSlot`（工具快捷栏槽位，`0..8`）。所有 `Print` / `Fluid` / `Fill` 中的方块放置与非工具交互统一调度至 `printerHotbarSlot`；`Mine` 模式、`Bedrock` 模式（秒破镐及白名单破坏）、放冰破水的破冰及自动交互中的工具（镐、斧、锹、锄、剪刀、打火石）统一调度至 `toolHotbarSlot`，不再像旧版轮换 Litematica 的 `PICK_BLOCKABLE_SLOTS`。**破基岩模式**例外允许同时使用副手（放活塞/红石火把/史莱姆块）与主手（秒破镐子）。
 - **`item_id -> slots` 缓存（可开关）**：
   - 维护 `Map<Item, List<Integer>>`（值类型为 `slotId` 列表），基于 `OptimisticSnapshot` 在重建/重放结束时更新。
   - 对于带有组件要求的查询（**空潜影盒**、**水瓶**、**非丝绸之路/最低耐久工具**），先由 `item_id -> slots` O(1) 定位同 `Item` 候选 `slotId`，再按组件谓词过滤：
     - 空潜影盒谓词：`DataComponents.CONTAINER` 为空（`ItemContainerContents.EMPTY` 或 `nonEmptyItems` 为空），且无 `DataComponents.CONTAINER_LOOT`，且 `DataComponents.BLOCK_ENTITY_DATA` 中不含非空物品/战利品表。
 - **两种调度模式**：
   1. **`SWAP`（交换）**：若目标在 `OptimisticSnapshot` 已经在 `printerHotbarSlot`，直接发 `VerifiedPlace` / `VerifiedMultiPlace`；若在其他背包格或潜影盒内，直接发 `SwapAndPlace` / `SwapAndMultiPlace`。
-  2. **`RETURN_FIRST`（放回）**：记录每个 `slotId` 的原始所属容器与格位（`originRef`）。当 `printerHotbarSlot` 当前持有的是**从潜影盒借出**的物品且现在需要换取另一种物品时，先向队列压入 `SwapItem(printerHotbarSlot, originRef)`（若原格被占则搜索同一潜影盒空位/可合并格），再压入对新目标的 `SwapAndPlace` / `SwapAndMultiPlace`；若当前物品原本就在主背包中，直接交换，不浪费多余 `SwapItem` 包。
+  2. **`RETURN_FIRST`（放回）**：记录每个 `slotId` 的原始所属容器与格位（`originRef`）。当 `printerHotbarSlot`（或破基岩副手，**不处理独立的 `toolHotbarSlot`**）当前持有的是**从潜影盒借出**的物品且现在需要换取另一种物品时，先向队列压入 `SwapItem(printerHotbarSlot, originRef)`（若原格被占则搜索同一潜影盒空位/可合并格），再压入对新目标的 `SwapAndPlace` / `SwapAndMultiPlace`；若当前物品原本就在主背包中，直接交换，不浪费多余 `SwapItem` 包；关机归位同样仅处理打印槽位（及破基岩副手），不处理工具槽位。
 
 ### 5.4 关闭打印机后刷新背包（可开关，跨版本 ViaVersion 安全）
 - **为何跨版本下弃用 TweakerMore 原版错误拖动包**：在 ViaVersion 代理下，客户端发送带异常 `stateId = -1` / `slotNum = -1` 的 `ServerboundContainerClickPacket` 存在被代理层拦截、丢弃或自动重写 `stateId` 的风险，无法稳定保证触发服务端 `broadcastFullState()`。
@@ -349,7 +349,7 @@ WireItemStack:
 2. **其他特殊放置（来自 `TODO.md`）**
    - **空潜影盒约束**：放置任何 `ShulkerBoxBlock` 时强制过滤非空盒子（组件谓词校验 `CONTAINER`、`CONTAINER_LOOT`、`BLOCK_ENTITY_DATA`）。
    - **枯叶堆（`LeafLitterBlock`）与单格多物品**：与 `FlowerBedBlock`（粉红花簇/野花）、`CandleBlock`、`SeaPickleBlock`、`TurtleEggBlock`、`SlabBlock`、`SnowLayerBlock`、`MultifaceBlock`/`VineBlock` 一同支持单发多数量扣除。
-   - **水/熔岩（桶）与放冰破水**：可在 `Print` 中独立开关控制用桶放水/熔岩源或用“放冰 + `VerifiedInstantBreak`（非精准采集）”生成含水/水源方块。
+   - **水/熔岩（桶）与放冰破水**：可在 `Print` 中独立开关控制用桶放水/熔岩源或用“放冰 + `VerifiedInstantBreak`（非精准采集）”生成含水/水源方块；放冰破水另提供“仅限水体边缘”（`placeWaterWithIceEdgeOnly`，默认关闭）开关，开启后仅当投影中水平四周不全是水（非含水方块的水源）时才对水源（`level=0`）执行放冰破水。
    - **物品/方块名单 GUI 选择**：基于 MC 注册表与模糊/拼音搜索（可复用 `pinyin4j`）提供可视化网格选框屏，替代纯文本编辑列表。
 
 ---

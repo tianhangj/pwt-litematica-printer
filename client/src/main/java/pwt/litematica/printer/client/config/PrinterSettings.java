@@ -66,6 +66,7 @@ public final class PrinterSettings {
     private volatile boolean placeWaterWithBucket = false;
     private volatile boolean placeLavaWithBucket = false;
     private volatile boolean placeWaterWithIce = false;
+    private volatile boolean placeWaterWithIceEdgeOnly = false;
     private volatile boolean copySignText = false;
     private volatile boolean printGravityBlockCheck = true;
     private volatile boolean preventIntentionalGameDesign = true;
@@ -293,6 +294,14 @@ public final class PrinterSettings {
 
     public void setPlaceWaterWithIce(boolean placeWaterWithIce) {
         this.placeWaterWithIce = placeWaterWithIce;
+    }
+
+    public boolean placeWaterWithIceEdgeOnly() {
+        return placeWaterWithIceEdgeOnly;
+    }
+
+    public void setPlaceWaterWithIceEdgeOnly(boolean placeWaterWithIceEdgeOnly) {
+        this.placeWaterWithIceEdgeOnly = placeWaterWithIceEdgeOnly;
     }
 
     public boolean copySignText() {

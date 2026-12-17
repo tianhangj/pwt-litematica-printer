@@ -28,7 +28,7 @@ import java.util.Set;
 
 /**
  * Per-target headless-piston finite state machine for Bedrock removal.
- * Uses {@code bedrockHotbarSlot} for the instant-break pickaxe, offhand placement
+ * Uses {@code toolHotbarSlot} for the instant-break pickaxe, offhand placement
  * (without optimistic world pollution), pre-trigger offhand piston staging,
  * single-tick {@code AtomicActionSequenceC2S} triggering, and mandatory cleanup on all exit paths.
  */
@@ -290,9 +290,9 @@ public final class BedrockBreakTask {
             return;
         }
 
-        byte bedrockSlot = engine.bedrockHotbarSlot();
+        byte toolSlot = engine.toolHotbarSlot();
         ClientPrinterStateEngine.EnsureResult pickReady = engine.ensureItemInHotbar(
-                mc, bedrockSlot, pickaxe.itemId(), pickaxe.durabilityPredicate()
+                mc, toolSlot, pickaxe.itemId(), pickaxe.durabilityPredicate()
         );
         if (pickReady == ClientPrinterStateEngine.EnsureResult.UNAVAILABLE) {
             enterCleanup(true);
@@ -338,9 +338,9 @@ public final class BedrockBreakTask {
             return;
         }
 
-        byte bedrockSlot = engine.bedrockHotbarSlot();
+        byte toolSlot = engine.toolHotbarSlot();
         InventorySnapshot optimistic = engine.optimisticSnapshot();
-        WireItemStack hotbarStack = optimistic.getPlayerStack(bedrockSlot);
+        WireItemStack hotbarStack = optimistic.getPlayerStack(toolSlot);
         WireItemStack offhandStack = optimistic.getPlayerStack(PrinterConstants.OFFHAND_SLOT);
         if (hotbarStack.empty()
                 || !pickaxe.itemId().equals(hotbarStack.itemId())
@@ -369,7 +369,7 @@ public final class BedrockBreakTask {
         if (hasTorch) {
             VerifiedInstantBreakC2S breakTorchReq = new VerifiedInstantBreakC2S(
                     0,
-                    bedrockSlot,
+                    toolSlot,
                     wireTorch,
                     WireDirection.UP,
                     ClientWireConverter.toWireBlockState(torchWorld),
@@ -377,13 +377,13 @@ public final class BedrockBreakTask {
             );
             steps.add(new ClientPrinterStateEngine.AtomicSequenceStep(
                     new AtomicActionOp.InstantBreak(breakTorchReq),
-                    new PendingAction.PendingInstantBreak(0, now, bedrockSlot, wireTorch, false)
+                    new PendingAction.PendingInstantBreak(0, now, toolSlot, wireTorch, false)
             ));
         }
 
         VerifiedInstantBreakC2S breakPistonReq = new VerifiedInstantBreakC2S(
                 0,
-                bedrockSlot,
+                toolSlot,
                 wirePiston,
                 WireDirection.UP,
                 ClientWireConverter.toWireBlockState(pistonWorld),
@@ -391,7 +391,7 @@ public final class BedrockBreakTask {
         );
         steps.add(new ClientPrinterStateEngine.AtomicSequenceStep(
                 new AtomicActionOp.InstantBreak(breakPistonReq),
-                new PendingAction.PendingInstantBreak(0, now, bedrockSlot, wirePiston, true)
+                new PendingAction.PendingInstantBreak(0, now, toolSlot, wirePiston, true)
         ));
 
         WireBlockState reversedPistonState = ClientWireConverter.toWireBlockState(
@@ -399,7 +399,7 @@ public final class BedrockBreakTask {
         );
         VerifiedPlaceC2S placeReversedReq = new VerifiedPlaceC2S(
                 0,
-                bedrockSlot,
+                toolSlot,
                 wirePiston,
                 "minecraft:piston",
                 "minecraft:piston",
@@ -409,7 +409,7 @@ public final class BedrockBreakTask {
         steps.add(new ClientPrinterStateEngine.AtomicSequenceStep(
                 new AtomicActionOp.Place(placeReversedReq),
                 new PendingAction.PendingPlace(
-                        0, now, bedrockSlot, wirePiston, 1, true, "minecraft:piston", "minecraft:piston"
+                        0, now, toolSlot, wirePiston, 1, true, "minecraft:piston", "minecraft:piston"
                 )
         ));
 
@@ -451,7 +451,7 @@ public final class BedrockBreakTask {
             return;
         }
 
-        byte bedrockSlot = engine.bedrockHotbarSlot();
+        byte toolSlot = engine.toolHotbarSlot();
 
         // 1. Clean up redstone torch (standing or wall) if still present.
         BlockState torchWorld = level.getBlockState(layout.torchPos());
@@ -460,7 +460,7 @@ public final class BedrockBreakTask {
             if (!engine.isPosPendingOrCooldown(wireTorch) && engine.canScheduleNewRequests()) {
                 engine.scheduleInstantBreak(
                         mc,
-                        bedrockSlot,
+                        toolSlot,
                         wireTorch,
                         WireDirection.UP,
                         ClientWireConverter.toWireBlockState(torchWorld),
@@ -477,7 +477,7 @@ public final class BedrockBreakTask {
         }
         if (pistonWorld.is(Blocks.PISTON)) {
             ClientPrinterStateEngine.EnsureResult pickReady = engine.ensureItemInHotbar(
-                    mc, bedrockSlot, pickaxe.itemId(), pickaxe.durabilityPredicate()
+                    mc, toolSlot, pickaxe.itemId(), pickaxe.durabilityPredicate()
             );
             if (pickReady != ClientPrinterStateEngine.EnsureResult.READY_IN_HOTBAR) {
                 return;
@@ -486,7 +486,7 @@ public final class BedrockBreakTask {
             if (!engine.isPosPendingOrCooldown(wirePiston) && engine.canScheduleNewRequests()) {
                 engine.scheduleInstantBreak(
                         mc,
-                        bedrockSlot,
+                        toolSlot,
                         wirePiston,
                         WireDirection.UP,
                         ClientWireConverter.toWireBlockState(pistonWorld),
@@ -503,7 +503,7 @@ public final class BedrockBreakTask {
             if (supportWorld.is(layout.supportBlock())) {
                 if (layout.supportExpectsToolDamage()) {
                     ClientPrinterStateEngine.EnsureResult pickReady = engine.ensureItemInHotbar(
-                            mc, bedrockSlot, pickaxe.itemId(), pickaxe.durabilityPredicate()
+                            mc, toolSlot, pickaxe.itemId(), pickaxe.durabilityPredicate()
                     );
                     if (pickReady != ClientPrinterStateEngine.EnsureResult.READY_IN_HOTBAR) {
                         return;
@@ -513,7 +513,7 @@ public final class BedrockBreakTask {
                 if (!engine.isPosPendingOrCooldown(wireSupport) && engine.canScheduleNewRequests()) {
                     engine.scheduleInstantBreak(
                             mc,
-                            bedrockSlot,
+                            toolSlot,
                             wireSupport,
                             WireDirection.UP,
                             ClientWireConverter.toWireBlockState(supportWorld),

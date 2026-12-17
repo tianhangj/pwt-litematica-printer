@@ -118,8 +118,7 @@ public final class ClientPrinterStateEngine {
 
     private volatile SchedulerState state = SchedulerState.IDLE;
     private volatile byte printerHotbarSlot = 0;
-    private volatile byte mineHotbarSlot = 0;
-    private volatile byte bedrockHotbarSlot = 0;
+    private volatile byte toolHotbarSlot = 0;
     private volatile ScheduleMode scheduleMode = ScheduleMode.SWAP;
     private volatile boolean refreshInventoryOnDisable = true;
     private volatile boolean returnHeldItemOnDisable = false;
@@ -228,26 +227,15 @@ public final class ClientPrinterStateEngine {
         this.printerHotbarSlot = (byte) slot;
     }
 
-    public byte mineHotbarSlot() {
-        return mineHotbarSlot;
+    public byte toolHotbarSlot() {
+        return toolHotbarSlot;
     }
 
-    public void setMineHotbarSlot(int slot) {
+    public void setToolHotbarSlot(int slot) {
         if (slot < 0 || slot >= PrinterConstants.HOTBAR_SLOT_COUNT) {
-            throw new IllegalArgumentException("mineHotbarSlot out of range (0..8): " + slot);
+            throw new IllegalArgumentException("toolHotbarSlot out of range (0..8): " + slot);
         }
-        this.mineHotbarSlot = (byte) slot;
-    }
-
-    public byte bedrockHotbarSlot() {
-        return bedrockHotbarSlot;
-    }
-
-    public void setBedrockHotbarSlot(int slot) {
-        if (slot < 0 || slot >= PrinterConstants.HOTBAR_SLOT_COUNT) {
-            throw new IllegalArgumentException("bedrockHotbarSlot out of range (0..8): " + slot);
-        }
-        this.bedrockHotbarSlot = (byte) slot;
+        this.toolHotbarSlot = (byte) slot;
     }
 
     public ScheduleMode scheduleMode() {
@@ -1001,10 +989,39 @@ public final class ClientPrinterStateEngine {
             PendingAction.ExpectedInteractEffect expectedEffect,
             Predicate<WireItemStack> itemFilter
     ) {
+        return scheduleInteract(
+                mc,
+                printerHotbarSlot,
+                hand,
+                pos,
+                face,
+                expectedItemId,
+                expectedBefore,
+                interactFlags,
+                expectedEffect,
+                itemFilter
+        );
+    }
+
+    public synchronized boolean scheduleInteract(
+            Minecraft mc,
+            byte hotbarSlot,
+            WireHand hand,
+            WireBlockPos pos,
+            WireDirection face,
+            String expectedItemId,
+            WireBlockState expectedBefore,
+            byte interactFlags,
+            PendingAction.ExpectedInteractEffect expectedEffect,
+            Predicate<WireItemStack> itemFilter
+    ) {
         if (mc.player == null || !canScheduleNewRequests() || isPosOnCooldown(pos)) {
             return false;
         }
-        byte hotbar = printerHotbarSlot;
+        if (hotbarSlot < 0 || hotbarSlot >= PrinterConstants.HOTBAR_SLOT_COUNT) {
+            return false;
+        }
+        byte hotbar = hotbarSlot;
         boolean creative = mc.player.hasInfiniteMaterials();
         long now = System.currentTimeMillis();
 
@@ -1191,6 +1208,9 @@ public final class ClientPrinterStateEngine {
             long now
     ) {
         if (scheduleMode != ScheduleMode.RETURN_FIRST) {
+            return ReturnPrepResult.NO_ACTION;
+        }
+        if (targetOuterSlot == toolHotbarSlot && toolHotbarSlot != printerHotbarSlot) {
             return ReturnPrepResult.NO_ACTION;
         }
         if (!ring.isEmpty() && ring.referencesOuterSlot(targetOuterSlot)) {
@@ -2225,9 +2245,6 @@ public final class ClientPrinterStateEngine {
                 return;
             }
             boolean enqueued = tryEnqueueDisableReturnSwap(mc, printerHotbarSlot);
-            if (!enqueued && mineHotbarSlot != printerHotbarSlot) {
-                enqueued = tryEnqueueDisableReturnSwap(mc, mineHotbarSlot);
-            }
             if (!enqueued) {
                 enqueued = tryEnqueueDisableReturnSwap(mc, PrinterConstants.OFFHAND_SLOT);
             }

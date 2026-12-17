@@ -141,7 +141,9 @@ public final class PrinterHudRenderer implements IRenderer {
         if (settings.hudShowQueueDetails() && guard.isReady()) {
             ClientPrinterStateEngine engine = ClientPrinterStateEngine.get();
             String schedLabel = engine.scheduleMode().name();
-            int displayHotbar = (mode == PrinterMode.MINE ? engine.mineHotbarSlot() : engine.printerHotbarSlot()) + 1;
+            int displayHotbar = ((mode == PrinterMode.MINE || mode == PrinterMode.BEDROCK)
+                    ? engine.toolHotbarSlot()
+                    : engine.printerHotbarSlot()) + 1;
             lines.add(new HudLine(
                     StringUtils.translate(
                             "pwt_printer.hud.queue",
