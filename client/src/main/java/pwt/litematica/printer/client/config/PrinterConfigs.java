@@ -65,6 +65,7 @@ public final class PrinterConfigs implements IConfigHandler {
     public static final ConfigDouble REACH_DISTANCE = dbl("reachDistance", 4.5, 1.0, 8.0, "reach_distance");
     public static final ConfigDouble SCAN_TIME_BUDGET_MS = dbl("scanTimeBudgetMs", 2.5, 0.5, 20.0, "scan_time_budget_ms");
     public static final ConfigInteger MULTI_PLACE_BATCH_SIZE = integer("multiPlaceBatchSize", 32, 1, PrinterConstants.MAX_BATCH_SIZE, "multi_place_batch_size");
+    public static final ConfigInteger PLACE_COOLDOWN_TICKS = integer("placeCooldownTicks", 5, 0, 1200, "place_cooldown_ticks");
     public static final ConfigBoolean RESPECT_RENDER_LAYER = bool("respectRenderLayer", true, "respect_render_layer");
     public static final ConfigBoolean OPTIMISTIC_BLOCK_PLACEMENT = bool(
             "optimisticBlockPlacement",
@@ -90,6 +91,7 @@ public final class PrinterConfigs implements IConfigHandler {
             REACH_DISTANCE,
             SCAN_TIME_BUDGET_MS,
             MULTI_PLACE_BATCH_SIZE,
+            PLACE_COOLDOWN_TICKS,
             RESPECT_RENDER_LAYER,
             OPTIMISTIC_BLOCK_PLACEMENT,
             EASY_PLACE_USE_SERVER_PROTOCOL,
@@ -581,6 +583,7 @@ public final class PrinterConfigs implements IConfigHandler {
         settings.setReachDistance(REACH_DISTANCE.getDoubleValue());
         settings.setScanTimeBudgetMs(SCAN_TIME_BUDGET_MS.getDoubleValue());
         settings.setMultiPlaceBatchSize(MULTI_PLACE_BATCH_SIZE.getIntegerValue());
+        settings.setPlaceCooldownTicks(PLACE_COOLDOWN_TICKS.getIntegerValue());
         settings.setRespectRenderLayer(RESPECT_RENDER_LAYER.getBooleanValue());
         settings.setOptimisticBlockPlacement(OPTIMISTIC_BLOCK_PLACEMENT.getBooleanValue());
         settings.setEasyPlaceUseServerProtocol(EASY_PLACE_USE_SERVER_PROTOCOL.getBooleanValue());

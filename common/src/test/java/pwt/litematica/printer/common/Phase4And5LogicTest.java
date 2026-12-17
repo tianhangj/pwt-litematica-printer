@@ -128,6 +128,9 @@ class Phase4And5LogicTest {
     void strippableAndFlattenableCatalogCoversVanillaBlocksWithoutItemClasses() {
         assertEquals("minecraft:stripped_oak_log", StrippableBlocksCatalog.getStrippedBlockId("minecraft:oak_log").orElseThrow());
         assertEquals("minecraft:stripped_bamboo_block", StrippableBlocksCatalog.getStrippedBlockId("minecraft:bamboo_block").orElseThrow());
+        assertEquals("minecraft:oak_log", StrippableBlocksCatalog.getUnstrippedBlockId("minecraft:stripped_oak_log").orElseThrow());
+        assertEquals("minecraft:bamboo_block", StrippableBlocksCatalog.getUnstrippedBlockId("minecraft:stripped_bamboo_block").orElseThrow());
+        assertTrue(StrippableBlocksCatalog.getUnstrippedBlockId("minecraft:stone").isEmpty());
         assertTrue(StrippableBlocksCatalog.isStrippablePair("minecraft:crimson_stem", "minecraft:stripped_crimson_stem"));
         assertTrue(StrippableBlocksCatalog.isStrippablePair("custom:pine_log", "custom:stripped_pine_log"));
         assertFalse(StrippableBlocksCatalog.isStrippablePair("minecraft:oak_log", "minecraft:birch_log"));

@@ -50,6 +50,7 @@ public final class PrinterSettings {
     private volatile double reachDistance = 4.5;
     private volatile double scanTimeBudgetMs = 2.5;
     private volatile int multiPlaceBatchSize = 32;
+    private volatile int placeCooldownTicks = 5;
     private volatile boolean respectRenderLayer = true;
     private volatile boolean optimisticBlockPlacement = false;
     private volatile boolean easyPlaceUseServerProtocol = false;
@@ -178,6 +179,14 @@ public final class PrinterSettings {
 
     public void setMultiPlaceBatchSize(int multiPlaceBatchSize) {
         this.multiPlaceBatchSize = Math.max(1, Math.min(PrinterConstants.MAX_BATCH_SIZE, multiPlaceBatchSize));
+    }
+
+    public int placeCooldownTicks() {
+        return placeCooldownTicks;
+    }
+
+    public void setPlaceCooldownTicks(int placeCooldownTicks) {
+        this.placeCooldownTicks = Math.max(0, Math.min(1200, placeCooldownTicks));
     }
 
     public boolean respectRenderLayer() {

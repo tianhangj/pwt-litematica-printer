@@ -1,5 +1,7 @@
 package pwt.litematica.printer.common.logic;
 
+import java.util.Collections;
+import java.util.HashMap;
 import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
@@ -36,6 +38,16 @@ public final class StrippableBlocksCatalog {
             Map.entry("minecraft:bamboo_block", "minecraft:stripped_bamboo_block")
     );
 
+    private static final Map<String, String> UNSTRIPPABLES;
+
+    static {
+        Map<String, String> reverse = new HashMap<>(STRIPPABLES.size() * 2);
+        for (Map.Entry<String, String> entry : STRIPPABLES.entrySet()) {
+            reverse.put(entry.getValue(), entry.getKey());
+        }
+        UNSTRIPPABLES = Collections.unmodifiableMap(reverse);
+    }
+
     private static final Set<String> FLATTENABLE_TO_DIRT_PATH = Set.of(
             "minecraft:grass_block",
             "minecraft:dirt",
@@ -61,6 +73,13 @@ public final class StrippableBlocksCatalog {
             return Optional.empty();
         }
         return Optional.ofNullable(STRIPPABLES.get(unstrippedBlockId));
+    }
+
+    public static Optional<String> getUnstrippedBlockId(String strippedBlockId) {
+        if (strippedBlockId == null || strippedBlockId.isEmpty()) {
+            return Optional.empty();
+        }
+        return Optional.ofNullable(UNSTRIPPABLES.get(strippedBlockId));
     }
 
     public static boolean isStrippablePair(String currentBlockId, String targetBlockId) {

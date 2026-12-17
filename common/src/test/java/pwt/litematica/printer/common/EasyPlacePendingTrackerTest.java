@@ -66,6 +66,21 @@ class EasyPlacePendingTrackerTest {
         tracker.complete(reqId2, false, 2050L);
         assertTrue(tracker.isPosInFlightOrCooldown(pos, 2449L));
         assertFalse(tracker.isPosInFlightOrCooldown(pos, 2450L));
+
+        int reqId3 = tracker.nextRequestId();
+        tracker.register(new EasyPlacePendingTracker.PendingRequest(
+                reqId3, pos, 2, -1, 1, false, "minecraft:stone", "minecraft:stone", 3000L
+        ));
+        tracker.complete(reqId3, false, 3050L, 250L);
+        assertTrue(tracker.isPosInFlightOrCooldown(pos, 3299L));
+        assertFalse(tracker.isPosInFlightOrCooldown(pos, 3300L));
+
+        int reqId4 = tracker.nextRequestId();
+        tracker.register(new EasyPlacePendingTracker.PendingRequest(
+                reqId4, pos, 2, -1, 1, false, "minecraft:stone", "minecraft:stone", 4000L
+        ));
+        tracker.complete(reqId4, false, 4050L, 0L);
+        assertFalse(tracker.isPosInFlightOrCooldown(pos, 4050L));
     }
 
     @Test

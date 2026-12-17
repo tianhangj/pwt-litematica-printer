@@ -42,6 +42,7 @@ import net.minecraft.world.level.block.state.properties.DoubleBlockHalf;
 import org.jetbrains.annotations.Nullable;
 import pwt.litematica.printer.client.config.PrinterSettings;
 import pwt.litematica.printer.client.mode.print.ClientMultiItemRules;
+import pwt.litematica.printer.client.mode.print.ClientPlacementSupportCheck;
 import pwt.litematica.printer.client.mode.print.SignTextSyncPlanner;
 import pwt.litematica.printer.client.network.PrinterServerGuard;
 import pwt.litematica.printer.client.platform.ClientPlatformAdapter;
@@ -63,6 +64,7 @@ import pwt.litematica.printer.common.wire.WireBlockState;
 import pwt.litematica.printer.common.wire.WireItemStack;
 import pwt.litematica.printer.mcnet.PrinterPayloads;
 
+import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.function.Predicate;
@@ -84,7 +86,6 @@ public final class EasyPlaceServerProtocolHandler {
             Blocks.WATER_CAULDRON,
             Blocks.LAVA_CAULDRON,
             Blocks.POWDER_SNOW_CAULDRON,
-            Blocks.BIG_DRIPLEAF_STEM,
             Blocks.MOVING_PISTON,
             Blocks.PISTON_HEAD,
             Blocks.NETHER_PORTAL,
@@ -93,6 +94,15 @@ public final class EasyPlaceServerProtocolHandler {
             Blocks.FIRE,
             Blocks.SOUL_FIRE,
             Blocks.FROSTED_ICE
+    );
+
+    private static final Map<Block, Block> NON_ITEM_PLANT_TO_HEAD = Map.of(
+            Blocks.BIG_DRIPLEAF_STEM, Blocks.BIG_DRIPLEAF,
+            Blocks.BAMBOO_SAPLING, Blocks.BAMBOO,
+            Blocks.KELP_PLANT, Blocks.KELP,
+            Blocks.WEEPING_VINES_PLANT, Blocks.WEEPING_VINES,
+            Blocks.TWISTING_VINES_PLANT, Blocks.TWISTING_VINES,
+            Blocks.CAVE_VINES_PLANT, Blocks.CAVE_VINES
     );
 
     private final EasyPlacePendingTracker tracker = new EasyPlacePendingTracker();
@@ -176,6 +186,8 @@ public final class EasyPlaceServerProtocolHandler {
         }
 
         var compat = PrinterServerGuard.get().compatFilter();
+        PrinterSettings settings = PrinterSettings.get();
+        ClientPlatformAdapter platform = ClientPlatformAdapter.get();
         Block placementBlock = schemState.getBlock();
         BlockState placementState = schemState;
         if (placementBlock instanceof CandleCakeBlock) {
@@ -202,6 +214,24 @@ public final class EasyPlaceServerProtocolHandler {
             }
             placementBlock = Blocks.CAULDRON;
             placementState = Blocks.CAULDRON.defaultBlockState();
+        } else if (NON_ITEM_PLANT_TO_HEAD.containsKey(placementBlock)) {
+            Block headBlock = NON_ITEM_PLANT_TO_HEAD.get(placementBlock);
+            placementState = placementBlock == Blocks.BIG_DRIPLEAF_STEM
+                    ? headBlock.withPropertiesOf(schemState)
+                    : headBlock.defaultBlockState();
+            placementBlock = headBlock;
+        } else if (settings.autoTillFarmland() && placementBlock == Blocks.FARMLAND) {
+            if (worldState.is(Blocks.DIRT) || (!worldState.isAir() && !worldState.canBeReplaced())) {
+                return InteractionResult.FAIL;
+            }
+            placementBlock = Blocks.DIRT;
+            placementState = Blocks.DIRT.defaultBlockState();
+        } else if (settings.autoPathShovelTop() && platform.isDirtPathBlock(placementBlock)) {
+            if (worldState.is(Blocks.DIRT) || (!worldState.isAir() && !worldState.canBeReplaced())) {
+                return InteractionResult.FAIL;
+            }
+            placementBlock = Blocks.DIRT;
+            placementState = Blocks.DIRT.defaultBlockState();
         } else if (NON_DIRECT_PLACEABLE_BLOCKS.contains(placementBlock)) {
             return InteractionResult.FAIL;
         }
@@ -216,6 +246,9 @@ public final class EasyPlaceServerProtocolHandler {
         }
         if (!compat.isItemSupported(item)) {
             notifyUnsupportedOnce(mc, ClientWireConverter.getItemId(item));
+            return InteractionResult.FAIL;
+        }
+        if (!ClientPlacementSupportCheck.canPlace(clientLevel, targetPos, placementState, item)) {
             return InteractionResult.FAIL;
         }
 
@@ -490,10 +523,12 @@ public final class EasyPlaceServerProtocolHandler {
     }
 
     public synchronized boolean onVerifiedPlace(Minecraft mc, VerifiedPlaceS2C resp) {
+        long failureCooldownMs = PrinterSettings.get().placeCooldownTicks() * 50L;
         EasyPlacePendingTracker.PendingRequest pending = tracker.complete(
                 resp.requestId(),
                 resp.status() == PlaceStatus.SUCCESS,
-                System.currentTimeMillis()
+                System.currentTimeMillis(),
+                failureCooldownMs
         );
         if (pending == null) {
             return false;
@@ -505,10 +540,12 @@ public final class EasyPlaceServerProtocolHandler {
 
     public synchronized boolean onSwapAndPlace(Minecraft mc, SwapAndPlaceS2C resp) {
         boolean success = resp.swapStatus() == SwapStatus.SUCCESS && resp.placeStatus() == PlaceStatus.SUCCESS;
+        long failureCooldownMs = PrinterSettings.get().placeCooldownTicks() * 50L;
         EasyPlacePendingTracker.PendingRequest pending = tracker.complete(
                 resp.requestId(),
                 success,
-                System.currentTimeMillis()
+                System.currentTimeMillis(),
+                failureCooldownMs
         );
         if (pending == null) {
             return false;

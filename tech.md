@@ -296,7 +296,10 @@ WireItemStack:
 所有模式共享扫描引擎（按 `SCAN_TIME_BUDGET_MS` 分片遍历、区块脏坐标增量唤醒 `DirtyRegionTracker`）与客户端循环队列：
 1. **打印模式（`Print`）**：
    - 基于投影与当前世界比对生成操作，**彻底移除“自动破坏错误方块”和“自动破坏多余方块”逻辑**。
+   - **客户端附着与存活预校验**：放置前通过 `ClientPlacementSupportCheck` 校验上下与侧面附着/支撑条件（对齐服务端 `canSurvive`、`WallHangingSignBlock.canPlace`、`WallSkullBlock` 背侧支撑、`VineBlock` 全请求面、`MultifaceBlock`、`PlaceOnWaterBlockItem`、`ScaffoldingBlock` 支撑距离、`Seagrass`/`Kelp` 水源以及床/门/双格高植物第二格空间），避免向服务端发送必败放置包；`Fill` 与 `Fluid` 模式亦复用该预校验。
+   - **失败放置冷却**：`ClientPrinterStateEngine` 与 `EasyPlacePendingTracker` 基于可配置项 `placeCooldownTicks`（单位 tick，默认 `5`，`0` 为不冷却）控制失败坐标的重试间隔。
    - **批量合并优化**：对于同一种普通可批量放置的方块，可按配置打包最多 64 个坐标一次发送 `VerifiedMultiPlace` / `SwapAndMultiPlace`（对需要严格先后依赖的如双格方块、脚手架、附着链按拓扑顺序放入同一个 MultiPlace 列表，使前者放置后立即支撑后者）。
+   - **无物品植物形态与两步替代放置**：自动将 `BIG_DRIPLEAF_STEM`、`BAMBOO_SAPLING`、`KELP_PLANT`、`WEEPING_VINES_PLANT`、`TWISTING_VINES_PLANT`、`CAVE_VINES_PLANT` 映射为对应主放置方块；当开启对应自动化交互时，按需先放置替代底座方块再进行交互转化。
 2. **排流体模式（`Fluid`）**：
    - 扫描流体源（可选是否包含流动流体），选取置换方块批打包 `VerifiedMultiPlace` / `SwapAndMultiPlace`。
 3. **破基岩模式（`Bedrock`）**：
@@ -317,9 +320,10 @@ WireItemStack:
 | `cauldronFill`（炼药锅填充） | `CAULDRON` / `WATER_CAULDRON` / `LAVA_CAULDRON` / `POWDER_SNOW_CAULDRON` 与目标等级不符 | 满级用 `WATER_BUCKET`/`LAVA_BUCKET`/`POWDER_SNOW_BUCKET`；水 `1..3` 级用 `POTION(WATER)`；降级用 `GLASS_BOTTLE` |
 | `autoLightNetherPortal`（自动点地狱门） | 投影为 `NETHER_PORTAL` 且 `PortalShape.findEmptyPortalShape` 成立 | `FLINT_AND_STEEL` / `FIRE_CHARGE`（需可燃/框内触发） |
 | `autoIgnite`（点火） | 投影为 `FIRE` / `SOUL_FIRE` 或未点燃但目标 `LIT=true` 的蜡烛/篝火 | `FLINT_AND_STEEL` / `FIRE_CHARGE` |
-| `autoStripLogs`（去皮） | 现有方块为可去皮原木/木头/菌柄/竹块，投影为对应去皮方块 | `AXE` 工具（带耐久保护） |
-| `autoPathShovelTop`（铲顶草径） | 现有方块为草方块/泥土/灰化土/砂土/菌丝/缠根泥土，投影为 `DIRT_PATH` | `SHOVEL` 工具（带耐久保护，且要求上方为空气） |
-| `autoCarvePumpkin`（去籽南瓜） | 现有方块为 `PUMPKIN`，投影为 `CARVED_PUMPKIN` | `SHEARS`（带耐久保护，服务端按点击面或玩家朝向计算 `FACING`） |
+| `autoStripLogs`（去皮） | 现有方块为可去皮原木/木头/菌柄/竹块，投影为对应去皮方块；生存模式缺少去皮方块且持有原木与斧时先放置对应原木 | `AXE` 工具（带耐久保护） |
+| `autoPathShovelTop`（铲顶草径） | 现有方块为草方块/泥土/灰化土/砂土/菌丝/缠根泥土，投影为 `DIRT_PATH`；空位处先放置 `DIRT` | `SHOVEL` 工具（带耐久保护，且要求上方为空气） |
+| `autoTillFarmland`（自动锄地） | 现有方块为草方块/泥土/草径/砂土/缠根泥土，投影为 `FARMLAND`；空位处先放置 `DIRT` | `HOE` 工具（带耐久保护，且要求上方为空气） |
+| `autoCarvePumpkin`（去籽南瓜） | 现有方块为 `PUMPKIN`，投影为 `CARVED_PUMPKIN`；生存模式缺少雕刻南瓜且持有普通南瓜与剪刀时先放置 `PUMPKIN` | `SHEARS`（带耐久保护，服务端按点击面或玩家朝向计算 `FACING`） |
 | `autoBonemealCrops`（催熟作物） | 投影要求 `AGE` 高于当前态的 `CropBlock` / `BeetrootBlock` / `BonemealableBlock`，或从 `SHORT_GRASS`/`FERN`/`SEAGRASS` 催熟为高形态（`TALL_GRASS`/`LARGE_FERN`/`TALL_SEAGRASS`） | `BONE_MEAL` |
 | `autoChargeRespawnAnchor`（充能重生锚） | 现有与投影均为 `RESPAWN_ANCHOR`，且当前 `CHARGE < 目标 CHARGE` | `GLOWSTONE`（仅 `CHARGE < 4` 允许充能，受防爆炸守卫保护） |
 | **已有通用交互（均设独立开关且默认关闭）** | 红石中继器延迟、比较器模式、音符盒调音、阳光探测器反转、活板门/门/栅栏门/拉杆开关、蜡烛熄灭、堆肥桶填充、死珊瑚用活珊瑚替代放置等 | 通过 `VerifiedInteract` / 替代物品 `VerifiedPlace` 执行 |

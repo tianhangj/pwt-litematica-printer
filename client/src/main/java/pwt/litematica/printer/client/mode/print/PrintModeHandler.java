@@ -24,17 +24,20 @@ import net.minecraft.world.level.block.state.properties.DoubleBlockHalf;
 import pwt.litematica.printer.client.config.PrinterMode;
 import pwt.litematica.printer.client.config.PrinterSettings;
 import pwt.litematica.printer.client.mode.ModeHandler;
+import pwt.litematica.printer.client.mode.ToolEvaluator;
 import pwt.litematica.printer.client.network.PrinterServerGuard;
 import pwt.litematica.printer.client.platform.ClientPlatformAdapter;
 import pwt.litematica.printer.client.scan.TimeBudgetedAreaScanner;
 import pwt.litematica.printer.client.state.ClientPrinterStateEngine;
 import pwt.litematica.printer.client.state.ClientWireConverter;
 import pwt.litematica.printer.common.logic.ScanBox;
+import pwt.litematica.printer.common.logic.StrippableBlocksCatalog;
 import pwt.litematica.printer.common.wire.WireBlockPos;
 import pwt.litematica.printer.common.wire.WireBlockState;
 
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
 
@@ -52,7 +55,6 @@ public final class PrintModeHandler implements ModeHandler {
             Blocks.WATER,
             Blocks.LAVA,
             Blocks.BUBBLE_COLUMN,
-            Blocks.BIG_DRIPLEAF_STEM,
             Blocks.MOVING_PISTON,
             Blocks.PISTON_HEAD,
             Blocks.NETHER_PORTAL,
@@ -84,6 +86,15 @@ public final class PrintModeHandler implements ModeHandler {
             Map.entry(Blocks.DEAD_BUBBLE_CORAL_WALL_FAN, Blocks.BUBBLE_CORAL_WALL_FAN),
             Map.entry(Blocks.DEAD_FIRE_CORAL_WALL_FAN, Blocks.FIRE_CORAL_WALL_FAN),
             Map.entry(Blocks.DEAD_HORN_CORAL_WALL_FAN, Blocks.HORN_CORAL_WALL_FAN)
+    );
+
+    private static final Map<Block, Block> NON_ITEM_PLANT_TO_HEAD = Map.of(
+            Blocks.BIG_DRIPLEAF_STEM, Blocks.BIG_DRIPLEAF,
+            Blocks.BAMBOO_SAPLING, Blocks.BAMBOO,
+            Blocks.KELP_PLANT, Blocks.KELP,
+            Blocks.WEEPING_VINES_PLANT, Blocks.WEEPING_VINES,
+            Blocks.TWISTING_VINES_PLANT, Blocks.TWISTING_VINES,
+            Blocks.CAVE_VINES_PLANT, Blocks.CAVE_VINES
     );
 
     private final TimeBudgetedAreaScanner scanner = new TimeBudgetedAreaScanner();
@@ -256,6 +267,63 @@ public final class PrintModeHandler implements ModeHandler {
                 }
                 placementBlock = Blocks.CAULDRON;
                 placementState = Blocks.CAULDRON.defaultBlockState();
+            } else if (NON_ITEM_PLANT_TO_HEAD.containsKey(targetBlock)) {
+                Block headBlock = NON_ITEM_PLANT_TO_HEAD.get(targetBlock);
+                if (!compat.isBlockSupported(headBlock)) {
+                    return true;
+                }
+                placementBlock = headBlock;
+                placementState = targetBlock == Blocks.BIG_DRIPLEAF_STEM
+                        ? headBlock.withPropertiesOf(schemState)
+                        : headBlock.defaultBlockState();
+            } else if (settings.autoTillFarmland() && targetBlock == Blocks.FARMLAND) {
+                if (!compat.isBlockSupported(Blocks.DIRT)) {
+                    return true;
+                }
+                placementBlock = Blocks.DIRT;
+                placementState = Blocks.DIRT.defaultBlockState();
+            } else if (settings.autoPathShovelTop() && platform.isDirtPathBlock(targetBlock)) {
+                if (!compat.isBlockSupported(Blocks.DIRT)) {
+                    return true;
+                }
+                placementBlock = Blocks.DIRT;
+                placementState = Blocks.DIRT.defaultBlockState();
+            } else if (settings.autoStripLogs()
+                    && !player.hasInfiniteMaterials()
+                    && targetBlock.asItem() != Items.AIR
+                    && !AutoInteractPlanner.hasItemAvailable(
+                            engine.optimisticSnapshot(), ClientWireConverter.getItemId(targetBlock.asItem()))) {
+                Optional<String> unstrippedIdOpt = StrippableBlocksCatalog.getUnstrippedBlockId(
+                        ClientWireConverter.getBlockId(targetBlock)
+                );
+                if (unstrippedIdOpt.isPresent()) {
+                    Block unstrippedBlock = ClientWireConverter.resolveBlock(unstrippedIdOpt.get()).orElse(null);
+                    if (unstrippedBlock != null && compat.isBlockSupported(unstrippedBlock)) {
+                        Item unstrippedItem = unstrippedBlock.asItem();
+                        if (unstrippedItem != Items.AIR
+                                && compat.isItemSupported(unstrippedItem)
+                                && AutoInteractPlanner.hasItemAvailable(
+                                        engine.optimisticSnapshot(), ClientWireConverter.getItemId(unstrippedItem))
+                                && ToolEvaluator.findMatchingTool(
+                                        player, engine.optimisticSnapshot(), engine.printerHotbarSlot(), platform::isAxe) != null) {
+                            placementBlock = unstrippedBlock;
+                            placementState = unstrippedBlock.withPropertiesOf(schemState);
+                        }
+                    }
+                }
+            } else if (settings.autoCarvePumpkin()
+                    && targetBlock == Blocks.CARVED_PUMPKIN
+                    && !player.hasInfiniteMaterials()
+                    && !AutoInteractPlanner.hasItemAvailable(engine.optimisticSnapshot(), "minecraft:carved_pumpkin")
+                    && compat.isBlockSupported(Blocks.PUMPKIN)
+                    && AutoInteractPlanner.hasItemAvailable(engine.optimisticSnapshot(), "minecraft:pumpkin")
+                    && ToolEvaluator.findMatchingTool(
+                            player,
+                            engine.optimisticSnapshot(),
+                            engine.printerHotbarSlot(),
+                            stack -> "minecraft:shears".equals(ClientWireConverter.getItemId(stack.getItem()))) != null) {
+                placementBlock = Blocks.PUMPKIN;
+                placementState = Blocks.PUMPKIN.defaultBlockState();
             } else if (settings.autoBonemealCrops()
                     && AutoInteractPlanner.getShortPlantForTallTarget(targetBlock) != null) {
                 Block shortBlock = AutoInteractPlanner.getShortPlantForTallTarget(targetBlock);
@@ -311,6 +379,11 @@ public final class PrintModeHandler implements ModeHandler {
 
             Item item = placementBlock.asItem();
             if (item == Items.AIR || !compat.isItemSupported(item)) {
+                return true;
+            }
+
+            // 7. Attachment & survival check (top, bottom, and side faces) before attempting placement.
+            if (!ClientPlacementSupportCheck.canPlace(clientLevel, pos, placementState, item)) {
                 return true;
             }
 

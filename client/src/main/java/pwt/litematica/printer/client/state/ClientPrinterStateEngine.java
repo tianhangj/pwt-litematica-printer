@@ -102,7 +102,6 @@ public final class ClientPrinterStateEngine {
 
     private static final Logger LOGGER = LoggerFactory.getLogger(PrinterConstants.MOD_ID + "/engine");
     private static final long HEAD_TIMEOUT_MS = 5000L;
-    private static final long FAILURE_COOLDOWN_MS = 500L;
     private static final long MERGE_FAILURE_COOLDOWN_MS = 2000L;
     private static final int MAX_DISABLE_RETURN_SWAPS = 36;
     private static final int MAX_DISABLE_RATE_LIMIT_RETRIES = 5;
@@ -113,8 +112,9 @@ public final class ClientPrinterStateEngine {
     private final InventorySnapshot confirmedSnapshot = new InventorySnapshot();
     private InventorySnapshot optimisticSnapshot = new InventorySnapshot();
     private final ItemSlotCache itemSlotCache = new ItemSlotCache();
-    private final Map<WireBlockPos, Long> posCooldownUntilMs = new ConcurrentHashMap<>();
+    private final Map<WireBlockPos, Long> posCooldownStartTick = new ConcurrentHashMap<>();
     private final Map<String, Long> mergePairCooldownUntilMs = new ConcurrentHashMap<>();
+    private long clientTickCounter;
 
     private volatile SchedulerState state = SchedulerState.IDLE;
     private volatile byte printerHotbarSlot = 0;
@@ -298,12 +298,13 @@ public final class ClientPrinterStateEngine {
     }
 
     public synchronized boolean isPosOnCooldown(WireBlockPos pos) {
-        Long until = posCooldownUntilMs.get(pos);
-        if (until == null) {
+        Long startTick = posCooldownStartTick.get(pos);
+        if (startTick == null) {
             return false;
         }
-        if (System.currentTimeMillis() >= until) {
-            posCooldownUntilMs.remove(pos);
+        int cooldownTicks = PrinterSettings.get().placeCooldownTicks();
+        if (cooldownTicks <= 0 || (clientTickCounter - startTick) >= cooldownTicks) {
+            posCooldownStartTick.remove(pos);
             return false;
         }
         return true;
@@ -329,7 +330,7 @@ public final class ClientPrinterStateEngine {
             return true;
         }
         ring.clear();
-        posCooldownUntilMs.clear();
+        posCooldownStartTick.clear();
         mergePairCooldownUntilMs.clear();
         deferredExternalAction = null;
         resyncAfterExternalEnd = false;
@@ -360,7 +361,7 @@ public final class ClientPrinterStateEngine {
         ring.clear();
         OptimisticBlockPlacementTracker.get().clearWithoutRollback();
         itemSlotCache.clear();
-        posCooldownUntilMs.clear();
+        posCooldownStartTick.clear();
         mergePairCooldownUntilMs.clear();
         deferredExternalAction = null;
         resyncAfterExternalEnd = false;
@@ -380,7 +381,7 @@ public final class ClientPrinterStateEngine {
         ring.clear();
         OptimisticBlockPlacementTracker.get().clearWithoutRollback();
         itemSlotCache.clear();
-        posCooldownUntilMs.clear();
+        posCooldownStartTick.clear();
         mergePairCooldownUntilMs.clear();
         deferredExternalAction = null;
         resyncAfterExternalEnd = false;
@@ -2103,6 +2104,13 @@ public final class ClientPrinterStateEngine {
     }
 
     public synchronized void onClientTick(Minecraft mc) {
+        clientTickCounter++;
+        if (!posCooldownStartTick.isEmpty() && (clientTickCounter % 20L == 0L || posCooldownStartTick.size() > 256)) {
+            int cooldownTicks = PrinterSettings.get().placeCooldownTicks();
+            posCooldownStartTick.entrySet().removeIf(
+                    e -> cooldownTicks <= 0 || (clientTickCounter - e.getValue()) >= cooldownTicks
+            );
+        }
         if (!hitRateLimitThisTick && dynamicTickBudgetCap < maxActionsPerTick()) {
             int step = Math.max(8, maxActionsPerTick() / 8);
             dynamicTickBudgetCap = Math.min(maxActionsPerTick(), dynamicTickBudgetCap + step);
@@ -2126,7 +2134,7 @@ public final class ClientPrinterStateEngine {
             if (state == SchedulerState.DRAINING_FOR_DISABLE) {
                 clearDisableReturnState();
                 itemSlotCache.clear();
-                posCooldownUntilMs.clear();
+                posCooldownStartTick.clear();
                 mergePairCooldownUntilMs.clear();
                 state = SchedulerState.IDLE;
             } else {
@@ -2265,7 +2273,7 @@ public final class ClientPrinterStateEngine {
         ring.clear();
         OptimisticBlockPlacementTracker.get().clearWithoutRollback();
         itemSlotCache.clear();
-        posCooldownUntilMs.clear();
+        posCooldownStartTick.clear();
         mergePairCooldownUntilMs.clear();
         deferredExternalAction = null;
         resyncAfterExternalEnd = false;
@@ -2319,7 +2327,7 @@ public final class ClientPrinterStateEngine {
         if (state == SchedulerState.DRAINING_FOR_DISABLE) {
             clearDisableReturnState();
             itemSlotCache.clear();
-            posCooldownUntilMs.clear();
+            posCooldownStartTick.clear();
             mergePairCooldownUntilMs.clear();
             state = SchedulerState.IDLE;
         } else if (mc.player != null) {
@@ -2415,7 +2423,9 @@ public final class ClientPrinterStateEngine {
     }
 
     private void markCooldown(WireBlockPos pos) {
-        posCooldownUntilMs.put(pos, System.currentTimeMillis() + FAILURE_COOLDOWN_MS);
+        if (PrinterSettings.get().placeCooldownTicks() > 0) {
+            posCooldownStartTick.put(pos, clientTickCounter);
+        }
     }
 
     private static String mergePairKey(SlotRef a, SlotRef b) {

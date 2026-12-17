@@ -111,6 +111,8 @@
   "pwt_printer.config.comment.scan_time_budget_ms": "Per-tick time budget for incremental area scanning.",
   "pwt_printer.config.name.multi_place_batch_size": "Multi-Place Batch Size",
   "pwt_printer.config.comment.multi_place_batch_size": "Maximum coordinates packed into a single VerifiedMultiPlace packet (1..64).",
+  "pwt_printer.config.name.place_cooldown_ticks": "Place Cooldown (ticks)",
+  "pwt_printer.config.comment.place_cooldown_ticks": "Cooldown in ticks before retrying a position after placement/interaction/break failure (default 5; 0 disables cooldown).",
   "pwt_printer.config.name.respect_render_layer": "Respect Render Layer",
   "pwt_printer.config.comment.respect_render_layer": "Restrict scanning and execution to Litematica's active render layer in Print mode only (other modes ignore render layer limits).",
   "pwt_printer.config.name.optimistic_block_placement": "Optimistic Block Placement",

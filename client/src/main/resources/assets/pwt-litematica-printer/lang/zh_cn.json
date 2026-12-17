@@ -111,6 +111,8 @@
   "pwt_printer.config.comment.scan_time_budget_ms": "每刻分片扫描区域的时间上限（毫秒）。",
   "pwt_printer.config.name.multi_place_batch_size": "批量放置上限",
   "pwt_printer.config.comment.multi_place_batch_size": "单个 VerifiedMultiPlace 包打包的最大坐标数（1..64）。",
+  "pwt_printer.config.name.place_cooldown_ticks": "放置冷却 (tick)",
+  "pwt_printer.config.comment.place_cooldown_ticks": "方块放置/交互/破坏失败后等待重试的冷却时间（单位：tick，默认 5；设为 0 表示不冷却）。",
   "pwt_printer.config.name.respect_render_layer": "遵循渲染层",
   "pwt_printer.config.comment.respect_render_layer": "仅在打印模式下将扫描与放置限制在投影当前渲染层范围内（其他模式不受渲染层限制）。",
   "pwt_printer.config.name.optimistic_block_placement": "乐观估计方块放置",

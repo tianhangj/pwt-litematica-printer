@@ -14,6 +14,7 @@ import org.jetbrains.annotations.Nullable;
 import pwt.litematica.printer.client.config.PrinterMode;
 import pwt.litematica.printer.client.config.PrinterSettings;
 import pwt.litematica.printer.client.mode.ModeHandler;
+import pwt.litematica.printer.client.mode.print.ClientPlacementSupportCheck;
 import pwt.litematica.printer.client.mode.print.PlacementBatchPlanner;
 import pwt.litematica.printer.client.network.PrinterServerGuard;
 import pwt.litematica.printer.client.platform.ClientPlatformAdapter;
@@ -94,7 +95,9 @@ public final class FillModeHandler implements ModeHandler {
 
         boolean requireEmptyShulker = settings.emptyShulkerBoxOnly() && choice.block() instanceof ShulkerBoxBlock;
         boolean replaceFluids = settings.fillReplaceFluids();
-        var wireState = ClientWireConverter.toWireBlockState(choice.block().defaultBlockState());
+        BlockState defaultState = choice.block().defaultBlockState();
+        Item choiceItem = choice.block().asItem();
+        var wireState = ClientWireConverter.toWireBlockState(defaultState);
         int maxCandidates = Math.max(
                 64,
                 Math.max(settings.multiPlaceBatchSize() * 4, engine.remainingActionBudgetThisTick())
@@ -117,6 +120,9 @@ public final class FillModeHandler implements ModeHandler {
             }
             WireBlockPos wirePos = ClientWireConverter.toWireBlockPos(pos);
             if (engine.isPosPendingOrCooldown(wirePos)) {
+                return true;
+            }
+            if (!ClientPlacementSupportCheck.canPlace(level, pos, defaultState, choiceItem)) {
                 return true;
             }
             batchPlanner.add(new PlacementBatchPlanner.Candidate(

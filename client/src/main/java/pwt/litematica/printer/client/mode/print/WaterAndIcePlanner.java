@@ -6,8 +6,12 @@ import net.minecraft.client.player.LocalPlayer;
 import net.minecraft.core.BlockPos;
 import net.minecraft.tags.FluidTags;
 import net.minecraft.world.level.block.Blocks;
+import net.minecraft.world.level.block.KelpBlock;
+import net.minecraft.world.level.block.KelpPlantBlock;
 import net.minecraft.world.level.block.LiquidBlockContainer;
+import net.minecraft.world.level.block.SeagrassBlock;
 import net.minecraft.world.level.block.SimpleWaterloggedBlock;
+import net.minecraft.world.level.block.TallSeagrassBlock;
 import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.level.block.state.properties.BlockStateProperties;
 import net.minecraft.world.level.material.FluidState;
@@ -67,7 +71,12 @@ public final class WaterAndIcePlanner {
                         && worldState.getBlock() instanceof SimpleWaterloggedBlock
                         && worldState.hasProperty(BlockStateProperties.WATERLOGGED)
                         && !worldState.getValue(BlockStateProperties.WATERLOGGED);
-                boolean canFillFluidPos = (schemState.is(Blocks.WATER) || schemState.is(Blocks.BUBBLE_COLUMN))
+                boolean canFillFluidPos = (schemState.is(Blocks.WATER)
+                        || schemState.is(Blocks.BUBBLE_COLUMN)
+                        || schemState.getBlock() instanceof SeagrassBlock
+                        || schemState.getBlock() instanceof TallSeagrassBlock
+                        || schemState.getBlock() instanceof KelpBlock
+                        || schemState.getBlock() instanceof KelpPlantBlock)
                         && (worldState.isAir() || worldState.canBeReplaced(Fluids.WATER))
                         && !(worldState.getBlock() instanceof LiquidBlockContainer);
                 if (canWaterlogSameBlock || canFillFluidPos) {

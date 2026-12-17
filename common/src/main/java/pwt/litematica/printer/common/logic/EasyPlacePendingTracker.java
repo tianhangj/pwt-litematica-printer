@@ -114,13 +114,27 @@ public final class EasyPlacePendingTracker {
      * @return the removed {@link PendingRequest}, or {@code null} if {@code requestId} is unknown
      */
     public synchronized PendingRequest complete(int requestId, boolean success, long nowMs) {
+        return complete(requestId, success, nowMs, FAILURE_COOLDOWN_MS);
+    }
+
+    /**
+     * Marks a tracked request as completed with a custom failure cooldown (in ms),
+     * clears its in-flight position entry, and applies cooldown when positive.
+     *
+     * @return the removed {@link PendingRequest}, or {@code null} if {@code requestId} is unknown
+     */
+    public synchronized PendingRequest complete(int requestId, boolean success, long nowMs, long failureCooldownMs) {
         PendingRequest removed = pendingByRequestId.remove(requestId);
         if (removed == null) {
             return null;
         }
         decrementInFlightPos(removed.pos());
-        long cooldownMs = success ? SUCCESS_COOLDOWN_MS : FAILURE_COOLDOWN_MS;
-        cooldownUntilMs.put(removed.pos(), nowMs + cooldownMs);
+        long cooldownMs = success ? SUCCESS_COOLDOWN_MS : Math.max(0L, failureCooldownMs);
+        if (cooldownMs > 0L) {
+            cooldownUntilMs.put(removed.pos(), nowMs + cooldownMs);
+        } else {
+            cooldownUntilMs.remove(removed.pos());
+        }
         return removed;
     }
 
