@@ -309,6 +309,7 @@ WireItemStack:
    - 双通道分离：
      - **秒破目标**（`destroyProgress >= 0.7F` 或创造模式，与原版 `ServerPlayerGameMode#handleBlockBreakAction` 判定阈值同步）：走 `VerifiedInstantBreak`（支持独立配置 `mineHotbarSlot`（默认 1，可与 `printerHotbarSlot` 相同）、工具调度与耐久保护，并在发送破坏包前自动将玩家选中快捷栏切换至 `mineHotbarSlot` 并携带 `BREAK_FLAG_SWITCH_SELECTED_SLOT`，可并发入循环队列）。
      - **非秒破目标**：使用独立的串行原版挖掘通道（`ServerboundPlayerActionPacket` `START/ABORT/STOP_DESTROY_BLOCK`，严格单目标串行并等待服务端方块更新确认，避免触发服务端 `Mismatch in destroy block pos`）。
+     - **清海带模式（`mineClearKelpMode`，默认关闭）**：开启后在运行时覆盖挖掘过滤模式与方块名单为仅海带白名单（`minecraft:kelp` 与 `minecraft:kelp_plant`），并仅破坏海带根部（下方方块不是海带的海带方块），同时立即中止已在进行中的非海带串行挖掘。
 5. **填充模式（`Fill`）**：
    - 选区内符合可替换规则的坐标，支持列表模式/手持模式，打包 `VerifiedMultiPlace` / `SwapAndMultiPlace` 批量填充。
 

@@ -16,6 +16,7 @@ import pwt.litematica.printer.client.scan.TimeBudgetedAreaScanner;
 import pwt.litematica.printer.client.state.ClientPrinterStateEngine;
 import pwt.litematica.printer.client.state.ClientWireConverter;
 import pwt.litematica.printer.common.PrinterConstants;
+import pwt.litematica.printer.common.logic.MineTargetRules;
 import pwt.litematica.printer.common.logic.ScanBox;
 import pwt.litematica.printer.common.wire.WireBlockPos;
 import pwt.litematica.printer.common.wire.WireDirection;
@@ -62,6 +63,10 @@ public final class MineModeHandler implements ModeHandler {
         }
 
         PrinterSettings settings = PrinterSettings.get();
+        boolean clearKelpMode = settings.mineClearKelpMode();
+        if (clearKelpMode && serialMiner.isActive()) {
+            serialMiner.reset(mc);
+        }
         if (serialMiner.isActive()) {
             if (serialMiner.tickActive(mc, level, player, settings.reachDistance())) {
                 return;
@@ -106,7 +111,15 @@ public final class MineModeHandler implements ModeHandler {
                 return true;
             }
             String blockId = ClientWireConverter.getBlockId(state.getBlock());
-            if (!matchesFilter(blockId, filterMode, filterIds)) {
+            if (clearKelpMode) {
+                if (!MineTargetRules.isKelpBlockId(blockId)) {
+                    return true;
+                }
+                String belowBlockId = ClientWireConverter.getBlockId(level.getBlockState(pos.below()).getBlock());
+                if (!MineTargetRules.isKelpRoot(blockId, belowBlockId)) {
+                    return true;
+                }
+            } else if (!matchesFilter(blockId, filterMode, filterIds)) {
                 return true;
             }
             WireBlockPos wirePos = ClientWireConverter.toWireBlockPos(pos);

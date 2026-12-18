@@ -212,6 +212,7 @@ public final class PrinterConfigs implements IConfigHandler {
     public static final ConfigBoolean MINE_AUTO_TOOL_SWITCH = bool("mineAutoToolSwitch", true, "mine_auto_tool_switch");
     public static final ConfigBoolean MINE_ALLOW_NON_INSTANT = bool("mineAllowNonInstant", true, "mine_allow_non_instant");
     public static final ConfigBoolean MINE_USE_SELECTION = bool("mineUseSelection", true, "mine_use_selection");
+    public static final ConfigBoolean MINE_CLEAR_KELP_MODE = bool("mineClearKelpMode", false, "mine_clear_kelp_mode");
     public static final ConfigInteger BEDROCK_MAX_CONCURRENT_TARGETS = integer("bedrockMaxConcurrentTargets", 4, 1, 16, "bedrock_max_concurrent_targets");
     public static final ConfigBoolean BEDROCK_USE_SELECTION = bool("bedrockUseSelection", true, "bedrock_use_selection");
     public static final ConfigBoolean BEDROCK_ALLOW_HORIZONTAL = bool("bedrockAllowHorizontal", true, "bedrock_allow_horizontal");
@@ -232,6 +233,7 @@ public final class PrinterConfigs implements IConfigHandler {
             MINE_AUTO_TOOL_SWITCH,
             MINE_ALLOW_NON_INSTANT,
             MINE_USE_SELECTION,
+            MINE_CLEAR_KELP_MODE,
             BEDROCK_MAX_CONCURRENT_TARGETS,
             BEDROCK_USE_SELECTION,
             BEDROCK_ALLOW_HORIZONTAL,
@@ -654,6 +656,7 @@ public final class PrinterConfigs implements IConfigHandler {
         settings.setMineAutoToolSwitch(MINE_AUTO_TOOL_SWITCH.getBooleanValue());
         settings.setMineAllowNonInstant(MINE_ALLOW_NON_INSTANT.getBooleanValue());
         settings.setMineUseSelection(MINE_USE_SELECTION.getBooleanValue());
+        settings.setMineClearKelpMode(MINE_CLEAR_KELP_MODE.getBooleanValue());
         settings.setBedrockMaxConcurrentTargets(BEDROCK_MAX_CONCURRENT_TARGETS.getIntegerValue());
         settings.setBedrockUseSelection(BEDROCK_USE_SELECTION.getBooleanValue());
         settings.setBedrockAllowHorizontal(BEDROCK_ALLOW_HORIZONTAL.getBooleanValue());

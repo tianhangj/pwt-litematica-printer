@@ -221,6 +221,8 @@
   "pwt_printer.config.comment.mine_allow_non_instant": "允许非秒破方块走独立串行原版挖掘通道。",
   "pwt_printer.config.name.mine_use_selection": "挖掘：仅限选区",
   "pwt_printer.config.comment.mine_use_selection": "将挖掘模式限制在当前 Litematica 选区内。",
+  "pwt_printer.config.name.mine_clear_kelp_mode": "挖掘：清海带模式",
+  "pwt_printer.config.comment.mine_clear_kelp_mode": "开启后覆盖挖掘过滤模式与方块名单为仅海带白名单（kelp / kelp_plant），并只破坏海带根部（下方不是海带的海带方块，默认关闭）。",
   "pwt_printer.config.name.bedrock_max_concurrent_targets": "破基岩：并发目标数",
   "pwt_printer.config.comment.bedrock_max_concurrent_targets": "同时推进的破基岩任务数量上限（1..16）。",
   "pwt_printer.config.name.bedrock_use_selection": "破基岩：仅限选区",

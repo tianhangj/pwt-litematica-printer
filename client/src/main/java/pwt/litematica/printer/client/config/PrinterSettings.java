@@ -108,6 +108,7 @@ public final class PrinterSettings {
     private volatile boolean mineAutoToolSwitch = true;
     private volatile boolean mineAllowNonInstant = true;
     private volatile boolean mineUseSelection = true;
+    private volatile boolean mineClearKelpMode = false;
 
     // Bedrock mode
     private volatile int bedrockMaxConcurrentTargets = 4;
@@ -559,6 +560,14 @@ public final class PrinterSettings {
 
     public void setMineUseSelection(boolean mineUseSelection) {
         this.mineUseSelection = mineUseSelection;
+    }
+
+    public boolean mineClearKelpMode() {
+        return mineClearKelpMode;
+    }
+
+    public void setMineClearKelpMode(boolean mineClearKelpMode) {
+        this.mineClearKelpMode = mineClearKelpMode;
     }
 
     public int bedrockMaxConcurrentTargets() {

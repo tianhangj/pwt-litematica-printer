@@ -221,6 +221,8 @@
   "pwt_printer.config.comment.mine_allow_non_instant": "Routes non-instant-break blocks to the serial vanilla mining channel.",
   "pwt_printer.config.name.mine_use_selection": "Mine: Use Selection",
   "pwt_printer.config.comment.mine_use_selection": "Restricts Mine mode to the active Litematica selection area.",
+  "pwt_printer.config.name.mine_clear_kelp_mode": "Mine: Clear Kelp Mode",
+  "pwt_printer.config.comment.mine_clear_kelp_mode": "When enabled, overrides Mine filter mode and block list to a kelp-only whitelist (kelp / kelp_plant) and only breaks kelp roots (kelp blocks whose block below is not kelp; disabled by default).",
   "pwt_printer.config.name.bedrock_max_concurrent_targets": "Bedrock: Concurrent Targets",
   "pwt_printer.config.comment.bedrock_max_concurrent_targets": "Maximum concurrent bedrock-breaking tasks (1..16).",
   "pwt_printer.config.name.bedrock_use_selection": "Bedrock: Use Selection",

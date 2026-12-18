@@ -3,6 +3,7 @@ package pwt.litematica.printer.common;
 import org.junit.jupiter.api.Test;
 import pwt.litematica.printer.common.logic.CandleCakeCatalog;
 import pwt.litematica.printer.common.logic.FloatingCandleColumnPolicy;
+import pwt.litematica.printer.common.logic.MineTargetRules;
 import pwt.litematica.printer.common.logic.ScanBox;
 import pwt.litematica.printer.common.logic.StrippableBlocksCatalog;
 import pwt.litematica.printer.common.wire.WireBlockPos;
@@ -162,5 +163,29 @@ class Phase4And5LogicTest {
         assertFalse(CandleCakeCatalog.isCandleCakeBlockId("minecraft:cake"));
         assertFalse(CandleCakeCatalog.isCandleCakeBlockId("minecraft:candle"));
         assertFalse(CandleCakeCatalog.isCandleCakeBlockId("minecraft:stone"));
+    }
+
+    @Test
+    void mineTargetRulesRecognizesKelpAndOnlyMatchesKelpRoots() {
+        assertTrue(MineTargetRules.isKelpBlockId("minecraft:kelp"));
+        assertTrue(MineTargetRules.isKelpBlockId("minecraft:kelp_plant"));
+        assertFalse(MineTargetRules.isKelpBlockId("minecraft:dried_kelp_block"));
+        assertFalse(MineTargetRules.isKelpBlockId("minecraft:seagrass"));
+        assertFalse(MineTargetRules.isKelpBlockId("minecraft:water"));
+        assertFalse(MineTargetRules.isKelpBlockId(null));
+
+        // 1-block tall kelp rooted on sand or stone
+        assertTrue(MineTargetRules.isKelpRoot("minecraft:kelp", "minecraft:sand"));
+        assertTrue(MineTargetRules.isKelpRoot("minecraft:kelp", "minecraft:stone"));
+        // Bottom stem of a multi-block kelp column
+        assertTrue(MineTargetRules.isKelpRoot("minecraft:kelp_plant", "minecraft:sand"));
+        assertTrue(MineTargetRules.isKelpRoot("minecraft:kelp_plant", "minecraft:void_air"));
+        // Upper kelp blocks above kelp_plant or kelp are NOT roots
+        assertFalse(MineTargetRules.isKelpRoot("minecraft:kelp", "minecraft:kelp_plant"));
+        assertFalse(MineTargetRules.isKelpRoot("minecraft:kelp_plant", "minecraft:kelp_plant"));
+        assertFalse(MineTargetRules.isKelpRoot("minecraft:kelp", "minecraft:kelp"));
+        // Non-kelp blocks are never kelp roots
+        assertFalse(MineTargetRules.isKelpRoot("minecraft:sand", "minecraft:stone"));
+        assertFalse(MineTargetRules.isKelpRoot("minecraft:water", "minecraft:sand"));
     }
 }
