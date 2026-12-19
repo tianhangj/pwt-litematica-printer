@@ -2,8 +2,10 @@ package pwt.litematica.printer.common.logic;
 
 import pwt.litematica.printer.common.wire.WireBlockPos;
 
+import java.util.ArrayList;
 import java.util.Collection;
 import java.util.HashMap;
+import java.util.List;
 import java.util.Map;
 
 /**
@@ -22,6 +24,34 @@ public final class FloatingCandleColumnPolicy {
             ColumnKey key = new ColumnKey(pos.x(), pos.z());
             highestYByColumn.merge(key, pos.y(), Math::max);
         }
+    }
+
+    /**
+     * Intersects schematic scope boxes with the player's reach X/Z columns and {@code y >= reachBox.minY()}.
+     * Because floating-candle column blocking only affects blocks strictly below a candle in the same (x, z)
+     * column and placement only occurs inside {@code reachBox}, scanning outside these columns or below
+     * {@code reachBox.minY()} is unnecessary.
+     */
+    public static List<ScanBox> computeReachColumnBoxes(Collection<ScanBox> scopeBoxes, ScanBox reachBox) {
+        if (scopeBoxes == null || scopeBoxes.isEmpty() || reachBox == null) {
+            return List.of();
+        }
+        List<ScanBox> result = new ArrayList<>(scopeBoxes.size());
+        for (ScanBox box : scopeBoxes) {
+            if (box == null) {
+                continue;
+            }
+            int minX = Math.max(box.minX(), reachBox.minX());
+            int maxX = Math.min(box.maxX(), reachBox.maxX());
+            int minZ = Math.max(box.minZ(), reachBox.minZ());
+            int maxZ = Math.min(box.maxZ(), reachBox.maxZ());
+            int minY = Math.max(box.minY(), reachBox.minY());
+            int maxY = box.maxY();
+            if (minX <= maxX && minY <= maxY && minZ <= maxZ) {
+                result.add(new ScanBox(minX, minY, minZ, maxX, maxY, maxZ));
+            }
+        }
+        return result;
     }
 
     public boolean isEmpty() {

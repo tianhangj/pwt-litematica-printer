@@ -92,6 +92,12 @@ public final class ClientPrinterStateEngine {
     public record AtomicSequenceStep(AtomicActionOp op, PendingAction pendingAction) {
     }
 
+    public enum FloatingCandleDispatchResult {
+        COMPLETED_ATOMIC,
+        STEP_DISPATCHED,
+        NOT_DISPATCHED
+    }
+
     public enum SchedulerState {
         IDLE,
         ACTIVE,
@@ -664,6 +670,298 @@ public final class ClientPrinterStateEngine {
                 new AtomicActionSequenceC2S(reqId, stopOnFailure, ops)
         ));
         return true;
+    }
+
+    /**
+     * Dispatches a floating-candle placement from scratch (support position currently air/replaceable):
+     * - When eligible (survival {@code SWAP} or creative already holding temp support), executes
+     *   {@code [place support -> place candle -> instant-break support]} atomically in a single tick.
+     * - Otherwise (e.g. {@code RETURN_FIRST} or creative needing a pick), stages Phase 1
+     *   (placing the temp support block) while respecting return swaps and shulker guards.
+     */
+    public synchronized FloatingCandleDispatchResult scheduleFloatingCandleFull(
+            Minecraft mc,
+            WireBlockPos supportPos,
+            String tempItemId,
+            String tempBlockId,
+            WireBlockState tempWireState,
+            WireBlockPos candlePos,
+            String candleItemId,
+            String candleBlockId,
+            WireBlockState candleWireState,
+            int candleDelta
+    ) {
+        if (mc.player == null
+                || !canScheduleNewRequests()
+                || isPosPendingOrCooldown(supportPos)
+                || isPosPendingOrCooldown(candlePos)) {
+            return FloatingCandleDispatchResult.NOT_DISPATCHED;
+        }
+        var compat = PrinterServerGuard.get().compatFilter();
+        if (!compat.isBlockSupportedById(tempBlockId)
+                || !compat.isItemSupportedById(tempItemId)
+                || !compat.isBlockSupportedById(candleBlockId)
+                || !compat.isItemSupportedById(candleItemId)) {
+            return FloatingCandleDispatchResult.NOT_DISPATCHED;
+        }
+
+        byte hotbar = printerHotbarSlot;
+        boolean creative = mc.player.hasInfiniteMaterials();
+        int minCandleCount = creative ? 1 : Math.max(1, candleDelta);
+        long now = System.currentTimeMillis();
+
+        if (!creative && scheduleMode != ScheduleMode.RETURN_FIRST) {
+            if (checkAndBlockHotbarShulkerBeforePrep(hotbar)) {
+                return FloatingCandleDispatchResult.NOT_DISPATCHED;
+            }
+            if (ring.canEnqueue(1) && canAffordActionCost(3)) {
+                InventorySnapshot sim = optimisticSnapshot.deepCopy();
+                Optional<SlotRef> tempSourceOpt = ItemSlotCache.scanBestSlot(
+                        tempItemId, sim, ItemPredicates.ANY_NON_EMPTY, hotbar, 1
+                );
+                if (tempSourceOpt.isPresent()) {
+                    SlotRef tempSource = tempSourceOpt.get();
+                    AtomicSequenceStep step1 = buildAtomicPlaceStep(
+                            tempSource, hotbar, supportPos, tempItemId, tempBlockId, tempWireState, 1, now, sim
+                    );
+                    if (step1 != null) {
+                        step1.pendingAction().applyOptimistic(sim, false);
+                        Optional<SlotRef> candleSourceOpt = ItemSlotCache.scanBestSlot(
+                                candleItemId, sim, ItemPredicates.ANY_NON_EMPTY, hotbar, minCandleCount
+                        );
+                        if (candleSourceOpt.isPresent()) {
+                            SlotRef candleSource = candleSourceOpt.get();
+                            AtomicSequenceStep step2 = buildAtomicPlaceStep(
+                                    candleSource, hotbar, candlePos, candleItemId, candleBlockId, candleWireState, candleDelta, now, sim
+                            );
+                            if (step2 != null) {
+                                AtomicSequenceStep step3 = buildAtomicInstantBreakStep(hotbar, supportPos, tempWireState, now);
+                                if (scheduleAtomicSequence(mc, true, List.of(step1, step2, step3))) {
+                                    return FloatingCandleDispatchResult.COMPLETED_ATOMIC;
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        } else if (creative
+                && scheduleMode != ScheduleMode.RETURN_FIRST
+                && matchesSlotStack(optimisticSnapshot.getPlayerStack(hotbar), tempItemId, ItemPredicates.ANY_NON_EMPTY, 1)
+                && ring.canEnqueue(1)
+                && canAffordActionCost(4)) {
+            AtomicSequenceStep step1 = buildAtomicDirectPlaceStep(
+                    hotbar, supportPos, tempItemId, tempBlockId, tempWireState, 1, now
+            );
+            AtomicSequenceStep step2 = buildAtomicCreativePickStep(hotbar, candleItemId, now);
+            AtomicSequenceStep step3 = buildAtomicDirectPlaceStep(
+                    hotbar, candlePos, candleItemId, candleBlockId, candleWireState, candleDelta, now
+            );
+            AtomicSequenceStep step4 = buildAtomicInstantBreakStep(hotbar, supportPos, tempWireState, now);
+            if (scheduleAtomicSequence(mc, true, List.of(step1, step2, step3, step4))) {
+                return FloatingCandleDispatchResult.COMPLETED_ATOMIC;
+            }
+        }
+
+        int beforeActions = actionsDispatchedThisTick;
+        boolean placedSupport = schedulePlace(
+                mc, supportPos, tempItemId, tempBlockId, tempWireState,
+                (byte) 0, 1, ItemPredicates.ANY_NON_EMPTY
+        );
+        if (placedSupport || actionsDispatchedThisTick > beforeActions) {
+            return FloatingCandleDispatchResult.STEP_DISPATCHED;
+        }
+        return FloatingCandleDispatchResult.NOT_DISPATCHED;
+    }
+
+    /**
+     * Finishes a staged floating candle when the temporary support block is already present in the world:
+     * atomically executes {@code [creative pick?] -> [place/swap-and-place candle] -> [instant-break support]}
+     * in a single server tick (with {@code stopOnFailure = true}), while honoring {@code RETURN_FIRST} and
+     * shulker nesting protection.
+     */
+    public synchronized FloatingCandleDispatchResult scheduleFloatingCandleFinish(
+            Minecraft mc,
+            WireBlockPos supportPos,
+            WireBlockState tempWireState,
+            WireBlockPos candlePos,
+            String candleItemId,
+            String candleBlockId,
+            WireBlockState candleWireState,
+            int candleDelta
+    ) {
+        if (mc.player == null
+                || !canScheduleNewRequests()
+                || isPosPendingOrCooldown(candlePos)
+                || isPosPendingOrCooldown(supportPos)) {
+            return FloatingCandleDispatchResult.NOT_DISPATCHED;
+        }
+        var compat = PrinterServerGuard.get().compatFilter();
+        if (!compat.isBlockSupportedById(candleBlockId) || !compat.isItemSupportedById(candleItemId)) {
+            return FloatingCandleDispatchResult.NOT_DISPATCHED;
+        }
+
+        byte hotbar = printerHotbarSlot;
+        boolean creative = mc.player.hasInfiniteMaterials();
+        long now = System.currentTimeMillis();
+
+        if (creative) {
+            if (matchesSlotStack(optimisticSnapshot.getPlayerStack(hotbar), candleItemId, ItemPredicates.ANY_NON_EMPTY, 1)) {
+                if (!ring.canEnqueue(1) || !canAffordActionCost(2)) {
+                    return FloatingCandleDispatchResult.NOT_DISPATCHED;
+                }
+                AtomicSequenceStep step1 = buildAtomicDirectPlaceStep(
+                        hotbar, candlePos, candleItemId, candleBlockId, candleWireState, candleDelta, now
+                );
+                AtomicSequenceStep step2 = buildAtomicInstantBreakStep(hotbar, supportPos, tempWireState, now);
+                return scheduleAtomicSequence(mc, true, List.of(step1, step2))
+                        ? FloatingCandleDispatchResult.COMPLETED_ATOMIC
+                        : FloatingCandleDispatchResult.NOT_DISPATCHED;
+            }
+            ReturnPrepResult prep = prepareHotbarForCreativePick(mc, hotbar, now);
+            if (prep == ReturnPrepResult.RETURN_ENQUEUED_WAIT_NEXT_TICK) {
+                return FloatingCandleDispatchResult.STEP_DISPATCHED;
+            }
+            if (prep == ReturnPrepResult.BLOCKED) {
+                return FloatingCandleDispatchResult.NOT_DISPATCHED;
+            }
+            if (!ring.canEnqueue(1) || !canAffordActionCost(3)) {
+                return FloatingCandleDispatchResult.NOT_DISPATCHED;
+            }
+            AtomicSequenceStep step1 = buildAtomicCreativePickStep(hotbar, candleItemId, now);
+            AtomicSequenceStep step2 = buildAtomicDirectPlaceStep(
+                    hotbar, candlePos, candleItemId, candleBlockId, candleWireState, candleDelta, now
+            );
+            AtomicSequenceStep step3 = buildAtomicInstantBreakStep(hotbar, supportPos, tempWireState, now);
+            return scheduleAtomicSequence(mc, true, List.of(step1, step2, step3))
+                    ? FloatingCandleDispatchResult.COMPLETED_ATOMIC
+                    : FloatingCandleDispatchResult.NOT_DISPATCHED;
+        }
+
+        int minCount = Math.max(1, candleDelta);
+        Optional<SlotRef> slotOpt = itemSlotCache.findBestSlot(
+                candleItemId, optimisticSnapshot, ItemPredicates.ANY_NON_EMPTY, hotbar, minCount
+        );
+        if (slotOpt.isEmpty()) {
+            if (MissingBlockTracker.get().isWithinReach(mc.player, candlePos)) {
+                MissingBlockTracker.get().recordMissingFromOptimistic(
+                        candleItemId,
+                        MissingBlockTracker.kindFromPredicate(ItemPredicates.ANY_NON_EMPTY),
+                        optimisticSnapshot
+                );
+            }
+            return FloatingCandleDispatchResult.NOT_DISPATCHED;
+        }
+
+        SlotRef source = slotOpt.get();
+        if (source.kind() == SlotRef.Kind.PLAYER_INV && source.outerSlot() == hotbar) {
+            if (!ring.canEnqueue(1) || !canAffordActionCost(2)) {
+                return FloatingCandleDispatchResult.NOT_DISPATCHED;
+            }
+            AtomicSequenceStep step1 = buildAtomicDirectPlaceStep(
+                    hotbar, candlePos, candleItemId, candleBlockId, candleWireState, candleDelta, now
+            );
+            AtomicSequenceStep step2 = buildAtomicInstantBreakStep(hotbar, supportPos, tempWireState, now);
+            return scheduleAtomicSequence(mc, true, List.of(step1, step2))
+                    ? FloatingCandleDispatchResult.COMPLETED_ATOMIC
+                    : FloatingCandleDispatchResult.NOT_DISPATCHED;
+        }
+
+        if (checkAndBlockHotbarShulkerBeforePrep(hotbar)) {
+            return FloatingCandleDispatchResult.NOT_DISPATCHED;
+        }
+        ReturnPrepResult prep = prepareReturnFirstIfNeeded(mc, hotbar, source, false, now);
+        if (prep == ReturnPrepResult.RETURN_ENQUEUED_WAIT_NEXT_TICK) {
+            return FloatingCandleDispatchResult.STEP_DISPATCHED;
+        }
+        if (prep == ReturnPrepResult.BLOCKED) {
+            return FloatingCandleDispatchResult.NOT_DISPATCHED;
+        }
+        if (checkAndBlockHotbarShulkerBeforeSwap(hotbar, source)) {
+            return FloatingCandleDispatchResult.NOT_DISPATCHED;
+        }
+        if (!ring.canEnqueue(1) || !canAffordActionCost(2)) {
+            return FloatingCandleDispatchResult.NOT_DISPATCHED;
+        }
+        AtomicSequenceStep step1 = new AtomicSequenceStep(
+                new AtomicActionOp.SwapAndPlace(new SwapAndPlaceC2S(
+                        0, source, hotbar, candlePos, candleItemId, candleWireState, (byte) 0
+                )),
+                new PendingAction.PendingSwapAndPlace(
+                        0, now, source, hotbar, candlePos, candleDelta, false, candleItemId, candleBlockId
+                )
+        );
+        AtomicSequenceStep step2 = buildAtomicInstantBreakStep(hotbar, supportPos, tempWireState, now);
+        return scheduleAtomicSequence(mc, true, List.of(step1, step2))
+                ? FloatingCandleDispatchResult.COMPLETED_ATOMIC
+                : FloatingCandleDispatchResult.NOT_DISPATCHED;
+    }
+
+    private @Nullable AtomicSequenceStep buildAtomicPlaceStep(
+            SlotRef source,
+            byte hotbar,
+            WireBlockPos pos,
+            String itemId,
+            String blockId,
+            WireBlockState targetState,
+            int delta,
+            long now,
+            InventorySnapshot snapshot
+    ) {
+        if (source.kind() == SlotRef.Kind.PLAYER_INV && source.outerSlot() == hotbar) {
+            return buildAtomicDirectPlaceStep(hotbar, pos, itemId, blockId, targetState, delta, now);
+        }
+        if (snapshot.wouldSwapNestShulker(source, SlotRef.playerSlot(hotbar))) {
+            blockedHotbarShulkerSlot = hotbar;
+            return null;
+        }
+        return new AtomicSequenceStep(
+                new AtomicActionOp.SwapAndPlace(new SwapAndPlaceC2S(
+                        0, source, hotbar, pos, itemId, targetState, (byte) 0
+                )),
+                new PendingAction.PendingSwapAndPlace(
+                        0, now, source, hotbar, pos, delta, false, itemId, blockId
+                )
+        );
+    }
+
+    private static AtomicSequenceStep buildAtomicDirectPlaceStep(
+            byte hotbar,
+            WireBlockPos pos,
+            String itemId,
+            String blockId,
+            WireBlockState targetState,
+            int delta,
+            long now
+    ) {
+        return new AtomicSequenceStep(
+                new AtomicActionOp.Place(new VerifiedPlaceC2S(
+                        0, hotbar, pos, itemId, blockId, targetState, (byte) 0
+                )),
+                new PendingAction.PendingPlace(
+                        0, now, hotbar, pos, delta, false, itemId, blockId
+                )
+        );
+    }
+
+    private static AtomicSequenceStep buildAtomicCreativePickStep(byte hotbar, String itemId, long now) {
+        return new AtomicSequenceStep(
+                new AtomicActionOp.CreativePick(new CreativePickItemC2S(0, hotbar, itemId, 1, null)),
+                new PendingAction.PendingCreativePick(0, now, hotbar, itemId, 1, null)
+        );
+    }
+
+    private static AtomicSequenceStep buildAtomicInstantBreakStep(
+            byte hotbar,
+            WireBlockPos supportPos,
+            WireBlockState tempWireState,
+            long now
+    ) {
+        return new AtomicSequenceStep(
+                new AtomicActionOp.InstantBreak(new VerifiedInstantBreakC2S(
+                        0, hotbar, supportPos, WireDirection.UP, tempWireState, (byte) 0
+                )),
+                new PendingAction.PendingInstantBreak(0, now, hotbar, supportPos, false)
+        );
     }
 
     public synchronized EnsureResult ensureItemInHotbar(

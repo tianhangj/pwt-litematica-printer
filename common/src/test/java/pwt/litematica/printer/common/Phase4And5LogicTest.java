@@ -126,6 +126,22 @@ class Phase4And5LogicTest {
     }
 
     @Test
+    void floatingCandleReachColumnBoxesClampXZAndLowerYWhilePreservingUpperY() {
+        ScanBox largeSchematic = new ScanBox(0, 0, 0, 200, 120, 200);
+        ScanBox disjointSchematic = new ScanBox(300, 0, 300, 320, 120, 320);
+        ScanBox belowReachSchematic = new ScanBox(45, 0, 45, 55, 19, 55);
+        ScanBox reachBox = new ScanBox(45, 20, 45, 57, 32, 57);
+
+        List<ScanBox> columnBoxes = FloatingCandleColumnPolicy.computeReachColumnBoxes(
+                List.of(largeSchematic, disjointSchematic, belowReachSchematic),
+                reachBox
+        );
+        assertEquals(1, columnBoxes.size());
+        // X/Z clamped to reachBox, minY clamped to reachBox.minY (20), maxY preserved up to schematic top (120).
+        assertEquals(new ScanBox(45, 20, 45, 57, 120, 57), columnBoxes.get(0));
+    }
+
+    @Test
     void strippableAndFlattenableCatalogCoversVanillaBlocksWithoutItemClasses() {
         assertEquals("minecraft:stripped_oak_log", StrippableBlocksCatalog.getStrippedBlockId("minecraft:oak_log").orElseThrow());
         assertEquals("minecraft:stripped_bamboo_block", StrippableBlocksCatalog.getStrippedBlockId("minecraft:bamboo_block").orElseThrow());

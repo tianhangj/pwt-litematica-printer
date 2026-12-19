@@ -153,10 +153,13 @@ public final class PrintModeHandler implements ModeHandler {
                 platform
         );
         if (activeBoxes.isEmpty()) {
+            floatingCandlePlanner.cleanupCompletedTempSupports(
+                    mc, clientLevel, schematicWorld, player, reachBox, settings.reachDistance()
+            );
             return;
         }
 
-        floatingCandlePlanner.refreshScope(clientLevel, schematicWorld, platform);
+        floatingCandlePlanner.refreshScope(clientLevel, schematicWorld, reachBox, platform);
         floatingCandlePlanner.executeInReach(mc, clientLevel, schematicWorld, player, reachBox, settings.reachDistance(), platform);
 
         batchPlanner.clear();
@@ -291,6 +294,7 @@ public final class PrintModeHandler implements ModeHandler {
             } else if (settings.autoStripLogs()
                     && !player.hasInfiniteMaterials()
                     && targetBlock.asItem() != Items.AIR
+                    && StrippableBlocksCatalog.getUnstrippedBlockId(ClientWireConverter.getBlockId(targetBlock)).isPresent()
                     && !AutoInteractPlanner.hasItemAvailable(
                             engine.optimisticSnapshot(), ClientWireConverter.getItemId(targetBlock.asItem()))) {
                 Optional<String> unstrippedIdOpt = StrippableBlocksCatalog.getUnstrippedBlockId(

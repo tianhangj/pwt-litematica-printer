@@ -158,8 +158,24 @@ public final class ItemSlotCache {
             return Optional.ofNullable(best);
         }
 
+        return scanBestSlot(itemId, optimisticSnapshot, predicate, preferredHotbarSlot, minCount);
+    }
+
+    public static Optional<SlotRef> scanBestSlot(
+            String itemId,
+            InventorySnapshot snapshot,
+            Predicate<WireItemStack> predicate,
+            int preferredHotbarSlot,
+            int minCount
+    ) {
+        SlotRef hotbarRef = SlotRef.playerSlot(preferredHotbarSlot);
+        WireItemStack hotbarStack = snapshot.getStack(hotbarRef);
+        if (matches(hotbarStack, itemId, predicate, minCount)) {
+            return Optional.of(hotbarRef);
+        }
+
         SlotRef best = null;
-        for (InventorySnapshot.SlotEntry entry : optimisticSnapshot.allEntries()) {
+        for (InventorySnapshot.SlotEntry entry : snapshot.allEntries()) {
             if (!matches(entry.stack(), itemId, predicate, minCount)) {
                 continue;
             }

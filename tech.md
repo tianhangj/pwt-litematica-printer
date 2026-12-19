@@ -337,16 +337,12 @@ WireItemStack:
        1. `block.defaultBlockState().getDestroySpeed(...) == 0.0F`（无需工具或通用秒破）
        2. `Block.canSupportCenter(level, testPos, Direction.UP)` 理念下该方块顶部具备中心支撑能力（注意：`HONEY_BLOCK`、`SCAFFOLDING`、火把、花朵等在 `26.1.2` 中**无法**支撑蜡烛）。
      - 若配置了不满足条件的方块：**允许保存修改，但在运行尝试放置时输出聊天/HUD 警告并跳过或拒绝不合法的临时放置**（防止误用高硬度方块或脚手架卡死）。
-   - **检测范围切换（`RENDER_LAYER` vs `ENTIRE_SCHEMATIC`）**：
-     - 在选定检测范围内扫描所有浮空蜡烛（即投影中为蜡烛、当前位置为空且 `pos.below()` 当前及投影状态均不满足 `canSupportCenter` 或尚未放置方块支撑）。
-     - **自上而下约束**：收集当前范围所有未完成的浮空蜡烛列，维护阻塞集合 —— 对任何坐标 `p`，若其上方某处 `q`（`q.x == p.x && q.z == p.z && q.y > p.y`）存在未放置的浮空蜡烛，且 `p` 本身的投影方块在 `q == p.above()` 时不能直接支撑蜡烛（或 `p` 恰好占用了 `q.below()` 的临时支撑位），则阻塞 `p` 的普通放置直至 `q` 完成。
-   - **原子/流水线放置流程**：
-     - 检查 `candlePos.below()` 是否可作为临时支撑位（空气/可替换）：
-       1. 队列发送放置临时支撑块到 `candlePos.below()`（`VerifiedPlace` / `SwapAndPlace`）；
-       2. 队列发送放置目标根数蜡烛到 `candlePos`（`VerifiedPlace`，支持 1~4 根一次性写入）；
-       3. 队列发送 `VerifiedInstantBreak` 秒破 `candlePos.below()` 临时支撑块（由于 `CandleBlock.updateShape` 不校验 `canSurvive`，蜡烛稳定保留在空中）；
-       4. 若目标 `LIT=true` 且开启了点火开关，再追加 `VerifiedInteract` 点燃蜡烛。
-     - 注：若临时支撑块与蜡烛刚好共用普通方块放置机制，**也可根据调度模式把步骤 1 和步骤 2 拆分或紧邻入队**，依赖循环队列顺序执行保证“先放支撑、再放蜡烛、最后破支撑”。
+   - **检测范围切换（`RENDER_LAYER` vs `ENTIRE_SCHEMATIC`）与列裁剪扫描**：
+     - 仅扫描与玩家触及范围 X/Z 列相交且 `y >= reachBox.minY()` 的投影列体积（`FloatingCandleColumnPolicy.computeReachColumnBoxes`；`RENDER_LAYER` 时先按渲染层裁剪，`ENTIRE_SCHEMATIC` 时保留完整上方 Y 范围），避免大投影体积截断与每刻全量遍历卡顿；
+     - 识别未完成的浮空蜡烛（投影为 `CandleBlock`、当前格可接受放置或叠加、投影下方不满足 `canSupportCenter` 且世界下方除本规划器自置临时支撑外不满足 `canSupportCenter`），并按列自上而下阻塞下方普通放置及浮空蜡烛自身被普通批次抢占。
+   - **原子序列与分阶段流水线**：
+     - 优先通过 `AtomicActionSequenceC2S`（`stopOnFailure = true`）在单个服务端 tick 内原子执行 `放临时支撑 -> 放目标根数蜡烛 -> VerifiedInstantBreak 秒破临时支撑`（生存 `SWAP` 模式 3 步，或创造模式已持临时方块 4 步）；
+     - 在 `RETURN_FIRST` 或创造需先取物等场景下自动回退为安全分阶段模式：阶段 1 放置临时支撑并记录至 `activeTempSupports`（期间保持列阻塞不被提前解除）；阶段 2 待支撑落地后原子执行 `[CreativePick?] -> 放蜡烛 -> 秒破临时支撑`（`stopOnFailure = true`），并配套精确的残留支撑清理逻辑（仅在蜡烛已满足目标根数或位置失效时清理，避免提前破坏）。
 2. **其他特殊放置（来自 `TODO.md`）**
    - **空潜影盒约束**：放置任何 `ShulkerBoxBlock` 时强制过滤非空盒子（组件谓词校验 `CONTAINER`、`CONTAINER_LOOT`、`BLOCK_ENTITY_DATA`）。
    - **枯叶堆（`LeafLitterBlock`）与单格多物品**：与 `FlowerBedBlock`（粉红花簇/野花）、`CandleBlock`、`SeaPickleBlock`、`TurtleEggBlock`、`SlabBlock`、`SnowLayerBlock`、`MultifaceBlock`/`VineBlock` 一同支持单发多数量扣除。
