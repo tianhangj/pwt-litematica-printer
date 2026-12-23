@@ -153,6 +153,15 @@ public final class ServerNetworkHandler {
             )));
         });
 
+        ServerPlayNetworking.registerGlobalReceiver(PrinterPayloads.VerifiedMultiInstantBreakC2SPayload.TYPE, (payload, context) -> {
+            var req = payload.data();
+            ServerPlayer player = context.player();
+            MinecraftServer server = context.server();
+            server.execute(() -> sendIfConnected(player, new PrinterPayloads.VerifiedMultiInstantBreakS2CPayload(
+                    ServerActionDispatcher.executeMultiInstantBreak(server, player, SECURITY_GUARD, req)
+            )));
+        });
+
         ServerPlayNetworking.registerGlobalReceiver(PrinterPayloads.VerifiedSignUpdateC2SPayload.TYPE, (payload, context) -> {
             var req = payload.data();
             ServerPlayer player = context.player();

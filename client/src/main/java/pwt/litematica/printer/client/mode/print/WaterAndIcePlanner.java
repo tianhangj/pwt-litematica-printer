@@ -28,6 +28,7 @@ import pwt.litematica.printer.client.state.ClientPrinterStateEngine;
 import pwt.litematica.printer.client.state.ClientWireConverter;
 import pwt.litematica.printer.client.state.InventorySnapshot;
 import pwt.litematica.printer.client.state.MissingBlockTracker;
+import pwt.litematica.printer.client.state.OptimisticBlockPlacementTracker;
 import pwt.litematica.printer.common.logic.MissingItemTrackerCore;
 import pwt.litematica.printer.common.wire.WireBlockPos;
 import pwt.litematica.printer.common.wire.WireBlockState;
@@ -134,13 +135,16 @@ public final class WaterAndIcePlanner {
                     && !isWaterBodyEdgeInSchematic(platform.getSchematicWorld(), platform, pos)) {
                 return false;
             }
-            BlockState below = level.getBlockState(pos.below());
+            BlockState below = OptimisticBlockPlacementTracker.get().getConfirmedBlockState(level, pos.below());
             if (!platform.canIceMeltIntoWaterBelow(below)) {
                 return false;
             }
 
             if (worldState.is(Blocks.ICE)) {
                 byte toolHotbar = engine.toolHotbarSlot();
+                if (!player.hasInfiniteMaterials() && engine.hasInFlightSlotMutation(toolHotbar)) {
+                    return false;
+                }
                 ToolEvaluator.ToolCandidate pick = ToolEvaluator.findBestTool(
                         player,
                         level,
@@ -152,10 +156,21 @@ public final class WaterAndIcePlanner {
                 if (pick == null || (!player.hasInfiniteMaterials() && !ToolEvaluator.isInstantBreakProgress(pick.destroyProgress()))) {
                     return false;
                 }
-                ClientPrinterStateEngine.EnsureResult ensured = engine.ensureItemInHotbar(
-                        mc, toolHotbar, pick.itemId(), pick.durabilityPredicate()
+                ClientPrinterStateEngine.EnsureResult ensured = engine.ensureSlotInHotbar(
+                        mc, toolHotbar, pick.slotRef(), pick.itemId(), pick.durabilityPredicate()
                 );
                 if (ensured == ClientPrinterStateEngine.EnsureResult.READY_IN_HOTBAR) {
+                    if (!player.hasInfiniteMaterials()) {
+                        var held = player.getInventory().getItem(toolHotbar);
+                        var heldWire = engine.optimisticSnapshot().getPlayerStack(toolHotbar);
+                        if (held.isEmpty()
+                                || ToolEvaluator.getSilkTouchLevel(level, held) != 0
+                                || !ToolEvaluator.hasEnoughDurability(held, heldWire, settings.toolMinRemainingDurability())
+                                || !ToolEvaluator.isInstantBreakProgress(
+                                ToolEvaluator.estimateDestroyProgress(player, level, worldState, held))) {
+                            return false;
+                        }
+                    }
                     return engine.scheduleInstantBreak(
                             mc,
                             toolHotbar,

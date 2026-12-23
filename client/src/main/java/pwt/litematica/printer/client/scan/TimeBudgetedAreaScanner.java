@@ -80,6 +80,11 @@ public final class TimeBudgetedAreaScanner {
         ) && player.isWithinBlockInteractionRange(pos, 1.0);
     }
 
+    public static long computeDeadlineNanos(double budgetMs) {
+        long budgetNs = Math.max(200_000L, (long) (budgetMs * 1_000_000.0));
+        return System.nanoTime() + budgetNs;
+    }
+
     /**
      * Visits dirty positions inside {@code activeBoxes} and within spherical {@code reachDistance}
      * of {@code player}'s eye position first, then resumes the sweep cursor until {@code budgetMs}
@@ -92,6 +97,17 @@ public final class TimeBudgetedAreaScanner {
             double reachDistance,
             List<ScanBox> activeBoxes,
             double budgetMs,
+            ScanOrder order,
+            Predicate<BlockPos> visitor
+    ) {
+        scanWithDeadline(player, reachDistance, activeBoxes, computeDeadlineNanos(budgetMs), order, visitor);
+    }
+
+    public void scanWithDeadline(
+            LocalPlayer player,
+            double reachDistance,
+            List<ScanBox> activeBoxes,
+            long deadline,
             ScanOrder order,
             Predicate<BlockPos> visitor
     ) {
@@ -115,10 +131,12 @@ public final class TimeBudgetedAreaScanner {
         double eyeZ = eye.z;
         double reachSq = reachDistance * reachDistance;
 
-        long budgetNs = Math.max(200_000L, (long) (budgetMs * 1_000_000.0));
-        long deadline = System.nanoTime() + budgetNs;
+        if (System.nanoTime() >= deadline) {
+            return;
+        }
 
         final boolean[] keepGoing = {true};
+        final int[] dirtyVisited = {0};
         DirtyRegionTracker.get().drainDirtyWithin(
                 activeBoxes,
                 256,
@@ -126,6 +144,11 @@ public final class TimeBudgetedAreaScanner {
                         && player.isWithinBlockInteractionRange(pos, 1.0),
                 pos -> {
                     if (!visitor.test(pos)) {
+                        keepGoing[0] = false;
+                        return false;
+                    }
+                    dirtyVisited[0]++;
+                    if ((dirtyVisited[0] & 15) == 0 && System.nanoTime() >= deadline) {
                         keepGoing[0] = false;
                         return false;
                     }

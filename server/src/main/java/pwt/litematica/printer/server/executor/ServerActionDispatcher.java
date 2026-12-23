@@ -29,6 +29,8 @@ import pwt.litematica.printer.common.protocol.VerifiedInstantBreakC2S;
 import pwt.litematica.printer.common.protocol.VerifiedInstantBreakS2C;
 import pwt.litematica.printer.common.protocol.VerifiedInteractC2S;
 import pwt.litematica.printer.common.protocol.VerifiedInteractS2C;
+import pwt.litematica.printer.common.protocol.VerifiedMultiInstantBreakC2S;
+import pwt.litematica.printer.common.protocol.VerifiedMultiInstantBreakS2C;
 import pwt.litematica.printer.common.protocol.VerifiedMultiPlaceC2S;
 import pwt.litematica.printer.common.protocol.VerifiedMultiPlaceS2C;
 import pwt.litematica.printer.common.protocol.VerifiedPlaceC2S;
@@ -134,20 +136,29 @@ public final class ServerActionDispatcher {
             placeStatus = PlaceStatus.ITEM_MISMATCH;
         } else {
             SlotRef dest = SlotRef.playerSlot(useOffhand ? PrinterConstants.OFFHAND_SLOT : req.hotbarSlot());
-            swapStatus = SlotSwapExecutor.executeSwap(player, req.sourceSlot(), dest);
+            swapStatus = SlotSwapExecutor.executeSwap(player, req.sourceSlot(), dest, false);
             if (swapStatus == SwapStatus.SUCCESS) {
-                placeStatus = VerifiedPlaceExecutor.executeSingle(
-                        server,
-                        player,
-                        securityGuard,
-                        req.hotbarSlot(),
-                        req.itemId(),
-                        req.targetState().blockId(),
-                        req.targetState(),
-                        req.pos(),
-                        req.flags(),
-                        true
-                );
+                boolean placeBroadcasted = false;
+                try {
+                    placeStatus = VerifiedPlaceExecutor.executeSingle(
+                            server,
+                            player,
+                            securityGuard,
+                            req.hotbarSlot(),
+                            req.itemId(),
+                            req.targetState().blockId(),
+                            req.targetState(),
+                            req.pos(),
+                            req.flags(),
+                            true
+                    );
+                    placeBroadcasted = (placeStatus == PlaceStatus.SUCCESS);
+                } finally {
+                    if (!placeBroadcasted) {
+                        player.getInventory().setChanged();
+                        player.inventoryMenu.broadcastChanges();
+                    }
+                }
             } else {
                 placeStatus = PlaceStatus.ITEM_MISMATCH;
             }
@@ -174,18 +185,29 @@ public final class ServerActionDispatcher {
         } else if (!ServerWireConverter.isValidHotbarSlot(req.hotbarSlot())) {
             swapStatus = SwapStatus.INVALID_SLOT;
         } else {
-            swapStatus = SlotSwapExecutor.executeSwap(player, req.sourceSlot(), SlotRef.playerSlot(req.hotbarSlot()));
+            swapStatus = SlotSwapExecutor.executeSwap(
+                    player, req.sourceSlot(), SlotRef.playerSlot(req.hotbarSlot()), false
+            );
             if (swapStatus == SwapStatus.SUCCESS) {
-                VerifiedPlaceExecutor.MultiPlaceResult result = VerifiedPlaceExecutor.executeBatch(
-                        server,
-                        player,
-                        securityGuard,
-                        req.hotbarSlot(),
-                        req.itemId(),
-                        req.entries(),
-                        true
-                );
-                successMask = result.successMask();
+                boolean placeBroadcasted = false;
+                try {
+                    VerifiedPlaceExecutor.MultiPlaceResult result = VerifiedPlaceExecutor.executeBatch(
+                            server,
+                            player,
+                            securityGuard,
+                            req.hotbarSlot(),
+                            req.itemId(),
+                            req.entries(),
+                            true
+                    );
+                    successMask = result.successMask();
+                    placeBroadcasted = (successMask != 0L);
+                } finally {
+                    if (!placeBroadcasted) {
+                        player.getInventory().setChanged();
+                        player.inventoryMenu.broadcastChanges();
+                    }
+                }
             }
         }
         WireItemStack afterSource = ServerWireConverter.readSlotSnapshot(player, req.sourceSlot());
@@ -199,14 +221,14 @@ public final class ServerActionDispatcher {
             ServerSecurityGuard securityGuard,
             VerifiedInteractC2S req
     ) {
-        InteractStatus status = VerifiedInteractExecutor.execute(server, player, securityGuard, req);
-        ServerLevel level = player.level();
-        BlockPos pos = ServerWireConverter.toBlockPos(req.pos());
-        WireBlockState actualAfter = level.isInWorldBounds(pos)
-                ? ServerWireConverter.toWireBlockState(level.getBlockState(pos))
-                : WireBlockState.of("minecraft:air");
+        VerifiedInteractExecutor.InteractResult result = VerifiedInteractExecutor.executeWithResult(
+                server, player, securityGuard, req
+        );
+        WireBlockState actualAfter = result.actualAfter() != null
+                ? ServerWireConverter.toWireBlockState(result.actualAfter())
+                : null;
         WireItemStack afterHand = ServerWireConverter.readPlayerHandSnapshot(player, req.hand(), req.hotbarSlot());
-        return new VerifiedInteractS2C(req.requestId(), status, actualAfter, afterHand);
+        return new VerifiedInteractS2C(req.requestId(), result.status(), actualAfter, afterHand);
     }
 
     public static VerifiedInstantBreakS2C executeInstantBreak(
@@ -215,15 +237,27 @@ public final class ServerActionDispatcher {
             ServerSecurityGuard securityGuard,
             VerifiedInstantBreakC2S req
     ) {
-        BreakStatus status = VerifiedInstantBreakExecutor.execute(server, player, securityGuard, req);
-        ServerLevel level = player.level();
-        BlockPos pos = ServerWireConverter.toBlockPos(req.pos());
-        BlockState current = level.isInWorldBounds(pos) ? level.getBlockState(pos) : null;
-        WireBlockState actualAfter = current != null
-                ? ServerWireConverter.toWireBlockState(current)
-                : WireBlockState.of("minecraft:air");
+        VerifiedInstantBreakExecutor.BreakResult result = VerifiedInstantBreakExecutor.executeWithResult(
+                server, player, securityGuard, req
+        );
+        WireBlockState actualAfter = result.actualAfter() != null
+                ? ServerWireConverter.toWireBlockState(result.actualAfter())
+                : null;
         WireItemStack afterHotbar = ServerWireConverter.readPlayerHotbarSnapshot(player, req.hotbarSlot());
-        return new VerifiedInstantBreakS2C(req.requestId(), status, actualAfter, afterHotbar);
+        return new VerifiedInstantBreakS2C(req.requestId(), result.status(), actualAfter, afterHotbar);
+    }
+
+    public static VerifiedMultiInstantBreakS2C executeMultiInstantBreak(
+            MinecraftServer server,
+            ServerPlayer player,
+            ServerSecurityGuard securityGuard,
+            VerifiedMultiInstantBreakC2S req
+    ) {
+        VerifiedInstantBreakExecutor.MultiBreakResult result = VerifiedInstantBreakExecutor.executeBatch(
+                server, player, securityGuard, req
+        );
+        WireItemStack afterHotbar = ServerWireConverter.readPlayerHotbarSnapshot(player, req.hotbarSlot());
+        return new VerifiedMultiInstantBreakS2C(req.requestId(), result.successMask(), result.failReasons(), afterHotbar);
     }
 
     public static CreativePickItemS2C executeCreativePick(

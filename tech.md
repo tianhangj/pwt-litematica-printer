@@ -97,13 +97,14 @@ WireItemStack:
 |---|---|---|---|
 | S2C | `ProtocolHelloS2C` | — | `int protocolVersion`, `String serverMcVersion` (`"26.1.2"`), `int serverDataVersion` (`4790`), `int maxBatchSize`, `int maxActionsPerTick` |
 | C2S / S2C | `VerifiedPlace` | `int requestId`, `byte hotbarSlot`, `BlockPos pos`, `String itemId`, `String blockId`, `WireBlockState targetState`, `byte flags` | `int requestId`, `PlaceStatus status`, `WireItemStack afterHotbarStack` |
-| C2S / S2C | `VerifiedMultiPlace` | `int requestId`, `byte hotbarSlot`, `String itemId`, `List<PlaceEntry> entries` (`1..64`) | `int requestId`, `long successMask`, `byte[] perEntryFailReasons` (可选调试), `WireItemStack afterHotbarStack` |
+| C2S / S2C | `VerifiedMultiPlace` | `int requestId`, `byte hotbarSlot`, `String itemId`, `List<PlaceEntry> entries` (`1..64`) | `int requestId`, `long successMask`, `byte[] perEntryFailReasons` (全成功时为空数组), `WireItemStack afterHotbarStack` |
 | C2S / S2C | `SwapItem` | `int requestId`, `SlotRef slotA`, `SlotRef slotB` | `int requestId`, `SwapStatus status`, `WireItemStack afterA`, `WireItemStack afterB` |
 | C2S / S2C | `MergeItem` | `int requestId`, `SlotRef slotA`, `SlotRef slotB` | `int requestId`, `MergeStatus status`, `WireItemStack afterA`, `WireItemStack afterB` |
 | C2S / S2C | `SwapAndPlace` | `int requestId`, `SlotRef sourceSlot`, `byte hotbarSlot`, `BlockPos pos`, `String itemId`, `WireBlockState targetState`, `byte flags` | `int requestId`, `SwapStatus swapStatus`, `PlaceStatus placeStatus`, `WireItemStack afterSource`, `WireItemStack afterHotbar` |
 | C2S / S2C | `SwapAndMultiPlace` | `int requestId`, `SlotRef sourceSlot`, `byte hotbarSlot`, `String itemId`, `List<PlaceEntry> entries` (`1..64`) | `int requestId`, `SwapStatus swapStatus`, `long successMask`, `WireItemStack afterSource`, `WireItemStack afterHotbar` |
-| C2S / S2C | `VerifiedInteract` | `int requestId`, `InteractionHand hand`, `byte hotbarSlot`, `BlockPos pos`, `Direction face`, `String expectedItemId`, `WireBlockState expectedBefore`, `byte interactFlags` | `int requestId`, `InteractStatus status`, `WireBlockState actualAfter`, `WireItemStack afterHandStack` |
-| C2S / S2C | `VerifiedInstantBreak` | `int requestId`, `byte hotbarSlot`, `BlockPos pos`, `Direction face`, `WireBlockState expectedState`, `byte flags` | `int requestId`, `BreakStatus status`, `WireBlockState actualAfter`, `WireItemStack afterHotbarStack` |
+| C2S / S2C | `VerifiedInteract` | `int requestId`, `InteractionHand hand`, `byte hotbarSlot`, `BlockPos pos`, `Direction face`, `String expectedItemId`, `WireBlockState expectedBefore`, `byte interactFlags` | `int requestId`, `InteractStatus status`, `@Nullable WireBlockState actualAfter` (前置拒绝时省略), `WireItemStack afterHandStack` |
+| C2S / S2C | `VerifiedInstantBreak` | `int requestId`, `byte hotbarSlot`, `BlockPos pos`, `Direction face`, `WireBlockState expectedState`, `byte flags` | `int requestId`, `BreakStatus status`, `@Nullable WireBlockState actualAfter` (前置拒绝时省略), `WireItemStack afterHotbarStack` |
+| C2S / S2C | `VerifiedMultiInstantBreak` | `int requestId`, `byte hotbarSlot`, `Direction face`, `WireBlockState expectedState`, `byte flags`, `List<WireBlockPos> positions` (`1..64`) | `int requestId`, `long successMask`, `byte[] perEntryFailReasons` (全成功时为空数组), `WireItemStack afterHotbarStack` |
 | C2S | `RequestInventorySyncC2S` | `int requestId` | —（服务端直接调用 `player.inventoryMenu.broadcastFullState()`，经原版/ViaVersion 下发全量背包） |
 
 > **关键设计说明**：
@@ -187,11 +188,11 @@ WireItemStack:
   - 校验目标位置方块等于 `expectedBefore`（或同类型且可交互）；
   - 安全保护：若检测到“刻意的游戏设计”危险交互（如 `RespawnAnchorBlock` 在 `!EnvironmentAttributes.RESPAWN_ANCHOR_WORKS` 维度且 `CHARGE >= 4` 或非萤石、或 `BedBlock` 在 `BED_RULE.explodes()` 维度），默认拦截并返回失败码 `UNSAFE_EXPLOSION_BLOCKED`；
   - 调用方块/物品交互（`useItemOn` / 专用验证路径：如 `CauldronInteractions`、`FlintAndSteelItem`/`FireChargeItem`、`AxeItem`、`ShovelItem`、`PumpkinBlock`、`BoneMealItem`、`RespawnAnchorBlock.charge`、`NoteBlock`、`RepeaterBlock`、`ComparatorBlock`、`DoorBlock`/`TrapDoorBlock`/`FenceGateBlock`/`LeverBlock` 等），在玩家主手/副手临时切换到指定 `hotbarSlot`（执行完立刻恢复原 `selectedSlot`）后触发；
-  - 读取交互后方块状态 `actualAfter` 与交互后槽位最新 `ItemStack`（自动反映水桶变空桶、药水变玻璃瓶、工具减 1 耐久或损坏）一并回传。
-- **`VerifiedInstantBreak`**：
-  - 校验 `hotbarSlot` 物品与 `pos` 处当前方块（`expectedState` 可选严格匹配，防止时延错挖后面方块）；
+  - 读取交互后方块状态 `actualAfter` 与交互后槽位最新 `ItemStack`（自动反映水桶变空桶、药水变玻璃瓶、工具减 1 耐久或损坏）一并回传；前置拒绝路径（权限、限流、越界、距离、未知/非法状态）直接返回 `actualAfter = null`，不触发 `level.getBlockState(pos)` 或区块加载。
+- **`VerifiedInstantBreak` / `VerifiedMultiInstantBreak`**：
+  - 校验 `hotbarSlot` 物品与 `pos` 处当前方块（`expectedState` 匹配，防止时延错挖后面方块）；前置拒绝路径不访问世界也不切换选中槽位，返回 `actualAfter = null`；
   - **严格秒破校验**：`player.isCreative() || state.getDestroyProgress(player, level, pos) >= 0.7F`（同步原版 `ServerPlayerGameMode#handleBlockBreakAction` 中 `STOP_DESTROY_BLOCK` 的 `0.7F` 阈值，并检查 `state.getDestroySpeed(level, pos) >= 0`）；非秒破方块直接拒绝（返回 `NOT_INSTANT_BREAKABLE`）；
-  - 切换至 `hotbarSlot` 后调用 `player.gameMode.destroyBlock(pos)`，回传 `actualAfter`（应为空气或对应流体）与扣减耐久后的 `ItemStack`；若 `flags` 包含 `BREAK_FLAG_SWITCH_SELECTED_SLOT`（如 `Mine` 模式），则持久化保留玩家当前选中槽位至 `hotbarSlot` 并同步 `ClientboundSetHeldSlotPacket`，否则执行后恢复原 `selectedSlot`。
+  - 切换至 `hotbarSlot` 后调用 `player.gameMode.destroyBlock(pos)`，单格回传 `actualAfter` 与扣减耐久后的 `ItemStack`，批量（`VerifiedMultiInstantBreak`，最多 64 格共享 `hotbarSlot`/`face`/`expectedState`/`flags`）逐格核验并回传 `successMask` 与失败原因数组（全成功时为空数组）；若 `flags` 包含 `BREAK_FLAG_SWITCH_SELECTED_SLOT`（如 `Mine` 模式），则持久化保留玩家当前选中槽位至 `hotbarSlot` 并同步 `ClientboundSetHeldSlotPacket`，否则执行后恢复原 `selectedSlot`。
 
 ---
 

@@ -21,6 +21,7 @@ import pwt.litematica.printer.common.protocol.SwapAndPlaceS2C;
 import pwt.litematica.printer.common.protocol.SwapItemS2C;
 import pwt.litematica.printer.common.protocol.VerifiedInstantBreakS2C;
 import pwt.litematica.printer.common.protocol.VerifiedInteractS2C;
+import pwt.litematica.printer.common.protocol.VerifiedMultiInstantBreakS2C;
 import pwt.litematica.printer.common.protocol.VerifiedMultiPlaceS2C;
 import pwt.litematica.printer.common.protocol.VerifiedPlaceS2C;
 import pwt.litematica.printer.common.protocol.VerifiedSignUpdateS2C;
@@ -76,6 +77,10 @@ public final class ClientResponseDispatcher {
             LOGGER.debug("Server reported UNKNOWN_BLOCK for break requestId={}", resp.requestId());
         }
         ClientPrinterStateEngine.get().onVerifiedInstantBreak(mc, resp);
+    }
+
+    public static void onVerifiedMultiInstantBreak(Minecraft mc, VerifiedMultiInstantBreakS2C resp) {
+        ClientPrinterStateEngine.get().onVerifiedMultiInstantBreak(mc, resp);
     }
 
     public static void onVerifiedSignUpdate(Minecraft mc, VerifiedSignUpdateS2C resp) {

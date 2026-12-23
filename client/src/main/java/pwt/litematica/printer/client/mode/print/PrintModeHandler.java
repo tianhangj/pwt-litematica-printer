@@ -30,6 +30,7 @@ import pwt.litematica.printer.client.platform.ClientPlatformAdapter;
 import pwt.litematica.printer.client.scan.TimeBudgetedAreaScanner;
 import pwt.litematica.printer.client.state.ClientPrinterStateEngine;
 import pwt.litematica.printer.client.state.ClientWireConverter;
+import pwt.litematica.printer.client.state.OptimisticBlockPlacementTracker;
 import pwt.litematica.printer.common.logic.ScanBox;
 import pwt.litematica.printer.common.logic.StrippableBlocksCatalog;
 import pwt.litematica.printer.common.wire.WireBlockPos;
@@ -159,6 +160,7 @@ public final class PrintModeHandler implements ModeHandler {
             return;
         }
 
+        long scanDeadline = TimeBudgetedAreaScanner.computeDeadlineNanos(settings.scanTimeBudgetMs());
         floatingCandlePlanner.refreshScope(clientLevel, schematicWorld, reachBox, platform);
         floatingCandlePlanner.executeInReach(mc, clientLevel, schematicWorld, player, reachBox, settings.reachDistance(), platform);
 
@@ -169,7 +171,7 @@ public final class PrintModeHandler implements ModeHandler {
                 Math.max(settings.multiPlaceBatchSize() * 4, engine.remainingActionBudgetThisTick())
         );
 
-        scanner.scan(player, settings.reachDistance(), activeBoxes, settings.scanTimeBudgetMs(), TimeBudgetedAreaScanner.ScanOrder.BOTTOM_UP, pos -> {
+        scanner.scanWithDeadline(player, settings.reachDistance(), activeBoxes, scanDeadline, TimeBudgetedAreaScanner.ScanOrder.BOTTOM_UP, pos -> {
             if (!engine.canScheduleNewRequests() || batchPlanner.size() >= maxCandidatesPerTick) {
                 return false;
             }
@@ -343,7 +345,7 @@ public final class PrintModeHandler implements ModeHandler {
                     if (!compat.isBlockSupported(shortBlock)
                             || !worldState.getFluidState().is(FluidTags.WATER)
                             || !worldState.getFluidState().isSource()
-                            || !clientLevel.getBlockState(pos.above()).is(Blocks.WATER)) {
+                            || !OptimisticBlockPlacementTracker.get().getConfirmedBlockState(clientLevel, pos.above()).is(Blocks.WATER)) {
                         return true;
                     }
                     placementBlock = shortBlock;
@@ -351,6 +353,7 @@ public final class PrintModeHandler implements ModeHandler {
                 } else {
                     Item tallItem = targetBlock.asItem();
                     Item shortItem = shortBlock.asItem();
+                    var confirmedLevel = OptimisticBlockPlacementTracker.get().confirmedLevelView(clientLevel);
                     if (!player.hasInfiniteMaterials()
                             && compat.isBlockSupported(shortBlock)
                             && (tallItem == Items.AIR || !AutoInteractPlanner.hasItemAvailable(
@@ -360,8 +363,8 @@ public final class PrintModeHandler implements ModeHandler {
                                     engine.optimisticSnapshot(), ClientWireConverter.getItemId(shortItem))
                             && AutoInteractPlanner.hasItemAvailable(
                                     engine.optimisticSnapshot(), "minecraft:bone_meal")
-                            && clientLevel.getBlockState(pos.above()).isAir()
-                            && shortBlock.defaultBlockState().canSurvive(clientLevel, pos)) {
+                            && confirmedLevel.getBlockState(pos.above()).isAir()
+                            && shortBlock.defaultBlockState().canSurvive(confirmedLevel, pos)) {
                         placementBlock = shortBlock;
                         placementState = shortBlock.defaultBlockState();
                     }
@@ -374,10 +377,10 @@ public final class PrintModeHandler implements ModeHandler {
                 }
             }
 
-            // 6. Gravity block support check: skip placing falling blocks when the block below cannot support them.
+            // 6. Gravity block support check: skip placing falling blocks when the confirmed block below cannot support them.
             if (settings.printGravityBlockCheck()
                     && placementBlock instanceof FallingBlock
-                    && FallingBlock.isFree(clientLevel.getBlockState(pos.below()))) {
+                    && FallingBlock.isFree(OptimisticBlockPlacementTracker.get().getConfirmedBlockState(clientLevel, pos.below()))) {
                 return true;
             }
 

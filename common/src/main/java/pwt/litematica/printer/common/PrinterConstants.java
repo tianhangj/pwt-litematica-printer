@@ -11,7 +11,7 @@ public final class PrinterConstants {
     /**
      * Handshake protocol version, tracking the MINOR component of MAJOR.MINOR.PATCH (see AGENTS.md).
      */
-    public static final int PROTOCOL_VERSION = 9;
+    public static final int PROTOCOL_VERSION = 10;
     /**
      * Instant-break {@code destroyProgress} threshold synchronized with vanilla
      * {@code ServerPlayerGameMode#handleBlockBreakAction} ({@code STOP_DESTROY_BLOCK}).
@@ -57,6 +57,8 @@ public final class PrinterConstants {
     public static final String CHANNEL_VERIFIED_INTERACT_S2C = "verified_interact_s2c";
     public static final String CHANNEL_VERIFIED_INSTANT_BREAK_C2S = "verified_instant_break_c2s";
     public static final String CHANNEL_VERIFIED_INSTANT_BREAK_S2C = "verified_instant_break_s2c";
+    public static final String CHANNEL_VERIFIED_MULTI_INSTANT_BREAK_C2S = "verified_multi_instant_break_c2s";
+    public static final String CHANNEL_VERIFIED_MULTI_INSTANT_BREAK_S2C = "verified_multi_instant_break_s2c";
     public static final String CHANNEL_REQUEST_INVENTORY_SYNC_C2S = "request_inventory_sync_c2s";
     public static final String CHANNEL_VERIFIED_SIGN_UPDATE_C2S = "verified_sign_update_c2s";
     public static final String CHANNEL_VERIFIED_SIGN_UPDATE_S2C = "verified_sign_update_s2c";

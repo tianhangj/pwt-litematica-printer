@@ -26,6 +26,7 @@ import pwt.litematica.printer.client.state.ClientPrinterStateEngine;
 import pwt.litematica.printer.client.state.ClientWireConverter;
 import pwt.litematica.printer.client.state.InventorySnapshot;
 import pwt.litematica.printer.client.state.MissingBlockTracker;
+import pwt.litematica.printer.client.state.OptimisticBlockPlacementTracker;
 import pwt.litematica.printer.common.logic.FloatingCandleColumnPolicy;
 import pwt.litematica.printer.common.logic.MissingItemTrackerCore;
 import pwt.litematica.printer.common.logic.ScanBox;
@@ -206,8 +207,9 @@ public final class FloatingCandlePlanner {
         if (activeTempSupports.contains(belowPos)) {
             return true;
         }
-        BlockState worldBelow = clientLevel.getBlockState(belowPos);
-        return !worldBelow.isFaceSturdy(clientLevel, belowPos, Direction.UP, SupportType.CENTER);
+        var confirmed = OptimisticBlockPlacementTracker.get().confirmedLevelView(clientLevel);
+        BlockState worldBelow = confirmed.getBlockState(belowPos);
+        return !worldBelow.isFaceSturdy(confirmed, belowPos, Direction.UP, SupportType.CENTER);
     }
 
     public boolean isBlockedForNormalPlacement(ClientLevel clientLevel, BlockPos pos, BlockState schematicState) {
@@ -306,9 +308,10 @@ public final class FloatingCandlePlanner {
             return;
         }
 
-        // Prioritize candles whose temporary support is already placed, then top-down, then nearest.
+        OptimisticBlockPlacementTracker optimisticTracker = OptimisticBlockPlacementTracker.get();
+        // Prioritize candles whose confirmed temporary support is already placed, then top-down, then nearest.
         candidates.sort(Comparator
-                .comparing((BlockPos p) -> !clientLevel.getBlockState(p.below()).is(tempBlock))
+                .comparing((BlockPos p) -> !optimisticTracker.getConfirmedBlockState(clientLevel, p.below()).is(tempBlock))
                 .thenComparing(Comparator.comparingInt((BlockPos p) -> p.getY()).reversed())
                 .thenComparingDouble(p -> player.distanceToSqr(p.getX() + 0.5, p.getY() + 0.5, p.getZ() + 0.5)));
 
@@ -359,7 +362,7 @@ public final class FloatingCandlePlanner {
             String candleBlockId = ClientWireConverter.getBlockId(schemCandle.getBlock());
             WireBlockState candleWireState = ClientWireConverter.toWireBlockState(schemCandle);
 
-            BlockState worldSupport = clientLevel.getBlockState(supportPos);
+            BlockState worldSupport = optimisticTracker.getConfirmedBlockState(clientLevel, supportPos);
             boolean supportAlreadyPlaced = worldSupport.is(tempBlock);
             if (!supportAlreadyPlaced) {
                 if (!worldSupport.isAir() && !worldSupport.canBeReplaced()) {

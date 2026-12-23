@@ -48,6 +48,7 @@ import pwt.litematica.printer.client.state.ClientPrinterStateEngine;
 import pwt.litematica.printer.client.state.ClientWireConverter;
 import pwt.litematica.printer.client.state.InventorySnapshot;
 import pwt.litematica.printer.client.state.MissingBlockTracker;
+import pwt.litematica.printer.client.state.OptimisticBlockPlacementTracker;
 import pwt.litematica.printer.common.PrinterConstants;
 import pwt.litematica.printer.common.logic.CandleCakeCatalog;
 import pwt.litematica.printer.common.logic.MissingItemTrackerCore;
@@ -97,10 +98,11 @@ public final class AutoInteractPlanner {
         if (!level.isInWorldBounds(above)) {
             return false;
         }
+        var confirmed = OptimisticBlockPlacementTracker.get().confirmedLevelView(level);
         if (expectedShort == Blocks.SEAGRASS) {
-            return level.getBlockState(above).is(Blocks.WATER);
+            return confirmed.getBlockState(above).is(Blocks.WATER);
         }
-        return level.getBlockState(above).isAir() && schemState.canSurvive(level, pos);
+        return confirmed.getBlockState(above).isAir() && schemState.canSurvive(confirmed, pos);
     }
 
     public static boolean tryHandle(
@@ -174,7 +176,7 @@ public final class AutoInteractPlanner {
 
         InventorySnapshot optimistic = engine.optimisticSnapshot();
         if (schemBlock == Blocks.LAVA_CAULDRON && worldBlock == Blocks.CAULDRON) {
-            if (level.getFluidState(pos.above()).is(FluidTags.WATER)) {
+            if (OptimisticBlockPlacementTracker.get().getConfirmedFluidState(level, pos.above()).is(FluidTags.WATER)) {
                 return false;
             }
             if (!player.hasInfiniteMaterials() && !hasItemAvailable(optimistic, "minecraft:lava_bucket")) {
@@ -186,7 +188,7 @@ public final class AutoInteractPlanner {
         }
         if (schemBlock == Blocks.POWDER_SNOW_CAULDRON && worldBlock == Blocks.CAULDRON
                 && schemState.getValue(LayeredCauldronBlock.LEVEL) == LayeredCauldronBlock.MAX_FILL_LEVEL) {
-            if (level.getFluidState(pos.above()).is(FluidTags.WATER)) {
+            if (OptimisticBlockPlacementTracker.get().getConfirmedFluidState(level, pos.above()).is(FluidTags.WATER)) {
                 return false;
             }
             if (!player.hasInfiniteMaterials() && !hasItemAvailable(optimistic, "minecraft:powder_snow_bucket")) {
@@ -247,6 +249,7 @@ public final class AutoInteractPlanner {
         if (PortalShape.findEmptyPortalShape(level, pos, axis).isEmpty()) {
             return false;
         }
+        var confirmed = OptimisticBlockPlacementTracker.get().confirmedLevelView(level);
         // Obsidian frame sits below or beside the portal air cell.
         BlockPos[] frameNeighbors = {
                 pos.below(),
@@ -255,7 +258,7 @@ public final class AutoInteractPlanner {
                 pos.relative(axis == Direction.Axis.X ? Direction.WEST : Direction.NORTH)
         };
         for (BlockPos framePos : frameNeighbors) {
-            BlockState frameState = level.getBlockState(framePos);
+            BlockState frameState = confirmed.getBlockState(framePos);
             if (frameState.is(Blocks.OBSIDIAN)) {
                 WireDirection face = ClientWireConverter.toWireDirection(Direction.UP);
                 for (Direction d : Direction.values()) {
@@ -281,7 +284,7 @@ public final class AutoInteractPlanner {
     ) {
         if ((schemState.is(Blocks.FIRE) || schemState.is(Blocks.SOUL_FIRE)) && worldState.isAir()) {
             BlockPos below = pos.below();
-            BlockState belowState = level.getBlockState(below);
+            BlockState belowState = OptimisticBlockPlacementTracker.get().getConfirmedBlockState(level, below);
             if (!belowState.isAir()) {
                 return useIgniter(mc, level, player, below, belowState, WireDirection.UP, engine);
             }
@@ -392,7 +395,7 @@ public final class AutoInteractPlanner {
         ClientPlatformAdapter platform = ClientPlatformAdapter.get();
         if (!platform.isFlattenableToPath(worldState.getBlock())
                 || !platform.isDirtPathBlock(schemState.getBlock())
-                || !level.getBlockState(pos.above()).isAir()) {
+                || !OptimisticBlockPlacementTracker.get().getConfirmedBlockState(level, pos.above()).isAir()) {
             return false;
         }
         byte toolHotbar = engine.toolHotbarSlot();
@@ -422,7 +425,7 @@ public final class AutoInteractPlanner {
         ClientPlatformAdapter platform = ClientPlatformAdapter.get();
         if (!schemState.is(Blocks.FARMLAND)
                 || !platform.isTillableToFarmland(worldState.getBlock())
-                || !level.getBlockState(pos.above()).isAir()) {
+                || !OptimisticBlockPlacementTracker.get().getConfirmedBlockState(level, pos.above()).isAir()) {
             return false;
         }
         byte toolHotbar = engine.toolHotbarSlot();
@@ -607,7 +610,7 @@ public final class AutoInteractPlanner {
         }
         if (settings.interactNoteBlock() && block instanceof NoteBlock
                 && !worldState.getValue(NoteBlock.NOTE).equals(schemState.getValue(NoteBlock.NOTE))
-                && level.getBlockState(pos.above()).isAir()) {
+                && OptimisticBlockPlacementTracker.get().getConfirmedBlockState(level, pos.above()).isAir()) {
             return sendEmptyHandToggle(mc, level, pos, worldState, engine);
         }
         if (settings.interactDaylightDetector() && block instanceof DaylightDetectorBlock

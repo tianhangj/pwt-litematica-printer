@@ -24,6 +24,15 @@ public final class SlotSwapExecutor {
     }
 
     public static SwapStatus executeSwap(ServerPlayer player, SlotRef slotA, SlotRef slotB) {
+        return executeSwap(player, slotA, slotB, true);
+    }
+
+    public static SwapStatus executeSwap(
+            ServerPlayer player,
+            SlotRef slotA,
+            SlotRef slotB,
+            boolean broadcastPlayerInventory
+    ) {
         if (!SlotRef.isValidOuterSlot(slotA.outerSlot()) || !SlotRef.isValidOuterSlot(slotB.outerSlot())) {
             return SwapStatus.INVALID_SLOT;
         }
@@ -80,7 +89,9 @@ public final class SlotSwapExecutor {
         }
 
         inv.setChanged();
-        player.inventoryMenu.broadcastChanges();
+        if (broadcastPlayerInventory) {
+            player.inventoryMenu.broadcastChanges();
+        }
         if (openQuickShulkerSlot >= 0) {
             QuickShulkerServerCompat.broadcastOpenShulkerChanges(player);
         }

@@ -6,6 +6,7 @@ import net.minecraft.core.Direction;
 import net.minecraft.tags.FluidTags;
 import net.minecraft.world.item.Item;
 import net.minecraft.world.item.PlaceOnWaterBlockItem;
+import net.minecraft.world.level.LevelReader;
 import net.minecraft.world.level.block.BedBlock;
 import net.minecraft.world.level.block.Block;
 import net.minecraft.world.level.block.DoorBlock;
@@ -20,6 +21,7 @@ import net.minecraft.world.level.block.WallSkullBlock;
 import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.level.block.state.properties.BooleanProperty;
 import net.minecraft.world.level.material.FluidState;
+import pwt.litematica.printer.client.state.OptimisticBlockPlacementTracker;
 
 /**
  * Client-side pre-placement validation matching server {@code VerifiedPlaceExecutor} /
@@ -34,6 +36,9 @@ public final class ClientPlacementSupportCheck {
         if (level == null || pos == null || placementState == null || !level.isInWorldBounds(pos)) {
             return false;
         }
+        // Always evaluate neighbor support/survival against server-confirmed states so unconfirmed
+        // optimistic client predictions are never treated as existing support blocks.
+        LevelReader world = OptimisticBlockPlacementTracker.get().confirmedLevelView(level);
         Block block = placementState.getBlock();
 
         if (placementItem instanceof PlaceOnWaterBlockItem) {
@@ -41,39 +46,39 @@ public final class ClientPlacementSupportCheck {
             if (!level.isInWorldBounds(below)) {
                 return false;
             }
-            FluidState posFluid = level.getFluidState(pos);
-            FluidState belowFluid = level.getFluidState(below);
+            FluidState posFluid = world.getFluidState(pos);
+            FluidState belowFluid = world.getFluidState(below);
             if (!posFluid.isEmpty() || !belowFluid.is(FluidTags.WATER) || !belowFluid.isSource()) {
                 return false;
             }
         }
 
         if (block instanceof ScaffoldingBlock) {
-            if (ScaffoldingBlock.getDistance(level, pos) >= ScaffoldingBlock.STABILITY_MAX_DISTANCE) {
+            if (ScaffoldingBlock.getDistance(world, pos) >= ScaffoldingBlock.STABILITY_MAX_DISTANCE) {
                 return false;
             }
-        } else if (!placementState.canSurvive(level, pos)) {
+        } else if (!placementState.canSurvive(world, pos)) {
             return false;
         }
 
-        if (block instanceof WallHangingSignBlock whs && !whs.canPlace(placementState, level, pos)) {
+        if (block instanceof WallHangingSignBlock whs && !whs.canPlace(placementState, world, pos)) {
             return false;
         }
 
         if (block instanceof WallSkullBlock) {
             Direction attachDir = placementState.getValue(WallSkullBlock.FACING).getOpposite();
             BlockPos attachPos = pos.relative(attachDir);
-            if (!level.isInWorldBounds(attachPos) || level.getBlockState(attachPos).canBeReplaced()) {
+            if (!level.isInWorldBounds(attachPos) || world.getBlockState(attachPos).canBeReplaced()) {
                 return false;
             }
         }
 
-        if (block instanceof VineBlock vine && !canSupportAllRequestedVineFaces(level, pos, vine, placementState)) {
+        if (block instanceof VineBlock vine && !canSupportAllRequestedVineFaces(level, world, pos, vine, placementState)) {
             return false;
         }
 
         if (block instanceof SeagrassBlock || block instanceof KelpBlock) {
-            FluidState fluid = level.getFluidState(pos);
+            FluidState fluid = world.getFluidState(pos);
             if (!fluid.is(FluidTags.WATER) || !fluid.isSource()) {
                 return false;
             }
@@ -82,17 +87,17 @@ public final class ClientPlacementSupportCheck {
         if (block instanceof BedBlock) {
             BlockPos headPos = pos.relative(placementState.getValue(BedBlock.FACING));
             if (!level.isInWorldBounds(headPos)
-                    || !level.getWorldBorder().isWithinBounds(headPos)
-                    || !level.getBlockState(headPos).canBeReplaced()) {
+                    || !world.getWorldBorder().isWithinBounds(headPos)
+                    || !world.getBlockState(headPos).canBeReplaced()) {
                 return false;
             }
         } else if (block instanceof DoorBlock || block instanceof DoublePlantBlock) {
             BlockPos abovePos = pos.above();
-            if (abovePos.getY() > level.getMaxY() || !level.getBlockState(abovePos).canBeReplaced()) {
+            if (abovePos.getY() > world.getMaxY() || !world.getBlockState(abovePos).canBeReplaced()) {
                 return false;
             }
             if (block instanceof TallSeagrassBlock) {
-                FluidState aboveFluid = level.getFluidState(abovePos);
+                FluidState aboveFluid = world.getFluidState(abovePos);
                 if (!aboveFluid.is(FluidTags.WATER) || !aboveFluid.isSource()) {
                     return false;
                 }
@@ -103,7 +108,8 @@ public final class ClientPlacementSupportCheck {
     }
 
     private static boolean canSupportAllRequestedVineFaces(
-            ClientLevel level,
+            ClientLevel rawLevel,
+            LevelReader world,
             BlockPos pos,
             VineBlock vine,
             BlockState placementState
@@ -113,7 +119,7 @@ public final class ClientPlacementSupportCheck {
             BooleanProperty prop = VineBlock.getPropertyForFace(dir);
             if (placementState.getValue(prop)) {
                 hasAnyFace = true;
-                if (!canSupportVineFace(level, pos, vine, dir)) {
+                if (!canSupportVineFace(rawLevel, world, pos, vine, dir)) {
                     return false;
                 }
             }
@@ -121,25 +127,31 @@ public final class ClientPlacementSupportCheck {
         return hasAnyFace;
     }
 
-    private static boolean canSupportVineFace(ClientLevel level, BlockPos pos, VineBlock vine, Direction dir) {
+    private static boolean canSupportVineFace(
+            ClientLevel rawLevel,
+            LevelReader world,
+            BlockPos pos,
+            VineBlock vine,
+            Direction dir
+    ) {
         if (dir == Direction.DOWN) {
             return false;
         }
         BlockPos neighborPos = pos.relative(dir);
-        if (!level.isInWorldBounds(neighborPos)) {
+        if (!rawLevel.isInWorldBounds(neighborPos)) {
             return false;
         }
-        if (VineBlock.isAcceptableNeighbour(level, neighborPos, dir)) {
+        if (VineBlock.isAcceptableNeighbour(world, neighborPos, dir)) {
             return true;
         }
         if (dir.getAxis().isVertical()) {
             return false;
         }
         BlockPos abovePos = pos.above();
-        if (!level.isInWorldBounds(abovePos)) {
+        if (!rawLevel.isInWorldBounds(abovePos)) {
             return false;
         }
-        BlockState aboveState = level.getBlockState(abovePos);
+        BlockState aboveState = world.getBlockState(abovePos);
         return aboveState.is(vine) && aboveState.getValue(VineBlock.getPropertyForFace(dir));
     }
 }

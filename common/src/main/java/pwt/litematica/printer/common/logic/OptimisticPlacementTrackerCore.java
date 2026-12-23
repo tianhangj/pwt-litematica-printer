@@ -246,6 +246,14 @@ public final class OptimisticPlacementTrackerCore<S> {
         return pos != null && cells.containsKey(pos);
     }
 
+    public synchronized S getConfirmedState(WireBlockPos pos) {
+        if (pos == null) {
+            return null;
+        }
+        CellState<S> cell = cells.get(pos);
+        return cell != null ? cell.knownServerState : null;
+    }
+
     public synchronized int pendingRequestCount() {
         return requests.size();
     }

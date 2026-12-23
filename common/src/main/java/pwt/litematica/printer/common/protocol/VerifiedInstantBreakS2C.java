@@ -9,6 +9,7 @@ import java.util.Objects;
 
 /**
  * Confirmation payload for {@link VerifiedInstantBreakC2S}.
+ * {@code actualAfter} is omitted ({@code null}) when the request is rejected before accessing the world.
  */
 public record VerifiedInstantBreakS2C(
         int requestId,
@@ -18,21 +19,23 @@ public record VerifiedInstantBreakS2C(
 ) {
     public VerifiedInstantBreakS2C {
         Objects.requireNonNull(status, "status");
-        Objects.requireNonNull(actualAfter, "actualAfter");
         Objects.requireNonNull(afterHotbarStack, "afterHotbarStack");
     }
 
     public void encode(WireWriter out) {
         out.writeVarInt(requestId);
         out.writeByte(status.wireId());
-        actualAfter.encode(out);
+        out.writeBoolean(actualAfter != null);
+        if (actualAfter != null) {
+            actualAfter.encode(out);
+        }
         afterHotbarStack.encode(out);
     }
 
     public static VerifiedInstantBreakS2C decode(WireReader in) {
         int requestId = in.readVarInt();
         BreakStatus status = BreakStatus.fromWireByte(in.readByte());
-        WireBlockState actualAfter = WireBlockState.decode(in);
+        WireBlockState actualAfter = in.readBoolean() ? WireBlockState.decode(in) : null;
         WireItemStack afterHotbarStack = WireItemStack.decode(in);
         return new VerifiedInstantBreakS2C(requestId, status, actualAfter, afterHotbarStack);
     }

@@ -411,8 +411,8 @@ public final class BedrockModeHandler implements ModeHandler {
                     if (toolSlotBusy && !matchesHotbarTool(engine.optimisticSnapshot(), toolHotbar, candidate)) {
                         return true;
                     }
-                    ClientPrinterStateEngine.EnsureResult ensured = engine.ensureItemInHotbar(
-                            mc, toolHotbar, candidate.itemId(), candidate.durabilityPredicate()
+                    ClientPrinterStateEngine.EnsureResult ensured = engine.ensureSlotInHotbar(
+                            mc, toolHotbar, candidate.slotRef(), candidate.itemId(), candidate.durabilityPredicate()
                     );
                     if (ensured == ClientPrinterStateEngine.EnsureResult.READY_IN_HOTBAR) {
                         engine.scheduleInstantBreak(

@@ -6,6 +6,7 @@ import net.minecraft.client.player.LocalPlayer;
 import net.minecraft.core.BlockPos;
 import net.minecraft.world.item.Item;
 import net.minecraft.world.item.StandingAndWallBlockItem;
+import net.minecraft.world.level.LevelReader;
 import net.minecraft.world.level.block.BedBlock;
 import net.minecraft.world.level.block.Block;
 import net.minecraft.world.level.block.DoorBlock;
@@ -13,6 +14,7 @@ import net.minecraft.world.level.block.DoublePlantBlock;
 import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.level.block.state.properties.BedPart;
 import net.minecraft.world.level.block.state.properties.DoubleBlockHalf;
+import net.minecraft.world.level.material.FluidState;
 import net.minecraft.world.phys.shapes.CollisionContext;
 import pwt.litematica.printer.client.config.PrinterSettings;
 import pwt.litematica.printer.client.platform.ClientPlatformAdapter;
@@ -52,6 +54,39 @@ public final class OptimisticBlockPlacementTracker {
 
     public static OptimisticBlockPlacementTracker get() {
         return INSTANCE;
+    }
+
+    public boolean hasPending() {
+        return core.pendingCellCount() > 0 || core.pendingRequestCount() > 0;
+    }
+
+    /**
+     * Returns the last server-confirmed {@link BlockState} at {@code pos}, ignoring any
+     * unconfirmed optimistic client prediction currently rendered in {@code level}.
+     */
+    public BlockState getConfirmedBlockState(ClientLevel level, BlockPos pos) {
+        if (hasPending()) {
+            BlockState confirmed = core.getConfirmedState(ClientWireConverter.toWireBlockPos(pos));
+            if (confirmed != null) {
+                return confirmed;
+            }
+        }
+        return level.getBlockState(pos);
+    }
+
+    public FluidState getConfirmedFluidState(ClientLevel level, BlockPos pos) {
+        return getConfirmedBlockState(level, pos).getFluidState();
+    }
+
+    /**
+     * Returns a {@link LevelReader} backed by server-confirmed block states (or {@code level}
+     * directly when no optimistic predictions are pending).
+     */
+    public LevelReader confirmedLevelView(ClientLevel level) {
+        if (!hasPending()) {
+            return level;
+        }
+        return new ConfirmedClientLevelView(level, this);
     }
 
     public void predictSingle(

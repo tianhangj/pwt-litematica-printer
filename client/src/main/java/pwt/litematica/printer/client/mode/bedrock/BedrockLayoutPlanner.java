@@ -26,6 +26,7 @@ import pwt.litematica.printer.client.config.PrinterSettings;
 import pwt.litematica.printer.client.mode.ToolEvaluator;
 import pwt.litematica.printer.client.scan.TimeBudgetedAreaScanner;
 import pwt.litematica.printer.client.state.ClientWireConverter;
+import pwt.litematica.printer.client.state.OptimisticBlockPlacementTracker;
 import pwt.litematica.printer.common.logic.BedrockRedstoneGuard;
 import pwt.litematica.printer.common.logic.ScanBox;
 import pwt.litematica.printer.common.wire.WireBlockPos;
@@ -252,10 +253,11 @@ public final class BedrockLayoutPlanner {
             }
 
             // Option A: Natural standing redstone torch.
+            var confirmed = OptimisticBlockPlacementTracker.get().confirmedLevelView(level);
             BlockPos belowTorch = torchPos.below();
             boolean naturalStandingSupport = !belowTorch.equals(pistonPos)
-                    && level.getBlockState(belowTorch).isFaceSturdy(level, belowTorch, Direction.UP, SupportType.CENTER)
-                    && !level.hasNeighborSignal(belowTorch);
+                    && confirmed.getBlockState(belowTorch).isFaceSturdy(confirmed, belowTorch, Direction.UP, SupportType.CENTER)
+                    && !confirmed.hasNeighborSignal(belowTorch);
             if (naturalStandingSupport) {
                 BedrockLayout candidate = buildCandidate(
                         player, bedrockPos, pistonPos, headPos, pistonSide, initialFacing, reversedFacing,
@@ -275,8 +277,8 @@ public final class BedrockLayoutPlanner {
                     continue;
                 }
                 Direction torchFacing = attachDir.getOpposite();
-                if (level.getBlockState(attachPos).isFaceSturdy(level, attachPos, torchFacing, SupportType.FULL)
-                        && !level.hasNeighborSignal(attachPos)) {
+                if (confirmed.getBlockState(attachPos).isFaceSturdy(confirmed, attachPos, torchFacing, SupportType.FULL)
+                        && !confirmed.hasNeighborSignal(attachPos)) {
                     BlockState wallState = Blocks.REDSTONE_WALL_TORCH.defaultBlockState()
                             .setValue(RedstoneWallTorchBlock.FACING, torchFacing);
                     BedrockLayout candidate = buildCandidate(
@@ -444,17 +446,18 @@ public final class BedrockLayoutPlanner {
         if (level.hasNeighborSignal(pistonPos)) {
             return true;
         }
+        var confirmed = OptimisticBlockPlacementTracker.get().confirmedLevelView(level);
         BlockPos above = pistonPos.above();
-        if (level.isInWorldBounds(above) && level.hasNeighborSignal(above)) {
+        if (level.isInWorldBounds(above) && confirmed.hasNeighborSignal(above)) {
             return true;
         }
         for (Direction d : Direction.values()) {
             BlockPos neighbor = pistonPos.relative(d);
-            if (level.isInWorldBounds(neighbor) && level.getBlockState(neighbor).isSignalSource()) {
+            if (level.isInWorldBounds(neighbor) && confirmed.getBlockState(neighbor).isSignalSource()) {
                 return true;
             }
             BlockPos qcNeighbor = above.relative(d);
-            if (level.isInWorldBounds(qcNeighbor) && level.getBlockState(qcNeighbor).isSignalSource()) {
+            if (level.isInWorldBounds(qcNeighbor) && confirmed.getBlockState(qcNeighbor).isSignalSource()) {
                 return true;
             }
         }
@@ -465,7 +468,7 @@ public final class BedrockLayoutPlanner {
         if (!level.isInWorldBounds(pos)) {
             return false;
         }
-        BlockState state = level.getBlockState(pos);
+        BlockState state = OptimisticBlockPlacementTracker.get().getConfirmedBlockState(level, pos);
         return state.isAir() || state.canBeReplaced();
     }
 

@@ -22,12 +22,17 @@ import net.minecraft.world.item.enchantment.Enchantment;
 import net.minecraft.world.item.enchantment.EnchantmentHelper;
 import net.minecraft.world.item.enchantment.Enchantments;
 import net.minecraft.world.level.block.state.BlockState;
+import org.jetbrains.annotations.Nullable;
 import pwt.litematica.printer.common.PrinterConstants;
 import pwt.litematica.printer.common.protocol.BreakStatus;
 import pwt.litematica.printer.common.protocol.VerifiedInstantBreakC2S;
+import pwt.litematica.printer.common.protocol.VerifiedMultiInstantBreakC2S;
+import pwt.litematica.printer.common.wire.WireBlockPos;
 import pwt.litematica.printer.server.protocol.ServerWireConverter;
 import pwt.litematica.printer.server.security.ServerSecurityGuard;
 
+import java.util.Arrays;
+import java.util.List;
 import java.util.Optional;
 
 /**
@@ -42,6 +47,12 @@ import java.util.Optional;
 public final class VerifiedInstantBreakExecutor {
     private static final Identifier EFFICIENCY_MAINHAND_MODIFIER_ID =
             Identifier.withDefaultNamespace("enchantment.efficiency/mainhand");
+
+    public record BreakResult(BreakStatus status, @Nullable BlockState actualAfter) {
+    }
+
+    public record MultiBreakResult(long successMask, byte[] failReasons) {
+    }
 
     private VerifiedInstantBreakExecutor() {
     }
@@ -58,14 +69,115 @@ public final class VerifiedInstantBreakExecutor {
             ServerSecurityGuard securityGuard,
             VerifiedInstantBreakC2S req
     ) {
+        return executeWithResult(server, player, securityGuard, req).status();
+    }
+
+    public static BreakResult executeWithResult(
+            MinecraftServer server,
+            ServerPlayer player,
+            ServerSecurityGuard securityGuard,
+            VerifiedInstantBreakC2S req
+    ) {
         ServerSecurityGuard.PreCheckResult playerCheck = securityGuard.checkPlayerAndBudget(player, 1, false);
         if (playerCheck != ServerSecurityGuard.PreCheckResult.OK) {
-            return toBreakStatus(playerCheck);
+            return new BreakResult(toBreakStatus(playerCheck), null);
         }
 
         if (!ServerWireConverter.isValidHotbarSlot(req.hotbarSlot())) {
-            return BreakStatus.INVALID_STATE;
+            return new BreakResult(BreakStatus.INVALID_STATE, null);
         }
+
+        ServerLevel level = player.level();
+        BlockPos pos = ServerWireConverter.toBlockPos(req.pos());
+        ServerSecurityGuard.PreCheckResult posCheck = securityGuard.checkWorldPos(server, player, level, pos);
+        if (posCheck != ServerSecurityGuard.PreCheckResult.OK) {
+            return new BreakResult(toBreakStatus(posCheck), null);
+        }
+
+        ServerWireConverter.BlockStateResolution expectedRes = ServerWireConverter.resolveBlockState(req.expectedState());
+        if (expectedRes instanceof ServerWireConverter.BlockStateResolution.UnknownBlock) {
+            return new BreakResult(BreakStatus.UNKNOWN_BLOCK, null);
+        }
+        if (expectedRes instanceof ServerWireConverter.BlockStateResolution.InvalidState) {
+            return new BreakResult(BreakStatus.INVALID_STATE, null);
+        }
+        BlockState expectedState = ((ServerWireConverter.BlockStateResolution.Resolved) expectedRes).state();
+
+        Inventory inv = player.getInventory();
+        int previousSelected = inv.getSelectedSlot();
+        boolean switchSelectedSlot = req.switchSelectedSlot();
+        if (switchSelectedSlot && previousSelected != req.hotbarSlot()) {
+            if (player.getUsedItemHand() == InteractionHand.MAIN_HAND) {
+                player.stopUsingItem();
+            }
+            inv.setSelectedSlot(req.hotbarSlot());
+            player.resetLastActionTime();
+            if (player.connection != null) {
+                player.connection.send(new ClientboundSetHeldSlotPacket(req.hotbarSlot()));
+            }
+        }
+
+        BlockState currentState = level.getBlockState(pos);
+        if (currentState.isAir() || !currentState.is(expectedState.getBlock())) {
+            return new BreakResult(BreakStatus.STATE_MISMATCH, currentState);
+        }
+
+        try {
+            if (!switchSelectedSlot) {
+                inv.setSelectedSlot(req.hotbarSlot());
+            }
+
+            float destroyTime = currentState.getDestroySpeed(level, pos);
+            float destroyProgress = player.isCreative()
+                    ? 1.0F
+                    : computeDestroyProgress(player, level, pos, currentState, inv.getSelectedItem());
+            boolean instantBreakable = isInstantBreakable(player.isCreative(), destroyTime, destroyProgress);
+            if (!instantBreakable) {
+                return new BreakResult(BreakStatus.NOT_INSTANT_BREAKABLE, currentState);
+            }
+
+            boolean broken = player.gameMode.destroyBlock(pos);
+            inv.setChanged();
+            player.inventoryMenu.broadcastChanges();
+            return new BreakResult(
+                    broken ? BreakStatus.SUCCESS : BreakStatus.NOT_INSTANT_BREAKABLE,
+                    level.getBlockState(pos)
+            );
+        } finally {
+            if (!switchSelectedSlot && inv.getSelectedSlot() != previousSelected) {
+                inv.setSelectedSlot(previousSelected);
+            }
+        }
+    }
+
+    public static MultiBreakResult executeBatch(
+            MinecraftServer server,
+            ServerPlayer player,
+            ServerSecurityGuard securityGuard,
+            VerifiedMultiInstantBreakC2S req
+    ) {
+        List<WireBlockPos> positions = req.positions();
+        byte[] reasons = new byte[positions.size()];
+
+        ServerSecurityGuard.PreCheckResult playerCheck = securityGuard.checkPlayerAndBudget(player, positions.size(), false);
+        if (playerCheck != ServerSecurityGuard.PreCheckResult.OK) {
+            Arrays.fill(reasons, toBreakStatus(playerCheck).wireId());
+            return new MultiBreakResult(0L, reasons);
+        }
+        if (!ServerWireConverter.isValidHotbarSlot(req.hotbarSlot())) {
+            Arrays.fill(reasons, BreakStatus.INVALID_STATE.wireId());
+            return new MultiBreakResult(0L, reasons);
+        }
+        ServerWireConverter.BlockStateResolution expectedRes = ServerWireConverter.resolveBlockState(req.expectedState());
+        if (expectedRes instanceof ServerWireConverter.BlockStateResolution.UnknownBlock) {
+            Arrays.fill(reasons, BreakStatus.UNKNOWN_BLOCK.wireId());
+            return new MultiBreakResult(0L, reasons);
+        }
+        if (expectedRes instanceof ServerWireConverter.BlockStateResolution.InvalidState) {
+            Arrays.fill(reasons, BreakStatus.INVALID_STATE.wireId());
+            return new MultiBreakResult(0L, reasons);
+        }
+        BlockState expectedState = ((ServerWireConverter.BlockStateResolution.Resolved) expectedRes).state();
 
         Inventory inv = player.getInventory();
         int previousSelected = inv.getSelectedSlot();
@@ -82,44 +194,49 @@ public final class VerifiedInstantBreakExecutor {
         }
 
         ServerLevel level = player.level();
-        BlockPos pos = ServerWireConverter.toBlockPos(req.pos());
-        ServerSecurityGuard.PreCheckResult posCheck = securityGuard.checkWorldPos(server, player, level, pos);
-        if (posCheck != ServerSecurityGuard.PreCheckResult.OK) {
-            return toBreakStatus(posCheck);
-        }
-
-        ServerWireConverter.BlockStateResolution expectedRes = ServerWireConverter.resolveBlockState(req.expectedState());
-        if (expectedRes instanceof ServerWireConverter.BlockStateResolution.UnknownBlock) {
-            return BreakStatus.UNKNOWN_BLOCK;
-        }
-        if (expectedRes instanceof ServerWireConverter.BlockStateResolution.InvalidState) {
-            return BreakStatus.INVALID_STATE;
-        }
-        BlockState expectedState = ((ServerWireConverter.BlockStateResolution.Resolved) expectedRes).state();
-
-        BlockState currentState = level.getBlockState(pos);
-        if (currentState.isAir() || !currentState.is(expectedState.getBlock())) {
-            return BreakStatus.STATE_MISMATCH;
-        }
-
+        long mask = 0L;
+        boolean anyFailed = false;
         try {
             if (!switchSelectedSlot) {
                 inv.setSelectedSlot(req.hotbarSlot());
             }
-
-            float destroyTime = currentState.getDestroySpeed(level, pos);
-            float destroyProgress = player.isCreative()
-                    ? 1.0F
-                    : computeDestroyProgress(player, level, pos, currentState, inv.getSelectedItem());
-            boolean instantBreakable = isInstantBreakable(player.isCreative(), destroyTime, destroyProgress);
-            if (!instantBreakable) {
-                return BreakStatus.NOT_INSTANT_BREAKABLE;
+            for (int i = 0; i < positions.size(); i++) {
+                BlockPos pos = ServerWireConverter.toBlockPos(positions.get(i));
+                ServerSecurityGuard.PreCheckResult posCheck = securityGuard.checkWorldPos(server, player, level, pos);
+                if (posCheck != ServerSecurityGuard.PreCheckResult.OK) {
+                    reasons[i] = toBreakStatus(posCheck).wireId();
+                    anyFailed = true;
+                    continue;
+                }
+                BlockState currentState = level.getBlockState(pos);
+                if (currentState.isAir() || !currentState.is(expectedState.getBlock())) {
+                    reasons[i] = BreakStatus.STATE_MISMATCH.wireId();
+                    anyFailed = true;
+                    continue;
+                }
+                float destroyTime = currentState.getDestroySpeed(level, pos);
+                float destroyProgress = player.isCreative()
+                        ? 1.0F
+                        : computeDestroyProgress(player, level, pos, currentState, inv.getSelectedItem());
+                if (!isInstantBreakable(player.isCreative(), destroyTime, destroyProgress)) {
+                    reasons[i] = BreakStatus.NOT_INSTANT_BREAKABLE.wireId();
+                    anyFailed = true;
+                    continue;
+                }
+                boolean broken = player.gameMode.destroyBlock(pos);
+                if (broken) {
+                    mask |= (1L << i);
+                    reasons[i] = BreakStatus.SUCCESS.wireId();
+                } else {
+                    reasons[i] = BreakStatus.NOT_INSTANT_BREAKABLE.wireId();
+                    anyFailed = true;
+                }
             }
-
-            boolean broken = player.gameMode.destroyBlock(pos);
-            inv.setChanged();
-            player.inventoryMenu.broadcastChanges();
-            return broken ? BreakStatus.SUCCESS : BreakStatus.NOT_INSTANT_BREAKABLE;
+            if (mask != 0L) {
+                inv.setChanged();
+                player.inventoryMenu.broadcastChanges();
+            }
+            return new MultiBreakResult(mask, anyFailed ? reasons : new byte[0]);
         } finally {
             if (!switchSelectedSlot && inv.getSelectedSlot() != previousSelected) {
                 inv.setSelectedSlot(previousSelected);

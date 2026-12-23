@@ -25,6 +25,7 @@ import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.level.material.Fluids;
 import net.minecraft.world.phys.BlockHitResult;
 import net.minecraft.world.phys.Vec3;
+import org.jetbrains.annotations.Nullable;
 import pwt.litematica.printer.common.PrinterConstants;
 import pwt.litematica.printer.common.protocol.InteractStatus;
 import pwt.litematica.printer.common.protocol.VerifiedInteractC2S;
@@ -41,6 +42,9 @@ import java.util.Optional;
 public final class VerifiedInteractExecutor {
     public static final int FLAG_ALLOW_UNSAFE_EXPLOSIONS = PrinterConstants.INTERACT_FLAG_ALLOW_UNSAFE_EXPLOSIONS;
 
+    public record InteractResult(InteractStatus status, @Nullable BlockState actualAfter) {
+    }
+
     private VerifiedInteractExecutor() {
     }
 
@@ -50,34 +54,43 @@ public final class VerifiedInteractExecutor {
             ServerSecurityGuard securityGuard,
             VerifiedInteractC2S req
     ) {
+        return executeWithResult(server, player, securityGuard, req).status();
+    }
+
+    public static InteractResult executeWithResult(
+            MinecraftServer server,
+            ServerPlayer player,
+            ServerSecurityGuard securityGuard,
+            VerifiedInteractC2S req
+    ) {
         ServerSecurityGuard.PreCheckResult playerCheck = securityGuard.checkPlayerAndBudget(player, 1, false);
         if (playerCheck != ServerSecurityGuard.PreCheckResult.OK) {
-            return toInteractStatus(playerCheck);
+            return new InteractResult(toInteractStatus(playerCheck), null);
         }
 
         ServerLevel level = player.level();
         BlockPos pos = ServerWireConverter.toBlockPos(req.pos());
         ServerSecurityGuard.PreCheckResult posCheck = securityGuard.checkWorldPos(server, player, level, pos);
         if (posCheck != ServerSecurityGuard.PreCheckResult.OK) {
-            return toInteractStatus(posCheck);
+            return new InteractResult(toInteractStatus(posCheck), null);
         }
 
         if (req.hand() == WireHand.MAIN_HAND && !ServerWireConverter.isValidHotbarSlot(req.hotbarSlot())) {
-            return InteractStatus.ITEM_MISMATCH;
+            return new InteractResult(InteractStatus.ITEM_MISMATCH, null);
         }
 
         ServerWireConverter.BlockStateResolution beforeRes = ServerWireConverter.resolveBlockState(req.expectedBefore());
         if (beforeRes instanceof ServerWireConverter.BlockStateResolution.UnknownBlock) {
-            return InteractStatus.UNKNOWN_BLOCK;
+            return new InteractResult(InteractStatus.UNKNOWN_BLOCK, null);
         }
         if (beforeRes instanceof ServerWireConverter.BlockStateResolution.InvalidState) {
-            return InteractStatus.INVALID_STATE;
+            return new InteractResult(InteractStatus.INVALID_STATE, null);
         }
         BlockState expectedBefore = ((ServerWireConverter.BlockStateResolution.Resolved) beforeRes).state();
 
         BlockState actualBefore = level.getBlockState(pos);
         if (!matchesExpectedBlockState(actualBefore, expectedBefore)) {
-            return InteractStatus.STATE_MISMATCH;
+            return new InteractResult(InteractStatus.STATE_MISMATCH, actualBefore);
         }
 
         Inventory inv = player.getInventory();
@@ -90,19 +103,19 @@ public final class VerifiedInteractExecutor {
         if (!req.expectedItemId().isEmpty()) {
             Optional<Item> expectedItemOpt = ServerWireConverter.resolveItem(req.expectedItemId());
             if (expectedItemOpt.isEmpty()) {
-                return InteractStatus.UNKNOWN_ITEM;
+                return new InteractResult(InteractStatus.UNKNOWN_ITEM, actualBefore);
             }
             if (stack.isEmpty() || !stack.is(expectedItemOpt.get())) {
-                return InteractStatus.ITEM_MISMATCH;
+                return new InteractResult(InteractStatus.ITEM_MISMATCH, actualBefore);
             }
         } else if (!allowEmptyHandBlockUse && !stack.isEmpty()) {
-            return InteractStatus.ITEM_MISMATCH;
+            return new InteractResult(InteractStatus.ITEM_MISMATCH, actualBefore);
         }
 
         ItemStack safetyStack = allowEmptyHandBlockUse ? ItemStack.EMPTY : stack;
         if ((req.interactFlags() & FLAG_ALLOW_UNSAFE_EXPLOSIONS) == 0
                 && isDangerousExplosionInteract(level, pos, actualBefore, safetyStack)) {
-            return InteractStatus.UNSAFE_EXPLOSION_BLOCKED;
+            return new InteractResult(InteractStatus.UNSAFE_EXPLOSION_BLOCKED, actualBefore);
         }
 
         Direction face = ServerWireConverter.toDirection(req.face());
@@ -134,7 +147,7 @@ public final class VerifiedInteractExecutor {
                             : pos.relative(face);
                     ServerSecurityGuard.PreCheckResult bucketPosCheck = securityGuard.checkWorldPos(server, player, level, placePos);
                     if (bucketPosCheck != ServerSecurityGuard.PreCheckResult.OK) {
-                        return toInteractStatus(bucketPosCheck);
+                        return new InteractResult(toInteractStatus(bucketPosCheck), actualBefore);
                     }
                     if (bucket.emptyContents(player, level, placePos, hitResult)) {
                         bucket.checkExtraContent(player, level, currentHandStack, placePos);
@@ -152,7 +165,10 @@ public final class VerifiedInteractExecutor {
             }
             inv.setChanged();
             player.inventoryMenu.broadcastChanges();
-            return result.consumesAction() ? InteractStatus.SUCCESS : InteractStatus.NO_EFFECT;
+            return new InteractResult(
+                    result.consumesAction() ? InteractStatus.SUCCESS : InteractStatus.NO_EFFECT,
+                    level.getBlockState(pos)
+            );
         } finally {
             if (req.hand() == WireHand.MAIN_HAND && inv.getSelectedSlot() != previousSelected) {
                 inv.setSelectedSlot(previousSelected);

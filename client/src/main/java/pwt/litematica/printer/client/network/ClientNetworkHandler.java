@@ -113,6 +113,11 @@ public final class ClientNetworkHandler {
             mc.execute(() -> ClientResponseDispatcher.onVerifiedInstantBreak(mc, payload.data()));
         });
 
+        ClientPlayNetworking.registerGlobalReceiver(PrinterPayloads.VerifiedMultiInstantBreakS2CPayload.TYPE, (payload, context) -> {
+            Minecraft mc = context.client();
+            mc.execute(() -> ClientResponseDispatcher.onVerifiedMultiInstantBreak(mc, payload.data()));
+        });
+
         ClientPlayNetworking.registerGlobalReceiver(PrinterPayloads.VerifiedSignUpdateS2CPayload.TYPE, (payload, context) -> {
             Minecraft mc = context.client();
             mc.execute(() -> ClientResponseDispatcher.onVerifiedSignUpdate(mc, payload.data()));

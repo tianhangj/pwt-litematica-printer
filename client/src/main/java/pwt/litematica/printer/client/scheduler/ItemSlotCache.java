@@ -1,5 +1,6 @@
 package pwt.litematica.printer.client.scheduler;
 
+import org.jetbrains.annotations.Nullable;
 import pwt.litematica.printer.client.queue.PendingAction;
 import pwt.litematica.printer.client.state.InventorySnapshot;
 import pwt.litematica.printer.common.PrinterConstants;
@@ -110,6 +111,7 @@ public final class ItemSlotCache {
                 updateSlot(optimisticSnapshot, SlotRef.playerSlot(outer));
             }
             case PendingAction.PendingInstantBreak p -> updateSlot(optimisticSnapshot, SlotRef.playerSlot(p.hotbarSlot()));
+            case PendingAction.PendingMultiInstantBreak p -> updateSlot(optimisticSnapshot, SlotRef.playerSlot(p.hotbarSlot()));
             case PendingAction.PendingCreativePick p -> rebuild(optimisticSnapshot);
             case PendingAction.PendingMerge p -> {
                 updateSlot(optimisticSnapshot, p.slotA());
@@ -130,9 +132,20 @@ public final class ItemSlotCache {
             int preferredHotbarSlot,
             int minCount
     ) {
+        return findBestSlot(itemId, optimisticSnapshot, predicate, null, preferredHotbarSlot, minCount);
+    }
+
+    public Optional<SlotRef> findBestSlot(
+            String itemId,
+            InventorySnapshot optimisticSnapshot,
+            Predicate<WireItemStack> predicate,
+            @Nullable Predicate<SlotRef> slotFilter,
+            int preferredHotbarSlot,
+            int minCount
+    ) {
         SlotRef hotbarRef = SlotRef.playerSlot(preferredHotbarSlot);
         WireItemStack hotbarStack = optimisticSnapshot.getStack(hotbarRef);
-        if (matches(hotbarStack, itemId, predicate, minCount)) {
+        if ((slotFilter == null || slotFilter.test(hotbarRef)) && matches(hotbarStack, itemId, predicate, minCount)) {
             return Optional.of(hotbarRef);
         }
 
@@ -144,7 +157,7 @@ public final class ItemSlotCache {
             SlotRef best = null;
             for (int slotId : candidates) {
                 SlotRef ref = optimisticSnapshot.resolveSlotRef(slotId);
-                if (ref == null) {
+                if (ref == null || (slotFilter != null && !slotFilter.test(ref))) {
                     continue;
                 }
                 WireItemStack stack = optimisticSnapshot.getStack(ref);
@@ -158,7 +171,7 @@ public final class ItemSlotCache {
             return Optional.ofNullable(best);
         }
 
-        return scanBestSlot(itemId, optimisticSnapshot, predicate, preferredHotbarSlot, minCount);
+        return scanBestSlot(itemId, optimisticSnapshot, predicate, slotFilter, preferredHotbarSlot, minCount);
     }
 
     public static Optional<SlotRef> scanBestSlot(
@@ -168,15 +181,27 @@ public final class ItemSlotCache {
             int preferredHotbarSlot,
             int minCount
     ) {
+        return scanBestSlot(itemId, snapshot, predicate, null, preferredHotbarSlot, minCount);
+    }
+
+    public static Optional<SlotRef> scanBestSlot(
+            String itemId,
+            InventorySnapshot snapshot,
+            Predicate<WireItemStack> predicate,
+            @Nullable Predicate<SlotRef> slotFilter,
+            int preferredHotbarSlot,
+            int minCount
+    ) {
         SlotRef hotbarRef = SlotRef.playerSlot(preferredHotbarSlot);
         WireItemStack hotbarStack = snapshot.getStack(hotbarRef);
-        if (matches(hotbarStack, itemId, predicate, minCount)) {
+        if ((slotFilter == null || slotFilter.test(hotbarRef)) && matches(hotbarStack, itemId, predicate, minCount)) {
             return Optional.of(hotbarRef);
         }
 
         SlotRef best = null;
         for (InventorySnapshot.SlotEntry entry : snapshot.allEntries()) {
-            if (!matches(entry.stack(), itemId, predicate, minCount)) {
+            if ((slotFilter != null && !slotFilter.test(entry.ref()))
+                    || !matches(entry.stack(), itemId, predicate, minCount)) {
                 continue;
             }
             if (SlotExtractionOrder.isHigherPriority(entry.ref(), best)) {

@@ -66,8 +66,8 @@ public final class SerialVanillaMiner {
                 reset(mc);
                 return false;
             }
-            ClientPrinterStateEngine.EnsureResult ensured = engine.ensureItemInHotbar(
-                    mc, mineHotbar, best.itemId(), best.durabilityPredicate()
+            ClientPrinterStateEngine.EnsureResult ensured = engine.ensureSlotInHotbar(
+                    mc, mineHotbar, best.slotRef(), best.itemId(), best.durabilityPredicate()
             );
             if (ensured != ClientPrinterStateEngine.EnsureResult.READY_IN_HOTBAR) {
                 return true;

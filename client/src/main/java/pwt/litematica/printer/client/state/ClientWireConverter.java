@@ -245,10 +245,19 @@ public final class ClientWireConverter {
             out.setDamageValue(wire.damage());
         }
         if (wire.containerItems() != null && isShulkerBoxItem(out)) {
+            NonNullList<ItemStack> existingInner = null;
+            if (!existingDisplay.isEmpty() && existingDisplay.is(item)) {
+                ItemContainerContents existingContents = existingDisplay.get(DataComponents.CONTAINER);
+                if (existingContents != null) {
+                    existingInner = NonNullList.withSize(PrinterConstants.SHULKER_SLOT_COUNT, ItemStack.EMPTY);
+                    existingContents.copyInto(existingInner);
+                }
+            }
             NonNullList<ItemStack> inner = NonNullList.withSize(PrinterConstants.SHULKER_SLOT_COUNT, ItemStack.EMPTY);
             for (int i = 0; i < PrinterConstants.SHULKER_SLOT_COUNT; i++) {
                 WireItemStack wireInner = wire.containerItems().get(i);
-                inner.set(i, toClientDisplayStack(ItemStack.EMPTY, wireInner));
+                ItemStack prevInner = existingInner != null ? existingInner.get(i) : ItemStack.EMPTY;
+                inner.set(i, toClientDisplayStack(prevInner, wireInner));
             }
             out.set(DataComponents.CONTAINER, ItemContainerContents.fromItems(inner));
         }

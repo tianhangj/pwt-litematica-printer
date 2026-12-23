@@ -21,6 +21,7 @@ public sealed interface PendingAction permits
         PendingAction.PendingSwapAndMultiPlace,
         PendingAction.PendingInteract,
         PendingAction.PendingInstantBreak,
+        PendingAction.PendingMultiInstantBreak,
         PendingAction.PendingCreativePick,
         PendingAction.PendingMerge,
         PendingAction.PendingAtomicSequence {
@@ -280,6 +281,38 @@ public sealed interface PendingAction permits
         public void applyOptimistic(InventorySnapshot snapshot, boolean creativeMode) {
             if (expectsToolDamage) {
                 snapshot.applyDamageOne(hotbarSlot, creativeMode);
+            }
+        }
+    }
+
+    record PendingMultiInstantBreak(
+            int requestId,
+            long sentAtMs,
+            byte hotbarSlot,
+            List<WireBlockPos> positions,
+            boolean expectsToolDamage
+    ) implements PendingAction {
+        @Override
+        public boolean touchesOuterSlot(int outerSlot) {
+            return outerSlot == hotbarSlot;
+        }
+
+        @Override
+        public boolean referencesPos(WireBlockPos targetPos) {
+            return positions.contains(targetPos);
+        }
+
+        @Override
+        public void forEachPos(Consumer<WireBlockPos> consumer) {
+            for (WireBlockPos pos : positions) {
+                consumer.accept(pos);
+            }
+        }
+
+        @Override
+        public void applyOptimistic(InventorySnapshot snapshot, boolean creativeMode) {
+            if (expectsToolDamage && !positions.isEmpty()) {
+                snapshot.applyDamage(hotbarSlot, positions.size(), creativeMode);
             }
         }
     }

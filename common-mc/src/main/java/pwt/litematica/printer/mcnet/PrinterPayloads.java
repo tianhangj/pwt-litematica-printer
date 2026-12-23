@@ -24,6 +24,8 @@ import pwt.litematica.printer.common.protocol.SwapItemC2S;
 import pwt.litematica.printer.common.protocol.SwapItemS2C;
 import pwt.litematica.printer.common.protocol.VerifiedInstantBreakC2S;
 import pwt.litematica.printer.common.protocol.VerifiedInstantBreakS2C;
+import pwt.litematica.printer.common.protocol.VerifiedMultiInstantBreakC2S;
+import pwt.litematica.printer.common.protocol.VerifiedMultiInstantBreakS2C;
 import pwt.litematica.printer.common.protocol.VerifiedInteractC2S;
 import pwt.litematica.printer.common.protocol.VerifiedInteractS2C;
 import pwt.litematica.printer.common.protocol.VerifiedMultiPlaceC2S;
@@ -78,6 +80,7 @@ public final class PrinterPayloads {
         c2s.register(SwapAndMultiPlaceC2SPayload.TYPE, SwapAndMultiPlaceC2SPayload.CODEC);
         c2s.register(VerifiedInteractC2SPayload.TYPE, VerifiedInteractC2SPayload.CODEC);
         c2s.register(VerifiedInstantBreakC2SPayload.TYPE, VerifiedInstantBreakC2SPayload.CODEC);
+        c2s.register(VerifiedMultiInstantBreakC2SPayload.TYPE, VerifiedMultiInstantBreakC2SPayload.CODEC);
         c2s.register(RequestInventorySyncC2SPayload.TYPE, RequestInventorySyncC2SPayload.CODEC);
         c2s.register(VerifiedSignUpdateC2SPayload.TYPE, VerifiedSignUpdateC2SPayload.CODEC);
         c2s.register(GivePlayerHeadC2SPayload.TYPE, GivePlayerHeadC2SPayload.CODEC);
@@ -94,6 +97,7 @@ public final class PrinterPayloads {
         s2c.register(SwapAndMultiPlaceS2CPayload.TYPE, SwapAndMultiPlaceS2CPayload.CODEC);
         s2c.register(VerifiedInteractS2CPayload.TYPE, VerifiedInteractS2CPayload.CODEC);
         s2c.register(VerifiedInstantBreakS2CPayload.TYPE, VerifiedInstantBreakS2CPayload.CODEC);
+        s2c.register(VerifiedMultiInstantBreakS2CPayload.TYPE, VerifiedMultiInstantBreakS2CPayload.CODEC);
         s2c.register(VerifiedSignUpdateS2CPayload.TYPE, VerifiedSignUpdateS2CPayload.CODEC);
         s2c.register(GivePlayerHeadS2CPayload.TYPE, GivePlayerHeadS2CPayload.CODEC);
         s2c.register(CreativePickItemS2CPayload.TYPE, CreativePickItemS2CPayload.CODEC);
@@ -273,6 +277,30 @@ public final class PrinterPayloads {
         public static final Type<VerifiedInstantBreakS2CPayload> TYPE = new Type<>(channelId(PrinterConstants.CHANNEL_VERIFIED_INSTANT_BREAK_S2C));
         public static final StreamCodec<RegistryFriendlyByteBuf, VerifiedInstantBreakS2CPayload> CODEC = codec(
                 VerifiedInstantBreakS2CPayload::data, VerifiedInstantBreakS2CPayload::new, VerifiedInstantBreakS2C::encode, VerifiedInstantBreakS2C::decode
+        );
+
+        @Override
+        public Type<? extends CustomPacketPayload> type() {
+            return TYPE;
+        }
+    }
+
+    public record VerifiedMultiInstantBreakC2SPayload(VerifiedMultiInstantBreakC2S data) implements CustomPacketPayload {
+        public static final Type<VerifiedMultiInstantBreakC2SPayload> TYPE = new Type<>(channelId(PrinterConstants.CHANNEL_VERIFIED_MULTI_INSTANT_BREAK_C2S));
+        public static final StreamCodec<RegistryFriendlyByteBuf, VerifiedMultiInstantBreakC2SPayload> CODEC = codec(
+                VerifiedMultiInstantBreakC2SPayload::data, VerifiedMultiInstantBreakC2SPayload::new, VerifiedMultiInstantBreakC2S::encode, VerifiedMultiInstantBreakC2S::decode
+        );
+
+        @Override
+        public Type<? extends CustomPacketPayload> type() {
+            return TYPE;
+        }
+    }
+
+    public record VerifiedMultiInstantBreakS2CPayload(VerifiedMultiInstantBreakS2C data) implements CustomPacketPayload {
+        public static final Type<VerifiedMultiInstantBreakS2CPayload> TYPE = new Type<>(channelId(PrinterConstants.CHANNEL_VERIFIED_MULTI_INSTANT_BREAK_S2C));
+        public static final StreamCodec<RegistryFriendlyByteBuf, VerifiedMultiInstantBreakS2CPayload> CODEC = codec(
+                VerifiedMultiInstantBreakS2CPayload::data, VerifiedMultiInstantBreakS2CPayload::new, VerifiedMultiInstantBreakS2C::encode, VerifiedMultiInstantBreakS2C::decode
         );
 
         @Override

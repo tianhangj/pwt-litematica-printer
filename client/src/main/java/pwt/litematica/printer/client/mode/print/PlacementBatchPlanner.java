@@ -9,6 +9,7 @@ import pwt.litematica.printer.client.network.PrinterServerGuard;
 import pwt.litematica.printer.client.scheduler.ItemPredicates;
 import pwt.litematica.printer.client.scheduler.ScheduleMode;
 import pwt.litematica.printer.client.state.ClientPrinterStateEngine;
+import pwt.litematica.printer.client.state.OptimisticBlockPlacementTracker;
 import pwt.litematica.printer.client.state.ClientWireConverter;
 import pwt.litematica.printer.common.PrinterConstants;
 import pwt.litematica.printer.common.wire.PlaceEntry;
@@ -266,8 +267,9 @@ public final class PlacementBatchPlanner {
         if (mc.level == null) {
             return true;
         }
+        OptimisticBlockPlacementTracker tracker = OptimisticBlockPlacementTracker.get();
         for (Direction dir : Direction.values()) {
-            if (!mc.level.getBlockState(pos.relative(dir)).isAir()) {
+            if (!tracker.getConfirmedBlockState(mc.level, pos.relative(dir)).isAir()) {
                 return true;
             }
         }

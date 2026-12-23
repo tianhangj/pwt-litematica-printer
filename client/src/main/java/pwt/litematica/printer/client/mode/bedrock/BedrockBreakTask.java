@@ -291,8 +291,8 @@ public final class BedrockBreakTask {
         }
 
         byte toolSlot = engine.toolHotbarSlot();
-        ClientPrinterStateEngine.EnsureResult pickReady = engine.ensureItemInHotbar(
-                mc, toolSlot, pickaxe.itemId(), pickaxe.durabilityPredicate()
+        ClientPrinterStateEngine.EnsureResult pickReady = engine.ensureSlotInHotbar(
+                mc, toolSlot, pickaxe.slotRef(), pickaxe.itemId(), pickaxe.durabilityPredicate()
         );
         if (pickReady == ClientPrinterStateEngine.EnsureResult.UNAVAILABLE) {
             enterCleanup(true);
@@ -476,8 +476,8 @@ public final class BedrockBreakTask {
             return;
         }
         if (pistonWorld.is(Blocks.PISTON)) {
-            ClientPrinterStateEngine.EnsureResult pickReady = engine.ensureItemInHotbar(
-                    mc, toolSlot, pickaxe.itemId(), pickaxe.durabilityPredicate()
+            ClientPrinterStateEngine.EnsureResult pickReady = engine.ensureSlotInHotbar(
+                    mc, toolSlot, pickaxe.slotRef(), pickaxe.itemId(), pickaxe.durabilityPredicate()
             );
             if (pickReady != ClientPrinterStateEngine.EnsureResult.READY_IN_HOTBAR) {
                 return;
@@ -502,8 +502,8 @@ public final class BedrockBreakTask {
             BlockState supportWorld = level.getBlockState(layout.supportPos());
             if (supportWorld.is(layout.supportBlock())) {
                 if (layout.supportExpectsToolDamage()) {
-                    ClientPrinterStateEngine.EnsureResult pickReady = engine.ensureItemInHotbar(
-                            mc, toolSlot, pickaxe.itemId(), pickaxe.durabilityPredicate()
+                    ClientPrinterStateEngine.EnsureResult pickReady = engine.ensureSlotInHotbar(
+                            mc, toolSlot, pickaxe.slotRef(), pickaxe.itemId(), pickaxe.durabilityPredicate()
                     );
                     if (pickReady != ClientPrinterStateEngine.EnsureResult.READY_IN_HOTBAR) {
                         return;

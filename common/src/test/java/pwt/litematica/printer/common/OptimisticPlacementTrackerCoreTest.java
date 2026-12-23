@@ -154,4 +154,20 @@ class OptimisticPlacementTrackerCoreTest {
         assertEquals(0, tracker.pendingRequestCount());
         assertEquals(0, tracker.pendingCellCount());
     }
+
+    @Test
+    void confirmedStateReturnsAuthoritativeBaselineWhilePending() {
+        OptimisticPlacementTrackerCore<String> tracker = new OptimisticPlacementTrackerCore<>();
+        WireBlockPos pos = new WireBlockPos(9, 70, 9);
+
+        assertEquals(null, tracker.getConfirmedState(pos));
+        tracker.recordPlacement(1, List.of(List.of(new CellPrediction<>(pos, "air", "stone"))), 1000L);
+        assertEquals("air", tracker.getConfirmedState(pos));
+
+        tracker.onServerBlockUpdate(pos, "cobblestone");
+        assertEquals("cobblestone", tracker.getConfirmedState(pos));
+
+        tracker.completeRequest(1, 1L);
+        assertEquals(null, tracker.getConfirmedState(pos));
+    }
 }

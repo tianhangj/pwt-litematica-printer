@@ -49,7 +49,9 @@ import pwt.litematica.printer.server.protocol.ServerWireConverter;
 import pwt.litematica.printer.server.security.ServerSecurityGuard;
 
 import java.util.Arrays;
+import java.util.HashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.Optional;
 
 /**
@@ -82,7 +84,7 @@ public final class VerifiedPlaceExecutor {
                 return toPlaceStatus(playerCheck);
             }
         }
-        return executeEntry(server, player, securityGuard, hotbarSlot, itemId, null, blockId, wireState, wirePos, flags, true);
+        return executeEntry(server, player, securityGuard, hotbarSlot, itemId, null, blockId, wireState, null, wirePos, flags, true);
     }
 
     public static MultiPlaceResult executeBatch(
@@ -113,9 +115,33 @@ public final class VerifiedPlaceExecutor {
         }
         Item resolvedItem = itemOpt.get();
 
+        // Batch-local pure WireBlockState -> BlockStateResolution cache (never caches world/survival/permission checks).
+        WireBlockState prevWireState = null;
+        ServerWireConverter.BlockStateResolution prevResolution = null;
+        Map<WireBlockState, ServerWireConverter.BlockStateResolution> stateCache = null;
+
         long mask = 0L;
+        boolean anyFailed = false;
         for (int i = 0; i < entries.size(); i++) {
             PlaceEntry entry = entries.get(i);
+            WireBlockState wireState = entry.targetState();
+            ServerWireConverter.BlockStateResolution stateRes;
+            if (wireState.equals(prevWireState)) {
+                stateRes = prevResolution;
+            } else if (stateCache != null) {
+                stateRes = stateCache.computeIfAbsent(wireState, ServerWireConverter::resolveBlockState);
+                prevWireState = wireState;
+                prevResolution = stateRes;
+            } else {
+                stateRes = ServerWireConverter.resolveBlockState(wireState);
+                if (prevWireState != null) {
+                    stateCache = new HashMap<>(8);
+                    stateCache.put(prevWireState, prevResolution);
+                    stateCache.put(wireState, stateRes);
+                }
+                prevWireState = wireState;
+                prevResolution = stateRes;
+            }
             PlaceStatus status = executeEntry(
                     server,
                     player,
@@ -123,8 +149,9 @@ public final class VerifiedPlaceExecutor {
                     hotbarSlot,
                     itemId,
                     resolvedItem,
-                    entry.targetState().blockId(),
-                    entry.targetState(),
+                    wireState.blockId(),
+                    wireState,
+                    stateRes,
                     entry.pos(),
                     (byte) 0,
                     false
@@ -132,13 +159,15 @@ public final class VerifiedPlaceExecutor {
             reasons[i] = status.wireId();
             if (status == PlaceStatus.SUCCESS) {
                 mask |= (1L << i);
+            } else {
+                anyFailed = true;
             }
         }
         if (mask != 0L) {
             player.getInventory().setChanged();
             player.inventoryMenu.broadcastChanges();
         }
-        return new MultiPlaceResult(mask, reasons);
+        return new MultiPlaceResult(mask, anyFailed ? reasons : new byte[0]);
     }
 
     private static PlaceStatus executeEntry(
@@ -150,6 +179,7 @@ public final class VerifiedPlaceExecutor {
             @Nullable Item preResolvedItem,
             String blockId,
             WireBlockState wireState,
+            @Nullable ServerWireConverter.BlockStateResolution preResolvedState,
             WireBlockPos wirePos,
             byte flags,
             boolean broadcastInventory
@@ -171,7 +201,9 @@ public final class VerifiedPlaceExecutor {
             item = itemOpt.get();
         }
 
-        ServerWireConverter.BlockStateResolution stateRes = ServerWireConverter.resolveBlockState(wireState);
+        ServerWireConverter.BlockStateResolution stateRes = preResolvedState != null
+                ? preResolvedState
+                : ServerWireConverter.resolveBlockState(wireState);
         if (stateRes instanceof ServerWireConverter.BlockStateResolution.UnknownBlock) {
             return PlaceStatus.UNKNOWN_BLOCK;
         }

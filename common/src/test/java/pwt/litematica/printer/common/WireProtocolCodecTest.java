@@ -30,6 +30,8 @@ import pwt.litematica.printer.common.protocol.VerifiedInstantBreakC2S;
 import pwt.litematica.printer.common.protocol.VerifiedInstantBreakS2C;
 import pwt.litematica.printer.common.protocol.VerifiedInteractC2S;
 import pwt.litematica.printer.common.protocol.VerifiedInteractS2C;
+import pwt.litematica.printer.common.protocol.VerifiedMultiInstantBreakC2S;
+import pwt.litematica.printer.common.protocol.VerifiedMultiInstantBreakS2C;
 import pwt.litematica.printer.common.protocol.VerifiedMultiPlaceC2S;
 import pwt.litematica.printer.common.protocol.VerifiedMultiPlaceS2C;
 import pwt.litematica.printer.common.protocol.VerifiedPlaceC2S;
@@ -167,6 +169,9 @@ class WireProtocolCodecTest {
 
         VerifiedInteractS2C viS2C = new VerifiedInteractS2C(106, InteractStatus.UNSAFE_EXPLOSION_BLOCKED, air, stone);
         assertEquals(viS2C, roundTrip(viS2C, VerifiedInteractS2C::encode, VerifiedInteractS2C::decode));
+        VerifiedInteractS2C viRejectS2C = new VerifiedInteractS2C(106, InteractStatus.NO_PERMISSION, null, stone);
+        assertEquals(viRejectS2C, roundTrip(viRejectS2C, VerifiedInteractS2C::encode, VerifiedInteractS2C::decode));
+        assertNull(roundTrip(viRejectS2C, VerifiedInteractS2C::encode, VerifiedInteractS2C::decode).actualAfter());
 
         VerifiedInstantBreakC2S vibC2S = new VerifiedInstantBreakC2S(107, (byte) 5, pos, WireDirection.NORTH, WireBlockState.of("minecraft:slime_block"), (byte) 0);
         assertEquals(vibC2S, roundTrip(vibC2S, VerifiedInstantBreakC2S::encode, VerifiedInstantBreakC2S::decode));
@@ -178,6 +183,33 @@ class WireProtocolCodecTest {
 
         VerifiedInstantBreakS2C vibS2C = new VerifiedInstantBreakS2C(107, BreakStatus.NOT_INSTANT_BREAKABLE, air, stone);
         assertEquals(vibS2C, roundTrip(vibS2C, VerifiedInstantBreakS2C::encode, VerifiedInstantBreakS2C::decode));
+        VerifiedInstantBreakS2C vibRejectS2C = new VerifiedInstantBreakS2C(107, BreakStatus.RATE_LIMITED, null, stone);
+        assertEquals(vibRejectS2C, roundTrip(vibRejectS2C, VerifiedInstantBreakS2C::encode, VerifiedInstantBreakS2C::decode));
+        assertNull(roundTrip(vibRejectS2C, VerifiedInstantBreakS2C::encode, VerifiedInstantBreakS2C::decode).actualAfter());
+
+        VerifiedMultiInstantBreakC2S vmibC2S = new VerifiedMultiInstantBreakC2S(
+                1071,
+                (byte) 2,
+                WireDirection.UP,
+                WireBlockState.of("minecraft:stone"),
+                PrinterConstants.BREAK_FLAG_SWITCH_SELECTED_SLOT,
+                List.of(pos, new WireBlockPos(11, 64, -20))
+        );
+        assertEquals(vmibC2S, roundTrip(vmibC2S, VerifiedMultiInstantBreakC2S::encode, VerifiedMultiInstantBreakC2S::decode));
+        assertTrue(vmibC2S.switchSelectedSlot());
+
+        VerifiedMultiInstantBreakS2C vmibAllOkS2C = new VerifiedMultiInstantBreakS2C(1071, 0b11L, new byte[0], stone);
+        VerifiedMultiInstantBreakS2C decodedVmibAllOk = roundTrip(vmibAllOkS2C, VerifiedMultiInstantBreakS2C::encode, VerifiedMultiInstantBreakS2C::decode);
+        assertEquals(vmibAllOkS2C.requestId(), decodedVmibAllOk.requestId());
+        assertEquals(vmibAllOkS2C.successMask(), decodedVmibAllOk.successMask());
+        assertArrayEquals(new byte[0], decodedVmibAllOk.perEntryFailReasons());
+        assertEquals(vmibAllOkS2C.afterHotbarStack(), decodedVmibAllOk.afterHotbarStack());
+
+        VerifiedMultiInstantBreakS2C vmibPartialS2C = new VerifiedMultiInstantBreakS2C(
+                1072, 0b01L, new byte[]{BreakStatus.SUCCESS.wireId(), BreakStatus.NOT_INSTANT_BREAKABLE.wireId()}, stone
+        );
+        VerifiedMultiInstantBreakS2C decodedVmibPartial = roundTrip(vmibPartialS2C, VerifiedMultiInstantBreakS2C::encode, VerifiedMultiInstantBreakS2C::decode);
+        assertArrayEquals(vmibPartialS2C.perEntryFailReasons(), decodedVmibPartial.perEntryFailReasons());
 
         RequestInventorySyncC2S syncC2S = new RequestInventorySyncC2S(108);
         assertEquals(syncC2S, roundTrip(syncC2S, RequestInventorySyncC2S::encode, RequestInventorySyncC2S::decode));

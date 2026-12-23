@@ -58,23 +58,46 @@ public abstract class MixinClientPacketListener {
 
     @Inject(method = "handleBlockUpdate", at = @At("TAIL"))
     private void pwt$onHandleBlockUpdate(ClientboundBlockUpdatePacket packet, CallbackInfo ci) {
+        boolean printerEnabled = PrinterModeController.get().isEnabled();
+        OptimisticBlockPlacementTracker optimistic = OptimisticBlockPlacementTracker.get();
+        boolean hasOptimistic = optimistic.hasPending();
+        boolean shouldPrioritize = pwt$shouldPrioritizeServerRebuilds();
+        if (!printerEnabled && !hasOptimistic && !shouldPrioritize) {
+            return;
+        }
         BlockPos pos = packet.getPos();
         BlockState state = packet.getBlockState();
-        DirtyRegionTracker.get().markBlockDirty(pos);
-        OptimisticBlockPlacementTracker.get().onServerBlockUpdate(pos, state);
-        pwt$prioritizeNearbyBlockRebuild(pos, state);
+        if (printerEnabled) {
+            DirtyRegionTracker.get().markBlockDirty(pos);
+        }
+        if (hasOptimistic) {
+            optimistic.onServerBlockUpdate(pos, state);
+        }
+        if (shouldPrioritize) {
+            pwt$prioritizeNearbyBlockRebuild(pos, state);
+        }
     }
 
     @Inject(method = "handleChunkBlocksUpdate", at = @At("TAIL"))
     private void pwt$onHandleChunkBlocksUpdate(ClientboundSectionBlocksUpdatePacket packet, CallbackInfo ci) {
+        boolean printerEnabled = PrinterModeController.get().isEnabled();
+        OptimisticBlockPlacementTracker optimistic = OptimisticBlockPlacementTracker.get();
+        boolean hasOptimistic = optimistic.hasPending();
         boolean shouldPrioritize = pwt$shouldPrioritizeServerRebuilds();
+        if (!printerEnabled && !hasOptimistic && !shouldPrioritize) {
+            return;
+        }
         Minecraft mc = shouldPrioritize ? Minecraft.getInstance() : null;
         ClientLevel level = mc != null ? mc.level : null;
         LocalPlayer player = mc != null ? mc.player : null;
         double maxDistSq = shouldPrioritize ? pwt$rebuildPriorityDistanceSq() : 0.0;
         packet.runUpdates((pos, state) -> {
-            DirtyRegionTracker.get().markBlockDirty(pos);
-            OptimisticBlockPlacementTracker.get().onServerBlockUpdate(pos, state);
+            if (printerEnabled) {
+                DirtyRegionTracker.get().markBlockDirty(pos);
+            }
+            if (hasOptimistic) {
+                optimistic.onServerBlockUpdate(pos, state);
+            }
             if (level != null && player != null && pwt$isWithinDistSq(player, pos, maxDistSq)) {
                 level.sendBlockUpdated(pos, state, state, Block.UPDATE_ALL_IMMEDIATE);
             }
@@ -119,6 +142,12 @@ public abstract class MixinClientPacketListener {
 
     @Inject(method = "handleLevelChunkWithLight", at = @At("TAIL"))
     private void pwt$onHandleLevelChunkWithLight(ClientboundLevelChunkWithLightPacket packet, CallbackInfo ci) {
+        boolean printerEnabled = PrinterModeController.get().isEnabled();
+        OptimisticBlockPlacementTracker optimistic = OptimisticBlockPlacementTracker.get();
+        boolean hasOptimistic = optimistic.hasPending();
+        if (!printerEnabled && !hasOptimistic) {
+            return;
+        }
         //#if MC >= 260300
         //$$ int chunkX = packet.x();
         //$$ int chunkZ = packet.z();
@@ -126,7 +155,11 @@ public abstract class MixinClientPacketListener {
         int chunkX = packet.getX();
         int chunkZ = packet.getZ();
         //#endif
-        DirtyRegionTracker.get().markChunkDirty(chunkX, chunkZ);
-        OptimisticBlockPlacementTracker.get().onServerChunkLoad(chunkX, chunkZ);
+        if (printerEnabled) {
+            DirtyRegionTracker.get().markChunkDirty(chunkX, chunkZ);
+        }
+        if (hasOptimistic) {
+            optimistic.onServerChunkLoad(chunkX, chunkZ);
+        }
     }
 }

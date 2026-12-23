@@ -338,7 +338,11 @@ public final class InventorySnapshot {
     }
 
     public void applyDamageOne(int outerSlot, boolean creativeMode) {
-        if (creativeMode) {
+        applyDamage(outerSlot, 1, creativeMode);
+    }
+
+    public void applyDamage(int outerSlot, int damageDelta, boolean creativeMode) {
+        if (creativeMode || damageDelta <= 0) {
             return;
         }
         WireItemStack current = getPlayerStack(outerSlot);
@@ -349,7 +353,7 @@ public final class InventorySnapshot {
                 false,
                 current.itemId(),
                 current.count(),
-                current.damage() + 1,
+                current.damage() + damageDelta,
                 current.potionId(),
                 current.hasLootOrBeData(),
                 current.containerItems()
