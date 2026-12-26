@@ -176,6 +176,18 @@ public final class ClientPrinterStateEngine {
         blockedHotbarShulkerSlot = -1;
     }
 
+    public synchronized void onShulkerSlotCleared(Minecraft mc) {
+        blockedHotbarShulkerSlot = -1;
+        if (state == SchedulerState.ACTIVE
+                && ring.isEmpty()
+                && mc != null
+                && mc.player != null
+                && mc.player.containerMenu == mc.player.inventoryMenu) {
+            reconcileSnapshotsFromPlayer(mc.player);
+            MissingBlockTracker.get().reconcileFromSnapshot(optimisticSnapshot);
+        }
+    }
+
     public synchronized boolean isCreativePickedEmptyShulkerSlot(int outerSlot, ItemStack liveStack) {
         if (creativePickedShulkerSlot != outerSlot || !ClientWireConverter.isShulkerBoxItem(liveStack)) {
             return false;
@@ -2601,22 +2613,35 @@ public final class ClientPrinterStateEngine {
         return "minecraft:potion".equals(expected.itemId()) && "minecraft:glass_bottle".equals(actual.itemId());
     }
 
-    public synchronized void onLocalContainerClick(Minecraft mc, int containerId, int slotNum, Player player) {
+    public synchronized void onLocalContainerClickPre(Minecraft mc, int containerId, int slotNum, Player player) {
+        if (state == SchedulerState.IDLE || mc.player == null || player != mc.player) {
+            return;
+        }
+        creativePickedShulkerSlot = -1;
+        if (containerId != 0 || mc.player.containerMenu != mc.player.inventoryMenu || !ring.isEmpty()) {
+            beginDrainForResync(mc, true, null);
+        }
+    }
+
+    public synchronized void onLocalContainerClickPost(Minecraft mc, int containerId, int slotNum, Player player) {
         if (state == SchedulerState.IDLE || mc.player == null || player != mc.player) {
             return;
         }
         creativePickedShulkerSlot = -1;
         if (containerId != 0 || mc.player.containerMenu != mc.player.inventoryMenu) {
-            beginDrainForResync(mc, true, null);
+            if (state != SchedulerState.DRAINING_FOR_DISABLE) {
+                beginDrainForResync(mc, true, null);
+            }
             return;
         }
-        int outerSlot = ClientWireConverter.menuSlotToInventoryOuterSlot(slotNum);
-        if (SlotRef.isValidOuterSlot(outerSlot) && !ring.referencesOuterSlot(outerSlot) && ring.isEmpty()) {
+        if (ring.isEmpty() && state == SchedulerState.ACTIVE) {
             reconcileSnapshotsFromPlayer(mc.player);
             MissingBlockTracker.get().reconcileFromSnapshot(optimisticSnapshot);
             return;
         }
-        beginDrainForResync(mc, false, null);
+        if (state != SchedulerState.DRAINING_FOR_DISABLE && !ring.isEmpty()) {
+            beginDrainForResync(mc, true, null);
+        }
     }
 
     public synchronized void onLocalCreativeModeItemAdd(Minecraft mc, ItemStack clicked, int menuSlot) {

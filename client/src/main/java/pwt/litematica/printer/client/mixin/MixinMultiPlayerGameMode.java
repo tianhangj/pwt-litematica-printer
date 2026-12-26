@@ -20,7 +20,7 @@ import pwt.litematica.printer.client.state.ClientPrinterStateEngine;
 @Mixin(MultiPlayerGameMode.class)
 public abstract class MixinMultiPlayerGameMode {
     @Inject(method = "handleContainerInput", at = @At("HEAD"))
-    private void pwt$onHandleContainerInput(
+    private void pwt$onHandleContainerInputPre(
             int containerId,
             int slotNum,
             int buttonNum,
@@ -28,7 +28,19 @@ public abstract class MixinMultiPlayerGameMode {
             Player player,
             CallbackInfo ci
     ) {
-        ClientPrinterStateEngine.get().onLocalContainerClick(Minecraft.getInstance(), containerId, slotNum, player);
+        ClientPrinterStateEngine.get().onLocalContainerClickPre(Minecraft.getInstance(), containerId, slotNum, player);
+    }
+
+    @Inject(method = "handleContainerInput", at = @At("TAIL"))
+    private void pwt$onHandleContainerInputPost(
+            int containerId,
+            int slotNum,
+            int buttonNum,
+            ContainerInput containerInput,
+            Player player,
+            CallbackInfo ci
+    ) {
+        ClientPrinterStateEngine.get().onLocalContainerClickPost(Minecraft.getInstance(), containerId, slotNum, player);
     }
 
     @Inject(method = "handleCreativeModeItemAdd", at = @At("TAIL"))

@@ -33,6 +33,7 @@ public final class PrinterModeController {
 
     private final Map<PrinterMode, ModeHandler> handlers = new EnumMap<>(PrinterMode.class);
     private boolean enabled;
+    private boolean pausedByShulkerSlot;
     private PrinterMode runningMode = PrinterMode.NONE;
     private volatile Consumer<Boolean> enabledStateListener;
 
@@ -79,6 +80,7 @@ public final class PrinterModeController {
         if (!enable) {
             deactivateActiveHandler(mc);
             enabled = false;
+            pausedByShulkerSlot = false;
             runningMode = PrinterMode.NONE;
             DirtyRegionTracker.get().clear();
             ClientPrinterStateEngine.get().disable(mc);
@@ -131,6 +133,7 @@ public final class PrinterModeController {
         }
         if (runningMode != normalized) {
             deactivateActiveHandler(mc);
+            pausedByShulkerSlot = false;
             DirtyRegionTracker.get().clear();
             ClientPrinterStateEngine.get().clearBlockedHotbarShulkerSlot();
             runningMode = normalized;
@@ -144,6 +147,7 @@ public final class PrinterModeController {
     public synchronized void onDisconnect() {
         deactivateActiveHandler(Minecraft.getInstance());
         enabled = false;
+        pausedByShulkerSlot = false;
         runningMode = PrinterMode.NONE;
         DirtyRegionTracker.get().clear();
         OptimisticBlockPlacementTracker.get().clearWithoutRollback();
@@ -157,6 +161,7 @@ public final class PrinterModeController {
     }
 
     public synchronized void onRespawn(Minecraft mc) {
+        pausedByShulkerSlot = false;
         DirtyRegionTracker.get().clear();
         OptimisticBlockPlacementTracker.get().clearWithoutRollback();
         SignTextSyncPlanner.get().clear();
@@ -178,6 +183,7 @@ public final class PrinterModeController {
     private void forceDisableOnLifecycleEvent(Minecraft mc) {
         deactivateActiveHandler(mc);
         enabled = false;
+        pausedByShulkerSlot = false;
         runningMode = PrinterMode.NONE;
         DirtyRegionTracker.get().clear();
         SignTextSyncPlanner.get().clear();
@@ -193,6 +199,7 @@ public final class PrinterModeController {
         if (mc.player == null || mc.level == null || !PrinterServerGuard.get().isReady()) {
             deactivateActiveHandler(mc);
             enabled = false;
+            pausedByShulkerSlot = false;
             runningMode = PrinterMode.NONE;
             DirtyRegionTracker.get().clear();
             ClientPrinterStateEngine.get().reset();
@@ -209,11 +216,13 @@ public final class PrinterModeController {
         ClientPrinterStateEngine engine = ClientPrinterStateEngine.get();
         List<Integer> blockedSlots = activeBlockedShulkerSlots(mc);
         if (!blockedSlots.isEmpty()) {
+            pausedByShulkerSlot = true;
             pauseActiveHandler(mc);
             return;
         }
-        if (engine.blockedHotbarShulkerSlot() >= 0) {
-            engine.clearBlockedHotbarShulkerSlot();
+        if (pausedByShulkerSlot || engine.blockedHotbarShulkerSlot() >= 0) {
+            pausedByShulkerSlot = false;
+            engine.onShulkerSlotCleared(mc);
         }
         if (!engine.canScheduleNewRequests()) {
             return;
@@ -224,6 +233,7 @@ public final class PrinterModeController {
             handler.onTick(mc);
         }
         if (engine.blockedHotbarShulkerSlot() >= 0) {
+            pausedByShulkerSlot = true;
             pauseActiveHandler(mc);
             return;
         }
