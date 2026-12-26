@@ -133,6 +133,7 @@ public final class ClientPrinterStateEngine {
 
     private @Nullable Runnable deferredExternalAction;
     private boolean resyncAfterExternalEnd;
+    private boolean fullRebuildAfterResync;
     private boolean suppressUseItemOpen;
     private boolean pendingReturnOnDisable;
     private int disableReturnSwapsRemaining;
@@ -142,6 +143,7 @@ public final class ClientPrinterStateEngine {
     private int dynamicTickBudgetCap = Integer.MAX_VALUE;
     private boolean hitRateLimitThisTick;
     private volatile int blockedHotbarShulkerSlot = -1;
+    private volatile int creativePickedShulkerSlot = -1;
 
     private ClientPrinterStateEngine() {
     }
@@ -166,10 +168,24 @@ public final class ClientPrinterStateEngine {
                 && canAffordActionCost(1);
     }
 
-    public synchronized int consumeHotbarShulkerBlockedSlot() {
-        int slot = blockedHotbarShulkerSlot;
+    public synchronized int blockedHotbarShulkerSlot() {
+        return blockedHotbarShulkerSlot;
+    }
+
+    public synchronized void clearBlockedHotbarShulkerSlot() {
         blockedHotbarShulkerSlot = -1;
-        return slot;
+    }
+
+    public synchronized boolean isCreativePickedEmptyShulkerSlot(int outerSlot, ItemStack liveStack) {
+        if (creativePickedShulkerSlot != outerSlot || !ClientWireConverter.isShulkerBoxItem(liveStack)) {
+            return false;
+        }
+        WireItemStack wire = ClientWireConverter.toWireItemStack(liveStack, true);
+        if (!wire.isContainerEmpty()) {
+            creativePickedShulkerSlot = -1;
+            return false;
+        }
+        return true;
     }
 
     public synchronized int remainingActionBudgetThisTick() {
@@ -228,22 +244,30 @@ public final class ClientPrinterStateEngine {
         return printerHotbarSlot;
     }
 
-    public void setPrinterHotbarSlot(int slot) {
+    public synchronized void setPrinterHotbarSlot(int slot) {
         if (slot < 0 || slot >= PrinterConstants.HOTBAR_SLOT_COUNT) {
             throw new IllegalArgumentException("hotbarSlot out of range (0..8): " + slot);
         }
-        this.printerHotbarSlot = (byte) slot;
+        if (this.printerHotbarSlot != (byte) slot) {
+            this.printerHotbarSlot = (byte) slot;
+            this.blockedHotbarShulkerSlot = -1;
+            this.creativePickedShulkerSlot = -1;
+        }
     }
 
     public byte toolHotbarSlot() {
         return toolHotbarSlot;
     }
 
-    public void setToolHotbarSlot(int slot) {
+    public synchronized void setToolHotbarSlot(int slot) {
         if (slot < 0 || slot >= PrinterConstants.HOTBAR_SLOT_COUNT) {
             throw new IllegalArgumentException("toolHotbarSlot out of range (0..8): " + slot);
         }
-        this.toolHotbarSlot = (byte) slot;
+        if (this.toolHotbarSlot != (byte) slot) {
+            this.toolHotbarSlot = (byte) slot;
+            this.blockedHotbarShulkerSlot = -1;
+            this.creativePickedShulkerSlot = -1;
+        }
     }
 
     public ScheduleMode scheduleMode() {
@@ -316,24 +340,29 @@ public final class ClientPrinterStateEngine {
         }
         clearDisableReturnState();
         blockedHotbarShulkerSlot = -1;
+        creativePickedShulkerSlot = -1;
+        itemSlotCache.clear();
+        posCooldownStartTick.clear();
+        mergePairCooldownUntilMs.clear();
         actionsDispatchedThisTick = 0;
         dynamicTickBudgetCap = Integer.MAX_VALUE;
         hitRateLimitThisTick = false;
         if (state == SchedulerState.DRAINING_FOR_DISABLE && !ring.isEmpty()) {
             deferredExternalAction = null;
             resyncAfterExternalEnd = true;
+            fullRebuildAfterResync = true;
             state = SchedulerState.DRAINING_FOR_RESYNC;
             return true;
         }
         ring.clear();
-        posCooldownStartTick.clear();
-        mergePairCooldownUntilMs.clear();
         deferredExternalAction = null;
         resyncAfterExternalEnd = false;
+        fullRebuildAfterResync = false;
         rebuildSnapshotsFromPlayer(mc.player);
         if (mc.player.containerMenu != mc.player.inventoryMenu || mc.player.isUsingItem()) {
             state = SchedulerState.WAITING_EXTERNAL_END;
             resyncAfterExternalEnd = true;
+            fullRebuildAfterResync = true;
         } else {
             state = SchedulerState.ACTIVE;
         }
@@ -356,17 +385,21 @@ public final class ClientPrinterStateEngine {
     public synchronized void reset() {
         ring.clear();
         OptimisticBlockPlacementTracker.get().clearWithoutRollback();
+        confirmedSnapshot.clear();
+        optimisticSnapshot = new InventorySnapshot();
         itemSlotCache.clear();
         posCooldownStartTick.clear();
         mergePairCooldownUntilMs.clear();
         deferredExternalAction = null;
         resyncAfterExternalEnd = false;
+        fullRebuildAfterResync = false;
         suppressUseItemOpen = false;
         actionsDispatchedThisTick = 0;
         dynamicTickBudgetCap = Integer.MAX_VALUE;
         hitRateLimitThisTick = false;
         clearDisableReturnState();
         blockedHotbarShulkerSlot = -1;
+        creativePickedShulkerSlot = -1;
         state = SchedulerState.IDLE;
     }
 
@@ -381,13 +414,17 @@ public final class ClientPrinterStateEngine {
         mergePairCooldownUntilMs.clear();
         deferredExternalAction = null;
         resyncAfterExternalEnd = false;
+        fullRebuildAfterResync = false;
         suppressUseItemOpen = false;
         actionsDispatchedThisTick = 0;
         dynamicTickBudgetCap = Integer.MAX_VALUE;
         hitRateLimitThisTick = false;
         clearDisableReturnState();
         blockedHotbarShulkerSlot = -1;
+        creativePickedShulkerSlot = -1;
         if (mc.player == null) {
+            confirmedSnapshot.clear();
+            optimisticSnapshot = new InventorySnapshot();
             state = SchedulerState.IDLE;
             return;
         }
@@ -1756,6 +1793,11 @@ public final class ClientPrinterStateEngine {
             @Nullable String potionId,
             long now
     ) {
+        if (ClientWireConverter.isShulkerBoxItemId(itemId)) {
+            creativePickedShulkerSlot = hotbar;
+        } else if (creativePickedShulkerSlot == hotbar) {
+            creativePickedShulkerSlot = -1;
+        }
         int reqId = nextRequestId();
         PendingAction action = new PendingAction.PendingCreativePick(reqId, now, hotbar, itemId, 1, potionId);
         actionsDispatchedThisTick++;
@@ -2099,6 +2141,9 @@ public final class ClientPrinterStateEngine {
         if (resp.status() == CreativePickItemStatus.UNKNOWN_ITEM) {
             PrinterServerGuard.get().compatFilter().markRuntimeUnsupportedItem(pending.itemId());
         }
+        if (resp.status() != CreativePickItemStatus.SUCCESS && creativePickedShulkerSlot == pending.hotbarSlot()) {
+            creativePickedShulkerSlot = -1;
+        }
         confirmedSnapshot.updateOuterSlotAuthoritative(pending.hotbarSlot(), resp.afterHotbarStack());
         afterReconcile(mc, List.of((int) pending.hotbarSlot()));
     }
@@ -2288,18 +2333,32 @@ public final class ClientPrinterStateEngine {
             return;
         }
         if (ring.isEmpty() && mc.player.containerMenu == mc.player.inventoryMenu && !mc.player.isUsingItem()) {
-            reconcileSnapshotsFromPlayer(mc.player);
+            creativePickedShulkerSlot = -1;
+            if (fullRebuildAfterResync) {
+                fullRebuildAfterResync = false;
+                itemSlotCache.clear();
+                rebuildSnapshotsFromPlayer(mc.player);
+            } else {
+                reconcileSnapshotsFromPlayer(mc.player);
+            }
             MissingBlockTracker.get().reconcileFromSnapshot(optimisticSnapshot);
             if (state == SchedulerState.WAITING_EXTERNAL_END) {
                 state = SchedulerState.ACTIVE;
             }
             return;
         }
+        creativePickedShulkerSlot = -1;
         beginDrainForResync(mc, false, null);
     }
 
     private void handleServerOuterSlotPacket(Minecraft mc, int outerSlot, ItemStack nativeStack) {
         WireItemStack wire = ClientWireConverter.toWireItemStack(nativeStack, true);
+        if (outerSlot == creativePickedShulkerSlot
+                && (ring.isEmpty()
+                || !ClientWireConverter.isShulkerBoxItemId(wire.itemId())
+                || !wire.isContainerEmpty())) {
+            creativePickedShulkerSlot = -1;
+        }
         if (state == SchedulerState.DRAINING_FOR_DISABLE) {
             if (!ring.isEmpty() && ring.referencesOuterSlot(outerSlot)) {
                 syncDisplayOuterSlots(mc, List.of(outerSlot));
@@ -2546,6 +2605,7 @@ public final class ClientPrinterStateEngine {
         if (state == SchedulerState.IDLE || mc.player == null || player != mc.player) {
             return;
         }
+        creativePickedShulkerSlot = -1;
         if (containerId != 0 || mc.player.containerMenu != mc.player.inventoryMenu) {
             beginDrainForResync(mc, true, null);
             return;
@@ -2563,6 +2623,7 @@ public final class ClientPrinterStateEngine {
         if (state == SchedulerState.IDLE || mc.player == null || !mc.player.hasInfiniteMaterials()) {
             return;
         }
+        creativePickedShulkerSlot = -1;
         var conn = mc.getConnection();
         if (clicked != null && !clicked.isEmpty()
                 && (conn == null || !conn.isFeatureEnabled(clicked.getItem().requiredFeatures()))) {
@@ -2599,6 +2660,7 @@ public final class ClientPrinterStateEngine {
     }
 
     public synchronized void onLocalPickItem(Minecraft mc) {
+        creativePickedShulkerSlot = -1;
         if (state == SchedulerState.ACTIVE && mc.player != null && !ring.isEmpty()) {
             beginDrainForResync(mc, true, null);
         }
@@ -2608,6 +2670,7 @@ public final class ClientPrinterStateEngine {
         if (state == SchedulerState.IDLE || player == null) {
             return;
         }
+        creativePickedShulkerSlot = -1;
         Minecraft mc = Minecraft.getInstance();
         if (mc.player != player) {
             return;
@@ -2733,7 +2796,13 @@ public final class ClientPrinterStateEngine {
                 sendInventorySyncRequest();
                 resyncAfterExternalEnd = false;
             }
-            reconcileSnapshotsFromPlayer(mc.player);
+            if (fullRebuildAfterResync) {
+                fullRebuildAfterResync = false;
+                itemSlotCache.clear();
+                rebuildSnapshotsFromPlayer(mc.player);
+            } else {
+                reconcileSnapshotsFromPlayer(mc.player);
+            }
             MissingBlockTracker.get().reconcileFromSnapshot(optimisticSnapshot);
             state = SchedulerState.ACTIVE;
             return;
@@ -2745,7 +2814,13 @@ public final class ClientPrinterStateEngine {
                 sendInventorySyncRequest();
                 resyncAfterExternalEnd = false;
             }
-            reconcileSnapshotsFromPlayer(mc.player);
+            if (fullRebuildAfterResync) {
+                fullRebuildAfterResync = false;
+                itemSlotCache.clear();
+                rebuildSnapshotsFromPlayer(mc.player);
+            } else {
+                reconcileSnapshotsFromPlayer(mc.player);
+            }
             MissingBlockTracker.get().reconcileFromSnapshot(optimisticSnapshot);
             state = SchedulerState.ACTIVE;
         }
@@ -2803,6 +2878,7 @@ public final class ClientPrinterStateEngine {
     private void finishDisable(Minecraft mc) {
         clearDisableReturnState();
         blockedHotbarShulkerSlot = -1;
+        creativePickedShulkerSlot = -1;
         if (refreshInventoryOnDisable
                 && mc.player != null
                 && mc.player.containerMenu == mc.player.inventoryMenu
@@ -2811,11 +2887,14 @@ public final class ClientPrinterStateEngine {
         }
         ring.clear();
         OptimisticBlockPlacementTracker.get().clearWithoutRollback();
+        confirmedSnapshot.clear();
+        optimisticSnapshot = new InventorySnapshot();
         itemSlotCache.clear();
         posCooldownStartTick.clear();
         mergePairCooldownUntilMs.clear();
         deferredExternalAction = null;
         resyncAfterExternalEnd = false;
+        fullRebuildAfterResync = false;
         state = SchedulerState.IDLE;
     }
 

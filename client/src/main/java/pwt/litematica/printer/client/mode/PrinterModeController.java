@@ -1,8 +1,8 @@
 package pwt.litematica.printer.client.mode;
 
-import fi.dy.masa.malilib.util.StringUtils;
 import net.minecraft.client.Minecraft;
-import net.minecraft.network.chat.Component;
+import net.minecraft.world.entity.player.Player;
+import net.minecraft.world.item.ItemStack;
 import pwt.litematica.printer.client.compat.EasyPlaceServerProtocolHandler;
 import pwt.litematica.printer.client.config.PrinterMode;
 import pwt.litematica.printer.client.config.PrinterSettings;
@@ -13,13 +13,14 @@ import pwt.litematica.printer.client.mode.mine.MineModeHandler;
 import pwt.litematica.printer.client.mode.print.PrintModeHandler;
 import pwt.litematica.printer.client.mode.print.SignTextSyncPlanner;
 import pwt.litematica.printer.client.network.PrinterServerGuard;
-import pwt.litematica.printer.client.platform.ClientPlatformAdapter;
 import pwt.litematica.printer.client.scan.DirtyRegionTracker;
 import pwt.litematica.printer.client.state.ClientPrinterStateEngine;
 import pwt.litematica.printer.client.state.ClientWireConverter;
 import pwt.litematica.printer.client.state.OptimisticBlockPlacementTracker;
 
+import java.util.ArrayList;
 import java.util.EnumMap;
+import java.util.List;
 import java.util.Map;
 import java.util.function.Consumer;
 
@@ -93,16 +94,15 @@ public final class PrinterModeController {
             notifyEnabledState(false);
             return false;
         }
-        ClientPrinterStateEngine engine = ClientPrinterStateEngine.get();
-        int hotbarSlot = (targetMode == PrinterMode.MINE || targetMode == PrinterMode.BEDROCK)
-                ? engine.toolHotbarSlot()
-                : engine.printerHotbarSlot();
-        if (ClientWireConverter.isShulkerBoxItem(mc.player.getInventory().getItem(hotbarSlot))) {
-            notifyHotbarShulkerBlocked(mc, hotbarSlot);
-            notifyEnabledState(false);
-            return false;
+        if (enabled) {
+            if (runningMode != targetMode) {
+                setMode(mc, targetMode);
+            }
+            notifyEnabledState(true);
+            return true;
         }
-        if (!engine.isActive() && !engine.enable(mc)) {
+        ClientPrinterStateEngine engine = ClientPrinterStateEngine.get();
+        if (!engine.enable(mc)) {
             notifyEnabledState(false);
             return false;
         }
@@ -132,6 +132,7 @@ public final class PrinterModeController {
         if (runningMode != normalized) {
             deactivateActiveHandler(mc);
             DirtyRegionTracker.get().clear();
+            ClientPrinterStateEngine.get().clearBlockedHotbarShulkerSlot();
             runningMode = normalized;
             ModeHandler handler = handlers.get(runningMode);
             if (handler != null) {
@@ -198,16 +199,6 @@ public final class PrinterModeController {
             notifyEnabledState(false);
             return;
         }
-        ClientPrinterStateEngine engine = ClientPrinterStateEngine.get();
-        int blockedSlot = engine.consumeHotbarShulkerBlockedSlot();
-        if (blockedSlot >= 0) {
-            setEnabled(mc, false);
-            notifyHotbarShulkerBlocked(mc, blockedSlot);
-            return;
-        }
-        if (!engine.canScheduleNewRequests()) {
-            return;
-        }
         PrinterMode configured = PrinterSettings.get().activeMode();
         if (configured != runningMode) {
             setMode(mc, configured);
@@ -215,15 +206,25 @@ public final class PrinterModeController {
                 return;
             }
         }
+        ClientPrinterStateEngine engine = ClientPrinterStateEngine.get();
+        List<Integer> blockedSlots = activeBlockedShulkerSlots(mc);
+        if (!blockedSlots.isEmpty()) {
+            pauseActiveHandler(mc);
+            return;
+        }
+        if (engine.blockedHotbarShulkerSlot() >= 0) {
+            engine.clearBlockedHotbarShulkerSlot();
+        }
+        if (!engine.canScheduleNewRequests()) {
+            return;
+        }
         long tickStartNanos = System.nanoTime();
         ModeHandler handler = handlers.get(runningMode);
         if (handler != null) {
             handler.onTick(mc);
         }
-        int postTickBlockedSlot = engine.consumeHotbarShulkerBlockedSlot();
-        if (postTickBlockedSlot >= 0) {
-            setEnabled(mc, false);
-            notifyHotbarShulkerBlocked(mc, postTickBlockedSlot);
+        if (engine.blockedHotbarShulkerSlot() >= 0) {
+            pauseActiveHandler(mc);
             return;
         }
         if (PrinterSettings.get().idleMergePartialStacks()) {
@@ -236,15 +237,72 @@ public final class PrinterModeController {
         }
     }
 
-    private static void notifyHotbarShulkerBlocked(Minecraft mc, int hotbarSlot) {
-        Component msg = Component.literal(StringUtils.translate(
-                "pwt_printer.message.clear_hotbar_shulker_slot",
-                hotbarSlot + 1
-        ));
-        ClientPlatformAdapter platform = ClientPlatformAdapter.get();
-        platform.showOverlayMessage(mc, msg, false);
-        if (mc.player != null) {
-            platform.sendChatMessage(mc, msg);
+    public synchronized List<Integer> activeBlockedShulkerSlots(Minecraft mc) {
+        if (!enabled || mc == null || mc.player == null || runningMode == PrinterMode.NONE) {
+            return List.of();
+        }
+        ClientPrinterStateEngine engine = ClientPrinterStateEngine.get();
+        int printSlot = engine.printerHotbarSlot();
+        int toolSlot = engine.toolHotbarSlot();
+        List<Integer> candidates = new ArrayList<>(3);
+        switch (runningMode) {
+            case MINE, BEDROCK -> candidates.add(toolSlot);
+            case FLUID, FILL -> candidates.add(printSlot);
+            case PRINT -> {
+                candidates.add(printSlot);
+                if (toolSlot != printSlot && usesToolSlotInPrintMode(PrinterSettings.get())) {
+                    candidates.add(toolSlot);
+                }
+            }
+            default -> {
+            }
+        }
+        int engineBlocked = engine.blockedHotbarShulkerSlot();
+        if (engineBlocked >= 0
+                && (engineBlocked == printSlot || engineBlocked == toolSlot)
+                && !candidates.contains(engineBlocked)) {
+            candidates.add(engineBlocked);
+        }
+
+        List<Integer> blocked = null;
+        for (int slot : candidates) {
+            if (isSlotBlockedByShulker(mc.player, engine, slot)) {
+                if (blocked == null) {
+                    blocked = new ArrayList<>(2);
+                }
+                blocked.add(slot);
+            }
+        }
+        return blocked == null ? List.of() : blocked;
+    }
+
+    private static boolean isSlotBlockedByShulker(Player player, ClientPrinterStateEngine engine, int hotbarSlot) {
+        if (hotbarSlot < 0 || hotbarSlot >= 9) {
+            return false;
+        }
+        ItemStack liveStack = player.getInventory().getItem(hotbarSlot);
+        if (!ClientWireConverter.isShulkerBoxItem(liveStack)) {
+            return false;
+        }
+        return !(player.hasInfiniteMaterials() && engine.isCreativePickedEmptyShulkerSlot(hotbarSlot, liveStack));
+    }
+
+    private static boolean usesToolSlotInPrintMode(PrinterSettings settings) {
+        return settings.placeWaterWithIce()
+                || settings.autoStripLogs()
+                || settings.autoPathShovelTop()
+                || settings.autoTillFarmland()
+                || settings.autoCarvePumpkin()
+                || settings.autoIgnite()
+                || settings.autoLightNetherPortal();
+    }
+
+    private void pauseActiveHandler(Minecraft mc) {
+        if (runningMode != PrinterMode.NONE) {
+            ModeHandler active = handlers.get(runningMode);
+            if (active != null) {
+                active.onPause(mc);
+            }
         }
     }
 

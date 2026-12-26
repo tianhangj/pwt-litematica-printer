@@ -86,6 +86,8 @@ public interface ClientPlatformAdapter {
 
     boolean canIceMeltIntoWaterBelow(BlockState belowState);
 
+    boolean isGuiHidden(Minecraft mc);
+
     boolean isHudHidden(Minecraft mc);
 
     boolean isPrimaryMouseButton(@Nullable MouseButtonEvent event);

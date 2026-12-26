@@ -51,6 +51,11 @@ public final class MineModeHandler implements ModeHandler {
     }
 
     @Override
+    public void onPause(Minecraft mc) {
+        serialMiner.reset(mc);
+    }
+
+    @Override
     public void onDeactivate(Minecraft mc) {
         scanner.reset();
         serialMiner.reset(mc);

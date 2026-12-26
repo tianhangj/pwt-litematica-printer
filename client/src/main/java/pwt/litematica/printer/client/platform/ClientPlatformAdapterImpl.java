@@ -338,6 +338,15 @@ public final class ClientPlatformAdapterImpl implements ClientPlatformAdapter {
     }
 
     @Override
+    public boolean isGuiHidden(Minecraft mc) {
+        //#if MC >= 260200
+        //$$ return mc.gui.hud.isHidden();
+        //#else
+        return mc.options.hideGui;
+        //#endif
+    }
+
+    @Override
     public boolean isHudHidden(Minecraft mc) {
         //#if MC >= 260200
         //$$ return mc.gui.hud.isHidden() || mc.gui.hud.getDebugOverlay().showDebugScreen();

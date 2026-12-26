@@ -121,6 +121,19 @@ public final class InventorySnapshot {
         return copy;
     }
 
+    public void clear() {
+        playerSlots.clear();
+        outerSlotToShulkerToken.clear();
+        shulkerTokenToSlotIds.clear();
+        shulkerTokenToItems.clear();
+        slotIdToCurrentRef.clear();
+        returnTracker.clear();
+        for (int outer : PLAYER_OUTER_SLOTS) {
+            playerSlots.put(outer, WireItemStack.EMPTY);
+            slotIdToCurrentRef.put(outer, SlotRef.playerSlot(outer));
+        }
+    }
+
     public void rebuildFromPlayerInventory(Inventory inv) {
         playerSlots.clear();
         outerSlotToShulkerToken.clear();

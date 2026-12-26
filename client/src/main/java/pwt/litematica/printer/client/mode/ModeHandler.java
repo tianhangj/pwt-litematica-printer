@@ -14,6 +14,9 @@ public interface ModeHandler {
 
     void onTick(Minecraft mc);
 
+    default void onPause(Minecraft mc) {
+    }
+
     default void onDeactivate(Minecraft mc) {
     }
 }

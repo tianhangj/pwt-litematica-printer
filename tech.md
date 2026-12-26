@@ -271,9 +271,9 @@ WireItemStack:
      5. 清空旧映射，以当前真实背包全量重建 `ConfirmedSnapshot`、`slotId` 绑定及 `item_id -> slots` 缓存后恢复工作。
 
 ### 5.3 单快捷栏槽位、`item_id -> slots` 缓存与物品调度模式
-- **双专用快捷栏槽位**：配置 `printerHotbarSlot`（打印快捷栏槽位，`0..8`）与 `toolHotbarSlot`（工具快捷栏槽位，`0..8`）。所有 `Print` / `Fluid` / `Fill` 中的方块放置与非工具交互统一调度至 `printerHotbarSlot`；`Mine` 模式、`Bedrock` 模式（秒破镐及白名单破坏）、放冰破水的破冰及自动交互中的工具（镐、斧、锹、锄、剪刀、打火石）统一调度至 `toolHotbarSlot`，不再像旧版轮换 Litematica 的 `PICK_BLOCKABLE_SLOTS`。**破基岩模式**例外允许同时使用副手（放活塞/红石火把/史莱姆块）与主手（秒破镐子）。
+- **双专用快捷栏槽位**：配置 `printerHotbarSlot`（打印快捷栏槽位，`0..8`）与 `toolHotbarSlot`（工具快捷栏槽位，`0..8`）。所有 `Print` / `Fluid` / `Fill` 中的方块放置与非工具交互统一调度至 `printerHotbarSlot`；`Mine` 模式、`Bedrock` 模式（秒破镐及白名单破坏）、放冰破水的破冰及自动交互中的工具（镐、斧、锹、锄、剪刀、打火石）统一调度至 `toolHotbarSlot`，不再像旧版轮换 Litematica 的 `PICK_BLOCKABLE_SLOTS`。**破基岩模式**例外允许同时使用副手（放活塞/红石火把/史莱姆块）与主手（秒破镐子）。当当前模式使用的物品/工具槽位中存在潜影盒（排除创造模式下打印机自行 `CreativePickItem` 取出的空潜影盒）时，打印机不自动关闭，而是暂停调度并通过 MaLiLib `MessageRenderer` 在屏幕中下方持续警告提醒，直至该槽位不再为潜影盒或用户手动关闭打印机。
 - **`item_id -> slots` 缓存（可开关）**：
-  - 维护 `Map<Item, List<Integer>>`（值类型为 `slotId` 列表），基于 `OptimisticSnapshot` 在重建/重放结束时更新。
+  - 维护 `Map<Item, List<Integer>>`（值类型为 `slotId` 列表），基于 `OptimisticSnapshot` 在重建/重放结束时更新；**每次开启打印机时均强制清空一次槽位缓存与快照状态**（含在途排空快速重开路径下的 `fullRebuildAfterResync` 全量重建），并在关闭完成/重置时清空快照，确保绝不继承上次运行残留。
   - 对于带有组件要求的查询（**空潜影盒**、**水瓶**、**非丝绸之路/最低耐久工具**），先由 `item_id -> slots` O(1) 定位同 `Item` 候选 `slotId`，再按组件谓词过滤：
     - 空潜影盒谓词：`DataComponents.CONTAINER` 为空（`ItemContainerContents.EMPTY` 或 `nonEmptyItems` 为空），且无 `DataComponents.CONTAINER_LOOT`，且 `DataComponents.BLOCK_ENTITY_DATA` 中不含非空物品/战利品表。
 - **两种调度模式**：

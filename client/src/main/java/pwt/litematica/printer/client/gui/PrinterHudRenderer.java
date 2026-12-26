@@ -1,8 +1,11 @@
 package pwt.litematica.printer.client.gui;
 
+import fi.dy.masa.malilib.gui.Message;
 import fi.dy.masa.malilib.interfaces.IRenderer;
 import fi.dy.masa.malilib.render.GuiContext;
+import fi.dy.masa.malilib.render.MessageRenderer;
 import fi.dy.masa.malilib.util.StringUtils;
+import org.jetbrains.annotations.Nullable;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.Font;
 import net.minecraft.core.registries.BuiltInRegistries;
@@ -27,6 +30,13 @@ import java.util.List;
  */
 public final class PrinterHudRenderer implements IRenderer {
     private static final PrinterHudRenderer INSTANCE = new PrinterHudRenderer();
+    private static final long SHULKER_REMINDER_LIFETIME_MS = 86_400_000L;
+    private static final long SHULKER_REMINDER_REFRESH_MS = 43_200_000L;
+
+    private @Nullable MessageRenderer shulkerMessageRenderer;
+    private @Nullable String shulkerMessageText;
+    private int shulkerMessageBoxWidth;
+    private long shulkerMessageCreatedAtMs;
 
     private record HudLine(String text, int color) {
     }
@@ -41,13 +51,72 @@ public final class PrinterHudRenderer implements IRenderer {
     @Override
     public void onExtractGuiOverlayPost(GuiContext ctx, float partialTicks, ProfilerFiller profiler) {
         Minecraft mc = Minecraft.getInstance();
-        if (mc.player == null || mc.level == null || ClientPlatformAdapter.get().isHudHidden(mc)) {
+        ClientPlatformAdapter platform = ClientPlatformAdapter.get();
+        if (mc.player == null || mc.level == null || platform.isGuiHidden(mc)) {
+            clearShulkerReminder();
+            return;
+        }
+
+        renderHotbarShulkerReminder(ctx, mc);
+
+        if (platform.isHudHidden(mc)) {
             return;
         }
 
         PrinterSettings settings = PrinterSettings.get();
         int extraBottomRightOffset = renderStatusHud(ctx, mc, settings);
         MissingBlockHudRenderer.render(ctx, mc, settings, extraBottomRightOffset);
+    }
+
+    private void renderHotbarShulkerReminder(GuiContext ctx, Minecraft mc) {
+        List<Integer> blockedSlots = PrinterModeController.get().activeBlockedShulkerSlots(mc);
+        if (blockedSlots.isEmpty()) {
+            clearShulkerReminder();
+            return;
+        }
+        StringBuilder slotsText = new StringBuilder(8);
+        for (int i = 0; i < blockedSlots.size(); i++) {
+            if (i > 0) {
+                slotsText.append(", ");
+            }
+            slotsText.append(blockedSlots.get(i) + 1);
+        }
+        String slotLabel = slotsText.toString();
+        String translated = StringUtils.translate("pwt_printer.message.clear_hotbar_shulker_slot", slotLabel);
+        int textWidth = mc.font.width(translated);
+        int maxAllowedWidth = Math.max(120, ctx.guiWidth() - 20);
+        int boxWidth = Math.min(maxAllowedWidth, Math.min(400, textWidth + 24));
+        long now = System.currentTimeMillis();
+
+        if (shulkerMessageRenderer == null
+                || !translated.equals(shulkerMessageText)
+                || boxWidth != shulkerMessageBoxWidth
+                || (now - shulkerMessageCreatedAtMs) > SHULKER_REMINDER_REFRESH_MS) {
+            MessageRenderer renderer = new MessageRenderer(0xA0000000, 0)
+                    .setBackgroundStyle(true, false)
+                    .setCentered(true, false)
+                    .setExpandUp(true)
+                    .setMessageBoxWidth(boxWidth);
+            renderer.addMessage(
+                    Message.MessageType.WARNING,
+                    SHULKER_REMINDER_LIFETIME_MS,
+                    "pwt_printer.message.clear_hotbar_shulker_slot",
+                    slotLabel
+            );
+            shulkerMessageRenderer = renderer;
+            shulkerMessageText = translated;
+            shulkerMessageBoxWidth = boxWidth;
+            shulkerMessageCreatedAtMs = now;
+        }
+
+        shulkerMessageRenderer.drawMessages(ctx, ctx.guiWidth() / 2, ctx.guiHeight() - 76);
+    }
+
+    private void clearShulkerReminder() {
+        shulkerMessageRenderer = null;
+        shulkerMessageText = null;
+        shulkerMessageBoxWidth = 0;
+        shulkerMessageCreatedAtMs = 0L;
     }
 
     private static int renderStatusHud(GuiContext ctx, Minecraft mc, PrinterSettings settings) {
