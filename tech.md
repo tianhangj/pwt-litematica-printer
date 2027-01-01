@@ -338,12 +338,13 @@ WireItemStack:
        1. `block.defaultBlockState().getDestroySpeed(...) == 0.0F`（无需工具或通用秒破）
        2. `Block.canSupportCenter(level, testPos, Direction.UP)` 理念下该方块顶部具备中心支撑能力（注意：`HONEY_BLOCK`、`SCAFFOLDING`、火把、花朵等在 `26.1.2` 中**无法**支撑蜡烛）。
      - 若配置了不满足条件的方块：**允许保存修改，但在运行尝试放置时输出聊天/HUD 警告并跳过或拒绝不合法的临时放置**（防止误用高硬度方块或脚手架卡死）。
-   - **检测范围切换（`RENDER_LAYER` vs `ENTIRE_SCHEMATIC`）与列裁剪扫描**：
-     - 仅扫描与玩家触及范围 X/Z 列相交且 `y >= reachBox.minY()` 的投影列体积（`FloatingCandleColumnPolicy.computeReachColumnBoxes`；`RENDER_LAYER` 时先按渲染层裁剪，`ENTIRE_SCHEMATIC` 时保留完整上方 Y 范围），避免大投影体积截断与每刻全量遍历卡顿；
-     - 识别未完成的浮空蜡烛（投影为 `CandleBlock`、当前格可接受放置或叠加、投影下方不满足 `canSupportCenter` 且世界下方除本规划器自置临时支撑外不满足 `canSupportCenter`），并按列自上而下阻塞下方普通放置及浮空蜡烛自身被普通批次抢占。
-   - **原子序列与分阶段流水线**：
-     - 优先通过 `AtomicActionSequenceC2S`（`stopOnFailure = true`）在单个服务端 tick 内原子执行 `放临时支撑 -> 放目标根数蜡烛 -> VerifiedInstantBreak 秒破临时支撑`（生存 `SWAP` 模式 3 步，或创造模式已持临时方块 4 步）；
-     - 在 `RETURN_FIRST` 或创造需先取物等场景下自动回退为安全分阶段模式：阶段 1 放置临时支撑并记录至 `activeTempSupports`（期间保持列阻塞不被提前解除）；阶段 2 待支撑落地后原子执行 `[CreativePick?] -> 放蜡烛 -> 秒破临时支撑`（`stopOnFailure = true`），并配套精确的残留支撑清理逻辑（仅在蜡烛已满足目标根数或位置失效时清理，避免提前破坏）。
+   - **检测范围切换（`RENDER_LAYER` vs `ENTIRE_SCHEMATIC`）与精准支撑位依赖扫描**：
+     - 仅扫描与玩家触及范围相关的最小支撑依赖窗口（`FloatingCandleColumnPolicy.computeReachSupportBoxes`：`X/Z ± 1` 以覆盖床头横向跨格、`Y ∈ [reachBox.minY, reachBox.maxY + 2]` 以覆盖直接支撑位与双格高门/植物上格；`RENDER_LAYER` 时先按渲染层裁剪，`ENTIRE_SCHEMATIC` 时保留跨层保护），避免高大投影全列扫描掉帧，也不再误阻塞远下方无关地板/墙体；
+     - 基于支撑位依赖进行阻塞：连续垂直浮空蜡烛链严格自上而下，同列非相邻浮空蜡烛可并发放置；同时保护双格方块（床、门、双层植物）第二格与流体/放冰不抢占未完成浮空蜡烛支撑位，并将下方暂时被不可替换错误方块堵住的蜡烛纳入独立观察列表，拆障后下一 tick 立即激活。
+   - **批量流水线、原子回退与会话级残留清理**：
+     - 互不冲突的同色候选按组批量调度：生存 `SWAP` 与创造模式优先通过 `VerifiedMultiPlace / SwapAndMultiPlace`（放临时支撑不触发乐观预测）+ `VerifiedMultiPlace / SwapAndMultiPlace`（放蜡烛）+ `VerifiedMultiInstantBreak`（批量秒破支撑）同 tick 流水线完成整批；`RETURN_FIRST` 模式改用 2-RTT 批量流水线（阶段 1 批量放支撑，阶段 2 批量放蜡烛并同 tick 批量秒破支撑）；
+     - 单根候选或低队列容量下自动回退至 `AtomicActionSequenceC2S`（创造模式非临时方块持物时支持同 tick `CreativePick` + 4 步原子序列）；
+     - 全部状态判定统一读取 `confirmedLevelView` 防止乐观预测导致提前拆支撑，开关打印机保留同世界 `activeTempSupports` 并通过 `VerifiedMultiInstantBreak` 批量清理（创造模式自动避开无法破坏方块的武器槽），避免临时方块少量复用时误报缺料。
 2. **其他特殊放置（来自 `TODO.md`）**
    - **空潜影盒约束**：放置任何 `ShulkerBoxBlock` 时强制过滤非空盒子（组件谓词校验 `CONTAINER`、`CONTAINER_LOOT`、`BLOCK_ENTITY_DATA`）。
    - **枯叶堆（`LeafLitterBlock`）与单格多物品**：与 `FlowerBedBlock`（粉红花簇/野花）、`CandleBlock`、`SeaPickleBlock`、`TurtleEggBlock`、`SlabBlock`、`SnowLayerBlock`、`MultifaceBlock`/`VineBlock` 一同支持单发多数量扣除。

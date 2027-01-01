@@ -18,6 +18,7 @@ import net.minecraft.world.level.block.DoublePlantBlock;
 import net.minecraft.world.level.block.FallingBlock;
 import net.minecraft.world.level.block.FlowerPotBlock;
 import net.minecraft.world.level.block.ShulkerBoxBlock;
+import net.minecraft.world.level.block.SignBlock;
 import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.level.block.state.properties.BedPart;
 import net.minecraft.world.level.block.state.properties.DoubleBlockHalf;
@@ -33,7 +34,6 @@ import pwt.litematica.printer.client.state.ClientWireConverter;
 import pwt.litematica.printer.client.state.OptimisticBlockPlacementTracker;
 import pwt.litematica.printer.common.logic.ScanBox;
 import pwt.litematica.printer.common.logic.StrippableBlocksCatalog;
-import pwt.litematica.printer.common.wire.WireBlockPos;
 import pwt.litematica.printer.common.wire.WireBlockState;
 
 import java.util.List;
@@ -112,7 +112,7 @@ public final class PrintModeHandler implements ModeHandler {
     public void onActivate(Minecraft mc) {
         scanner.reset();
         batchPlanner.clear();
-        floatingCandlePlanner.reset();
+        floatingCandlePlanner.resetScanCache();
         SignTextSyncPlanner.get().clear();
         notifiedUnsupportedIds.clear();
     }
@@ -121,7 +121,7 @@ public final class PrintModeHandler implements ModeHandler {
     public void onDeactivate(Minecraft mc) {
         scanner.reset();
         batchPlanner.clear();
-        floatingCandlePlanner.reset();
+        floatingCandlePlanner.resetScanCache();
         SignTextSyncPlanner.get().clear();
     }
 
@@ -143,26 +143,28 @@ public final class PrintModeHandler implements ModeHandler {
         }
 
         PrinterSettings settings = PrinterSettings.get();
-        ScanBox reachBox = TimeBudgetedAreaScanner.buildReachBox(player, settings.reachDistance());
+        double reachDistance = settings.reachDistance();
+        ScanBox reachBox = TimeBudgetedAreaScanner.buildReachBox(player, reachDistance);
         if (reachBox == null) {
             return;
         }
+        List<ScanBox> schematicBoxes = platform.getSchematicPlacementBoxes();
         List<ScanBox> activeBoxes = TimeBudgetedAreaScanner.intersectWithReachAndLayer(
-                platform.getSchematicPlacementBoxes(),
+                schematicBoxes,
                 reachBox,
                 settings.respectRenderLayer(),
                 platform
         );
         if (activeBoxes.isEmpty()) {
             floatingCandlePlanner.cleanupCompletedTempSupports(
-                    mc, clientLevel, schematicWorld, player, reachBox, settings.reachDistance()
+                    mc, clientLevel, schematicWorld, player, reachBox, reachDistance
             );
             return;
         }
 
         long scanDeadline = TimeBudgetedAreaScanner.computeDeadlineNanos(settings.scanTimeBudgetMs());
-        floatingCandlePlanner.refreshScope(clientLevel, schematicWorld, reachBox, platform);
-        floatingCandlePlanner.executeInReach(mc, clientLevel, schematicWorld, player, reachBox, settings.reachDistance(), platform);
+        floatingCandlePlanner.refreshScope(clientLevel, schematicWorld, reachBox, schematicBoxes, platform);
+        floatingCandlePlanner.executeInReach(mc, clientLevel, schematicWorld, player, reachBox, reachDistance, platform);
 
         batchPlanner.clear();
         var compat = PrinterServerGuard.get().compatFilter();
@@ -171,15 +173,30 @@ public final class PrintModeHandler implements ModeHandler {
                 Math.max(settings.multiPlaceBatchSize() * 4, engine.remainingActionBudgetThisTick())
         );
 
-        scanner.scanWithDeadline(player, settings.reachDistance(), activeBoxes, scanDeadline, TimeBudgetedAreaScanner.ScanOrder.BOTTOM_UP, pos -> {
+        boolean creative = player.hasInfiniteMaterials();
+        boolean copySignText = settings.copySignText();
+        boolean anyOptionalAutoInteract = settings.hasAnyOptionalAutoInteractEnabled();
+        boolean anyWaterOrIce = settings.placeWaterWithBucket()
+                || settings.placeLavaWithBucket()
+                || settings.placeWaterWithIce();
+        boolean autoTillFarmland = settings.autoTillFarmland();
+        boolean autoPathShovelTop = settings.autoPathShovelTop();
+        boolean autoStripLogs = settings.autoStripLogs();
+        boolean autoCarvePumpkin = settings.autoCarvePumpkin();
+        boolean autoBonemealCrops = settings.autoBonemealCrops();
+        boolean deadCoralWithLive = settings.interactDeadCoralWithLive();
+        boolean gravityBlockCheck = settings.printGravityBlockCheck();
+        boolean emptyShulkerBoxOnly = settings.emptyShulkerBoxOnly();
+        OptimisticBlockPlacementTracker optimisticTracker = OptimisticBlockPlacementTracker.get();
+        SignTextSyncPlanner signTextSync = SignTextSyncPlanner.get();
+        // Per-tick lazy tool availability cache (tri-state: -1=unknown, 0=no, 1=yes); scan loop does not mutate tools.
+        final byte[] hasAxeCache = {-1};
+        final byte[] hasShearsCache = {-1};
+        final byte[] hasBoneMealCache = {-1};
+
+        scanner.scanWithDeadline(player, reachDistance, activeBoxes, scanDeadline, TimeBudgetedAreaScanner.ScanOrder.BOTTOM_UP, pos -> {
             if (!engine.canScheduleNewRequests() || batchPlanner.size() >= maxCandidatesPerTick) {
                 return false;
-            }
-            if (!platform.isSchematicBlock(pos)) {
-                return true;
-            }
-            if (settings.respectRenderLayer() && !platform.isPositionWithinRenderLayer(pos)) {
-                return true;
             }
             BlockState schemState = schematicWorld.getBlockState(pos);
             if (schemState.isAir()) {
@@ -187,31 +204,44 @@ public final class PrintModeHandler implements ModeHandler {
             }
             BlockState worldState = clientLevel.getBlockState(pos);
             if (worldState.equals(schemState)) {
-                SignTextSyncPlanner.get().trySync(mc, clientLevel, schematicWorld, pos);
+                if (copySignText && worldState.getBlock() instanceof SignBlock) {
+                    signTextSync.trySync(mc, clientLevel, schematicWorld, pos);
+                }
                 return true;
             }
-            if (!compat.isBlockSupported(schemState.getBlock())) {
-                notifyUnsupportedOnce(mc, platform, ClientWireConverter.getBlockId(schemState.getBlock()));
+            Block targetBlock = schemState.getBlock();
+            if (!compat.isBlockSupported(targetBlock)) {
+                notifyUnsupportedOnce(mc, platform, ClientWireConverter.getBlockId(targetBlock));
                 return true;
             }
 
             // Sign text synchronization when the matching sign block already exists.
-            if (worldState.is(schemState.getBlock())) {
-                SignTextSyncPlanner.get().trySync(mc, clientLevel, schematicWorld, pos);
+            if (copySignText && worldState.is(targetBlock) && targetBlock instanceof SignBlock) {
+                signTextSync.trySync(mc, clientLevel, schematicWorld, pos);
             }
 
-            // 1. Automated interactions (default all false).
-            if (AutoInteractPlanner.tryHandle(mc, clientLevel, player, pos, worldState, schemState)) {
+            if (engine.isPosPendingOrCooldown(pos.getX(), pos.getY(), pos.getZ())) {
+                return true;
+            }
+
+            // 1. Automated interactions (optional interactions default false; cake candle placement always enabled).
+            if ((anyOptionalAutoInteract || worldState.is(Blocks.CAKE))
+                    && AutoInteractPlanner.tryHandleAlreadyChecked(mc, clientLevel, player, pos, worldState, schemState, settings, engine)) {
+                hasAxeCache[0] = -1;
+                hasShearsCache[0] = -1;
+                hasBoneMealCache[0] = -1;
                 return engine.canScheduleNewRequests();
             }
 
-            // 2. Water/Lava buckets & Ice-to-Water placement.
-            if (WaterAndIcePlanner.tryHandle(mc, clientLevel, player, pos, worldState, schemState)) {
+            // 2. Water/Lava buckets & Ice-to-Water placement (defer support slots reserved for incomplete floating candles).
+            if (anyWaterOrIce
+                    && !schemState.getFluidState().isEmpty()
+                    && !floatingCandlePlanner.isBlockedForWaterOrIce(pos)
+                    && WaterAndIcePlanner.tryHandleAlreadyChecked(mc, clientLevel, player, pos, worldState, schemState, settings, engine, platform)) {
                 return engine.canScheduleNewRequests();
             }
 
             // 3. Skip non-direct-placeable blocks & secondary halves of multi-block structures.
-            Block targetBlock = schemState.getBlock();
             if (NON_DIRECT_PLACEABLE_BLOCKS.contains(targetBlock)) {
                 return true;
             }
@@ -227,11 +257,6 @@ public final class PrintModeHandler implements ModeHandler {
 
             // 4. Floating candle column constraint: defer blocks beneath incomplete floating candles.
             if (floatingCandlePlanner.isBlockedForNormalPlacement(clientLevel, pos, schemState)) {
-                return true;
-            }
-
-            WireBlockPos wirePos = ClientWireConverter.toWireBlockPos(pos);
-            if (engine.isPosPendingOrCooldown(wirePos)) {
                 return true;
             }
 
@@ -281,106 +306,123 @@ public final class PrintModeHandler implements ModeHandler {
                 placementState = targetBlock == Blocks.BIG_DRIPLEAF_STEM
                         ? headBlock.withPropertiesOf(schemState)
                         : headBlock.defaultBlockState();
-            } else if (settings.autoTillFarmland() && targetBlock == Blocks.FARMLAND) {
+            } else if (autoTillFarmland && targetBlock == Blocks.FARMLAND) {
                 if (!compat.isBlockSupported(Blocks.DIRT)) {
                     return true;
                 }
                 placementBlock = Blocks.DIRT;
                 placementState = Blocks.DIRT.defaultBlockState();
-            } else if (settings.autoPathShovelTop() && platform.isDirtPathBlock(targetBlock)) {
+            } else if (autoPathShovelTop && platform.isDirtPathBlock(targetBlock)) {
                 if (!compat.isBlockSupported(Blocks.DIRT)) {
                     return true;
                 }
                 placementBlock = Blocks.DIRT;
                 placementState = Blocks.DIRT.defaultBlockState();
-            } else if (settings.autoStripLogs()
-                    && !player.hasInfiniteMaterials()
-                    && targetBlock.asItem() != Items.AIR
-                    && StrippableBlocksCatalog.getUnstrippedBlockId(ClientWireConverter.getBlockId(targetBlock)).isPresent()
-                    && !AutoInteractPlanner.hasItemAvailable(
-                            engine.optimisticSnapshot(), ClientWireConverter.getItemId(targetBlock.asItem()))) {
-                Optional<String> unstrippedIdOpt = StrippableBlocksCatalog.getUnstrippedBlockId(
-                        ClientWireConverter.getBlockId(targetBlock)
-                );
-                if (unstrippedIdOpt.isPresent()) {
-                    Block unstrippedBlock = ClientWireConverter.resolveBlock(unstrippedIdOpt.get()).orElse(null);
-                    if (unstrippedBlock != null && compat.isBlockSupported(unstrippedBlock)) {
-                        Item unstrippedItem = unstrippedBlock.asItem();
-                        if (unstrippedItem != Items.AIR
-                                && compat.isItemSupported(unstrippedItem)
-                                && AutoInteractPlanner.hasItemAvailable(
-                                        engine.optimisticSnapshot(), ClientWireConverter.getItemId(unstrippedItem))
-                                && ToolEvaluator.findMatchingTool(
-                                        player, engine.optimisticSnapshot(), engine.toolHotbarSlot(), platform::isAxe) != null) {
-                            placementBlock = unstrippedBlock;
-                            placementState = unstrippedBlock.withPropertiesOf(schemState);
+            } else {
+                boolean substituted = false;
+                if (autoStripLogs && !creative && targetBlock.asItem() != Items.AIR) {
+                    Optional<String> unstrippedIdOpt = StrippableBlocksCatalog.getUnstrippedBlockId(
+                            ClientWireConverter.getBlockId(targetBlock)
+                    );
+                    if (unstrippedIdOpt.isPresent()
+                            && !engine.hasItemAvailable(ClientWireConverter.getItemId(targetBlock.asItem()))) {
+                        Block unstrippedBlock = ClientWireConverter.resolveBlockOrNull(unstrippedIdOpt.get());
+                        if (unstrippedBlock != null && compat.isBlockSupported(unstrippedBlock)) {
+                            Item unstrippedItem = unstrippedBlock.asItem();
+                            if (unstrippedItem != Items.AIR
+                                    && compat.isItemSupported(unstrippedItem)
+                                    && engine.hasItemAvailable(ClientWireConverter.getItemId(unstrippedItem))) {
+                                if (hasAxeCache[0] < 0) {
+                                    hasAxeCache[0] = ToolEvaluator.findMatchingTool(
+                                            player, engine.optimisticSnapshot(), engine.toolHotbarSlot(), platform::isAxe
+                                    ) != null ? (byte) 1 : (byte) 0;
+                                }
+                                if (hasAxeCache[0] == 1) {
+                                    placementBlock = unstrippedBlock;
+                                    placementState = unstrippedBlock.withPropertiesOf(schemState);
+                                    substituted = true;
+                                }
+                            }
                         }
                     }
                 }
-            } else if (settings.autoCarvePumpkin()
-                    && targetBlock == Blocks.CARVED_PUMPKIN
-                    && !player.hasInfiniteMaterials()
-                    && !AutoInteractPlanner.hasItemAvailable(engine.optimisticSnapshot(), "minecraft:carved_pumpkin")
-                    && compat.isBlockSupported(Blocks.PUMPKIN)
-                    && AutoInteractPlanner.hasItemAvailable(engine.optimisticSnapshot(), "minecraft:pumpkin")
-                    && ToolEvaluator.findMatchingTool(
-                            player,
-                            engine.optimisticSnapshot(),
-                            engine.toolHotbarSlot(),
-                            stack -> "minecraft:shears".equals(ClientWireConverter.getItemId(stack.getItem()))) != null) {
-                placementBlock = Blocks.PUMPKIN;
-                placementState = Blocks.PUMPKIN.defaultBlockState();
-            } else if (settings.autoBonemealCrops()
-                    && AutoInteractPlanner.getShortPlantForTallTarget(targetBlock) != null) {
-                Block shortBlock = AutoInteractPlanner.getShortPlantForTallTarget(targetBlock);
-                if (worldState.is(shortBlock)) {
-                    if (targetBlock.asItem() == Items.AIR
-                            || (!player.hasInfiniteMaterials()
-                                && !AutoInteractPlanner.hasItemAvailable(
-                                        engine.optimisticSnapshot(),
-                                        ClientWireConverter.getItemId(targetBlock.asItem())))) {
-                        return true;
+                if (!substituted
+                        && autoCarvePumpkin
+                        && targetBlock == Blocks.CARVED_PUMPKIN
+                        && !creative
+                        && !engine.hasItemAvailable("minecraft:carved_pumpkin")
+                        && compat.isBlockSupported(Blocks.PUMPKIN)
+                        && engine.hasItemAvailable("minecraft:pumpkin")) {
+                    if (hasShearsCache[0] < 0) {
+                        hasShearsCache[0] = ToolEvaluator.findMatchingTool(
+                                player,
+                                engine.optimisticSnapshot(),
+                                engine.toolHotbarSlot(),
+                                stack -> "minecraft:shears".equals(ClientWireConverter.getItemId(stack.getItem()))
+                        ) != null ? (byte) 1 : (byte) 0;
                     }
-                } else if (targetBlock == Blocks.TALL_SEAGRASS) {
-                    if (!compat.isBlockSupported(shortBlock)
-                            || !worldState.getFluidState().is(FluidTags.WATER)
-                            || !worldState.getFluidState().isSource()
-                            || !OptimisticBlockPlacementTracker.get().getConfirmedBlockState(clientLevel, pos.above()).is(Blocks.WATER)) {
-                        return true;
-                    }
-                    placementBlock = shortBlock;
-                    placementState = shortBlock.defaultBlockState();
-                } else {
-                    Item tallItem = targetBlock.asItem();
-                    Item shortItem = shortBlock.asItem();
-                    var confirmedLevel = OptimisticBlockPlacementTracker.get().confirmedLevelView(clientLevel);
-                    if (!player.hasInfiniteMaterials()
-                            && compat.isBlockSupported(shortBlock)
-                            && (tallItem == Items.AIR || !AutoInteractPlanner.hasItemAvailable(
-                                    engine.optimisticSnapshot(), ClientWireConverter.getItemId(tallItem)))
-                            && shortItem != Items.AIR
-                            && AutoInteractPlanner.hasItemAvailable(
-                                    engine.optimisticSnapshot(), ClientWireConverter.getItemId(shortItem))
-                            && AutoInteractPlanner.hasItemAvailable(
-                                    engine.optimisticSnapshot(), "minecraft:bone_meal")
-                            && confirmedLevel.getBlockState(pos.above()).isAir()
-                            && shortBlock.defaultBlockState().canSurvive(confirmedLevel, pos)) {
-                        placementBlock = shortBlock;
-                        placementState = shortBlock.defaultBlockState();
+                    if (hasShearsCache[0] == 1) {
+                        placementBlock = Blocks.PUMPKIN;
+                        placementState = Blocks.PUMPKIN.defaultBlockState();
+                        substituted = true;
                     }
                 }
-            } else if (settings.interactDeadCoralWithLive() && DEAD_CORAL_TO_LIVE.containsKey(targetBlock)) {
-                Block liveBlock = DEAD_CORAL_TO_LIVE.get(targetBlock);
-                if (liveBlock != null && compat.isBlockSupported(liveBlock)) {
-                    placementBlock = liveBlock;
-                    placementState = liveBlock.withPropertiesOf(schemState);
+                if (!substituted
+                        && autoBonemealCrops
+                        && AutoInteractPlanner.getShortPlantForTallTarget(targetBlock) != null) {
+                    Block shortBlock = AutoInteractPlanner.getShortPlantForTallTarget(targetBlock);
+                    if (worldState.is(shortBlock)) {
+                        if (targetBlock.asItem() == Items.AIR
+                                || (!creative
+                                    && !engine.hasItemAvailable(ClientWireConverter.getItemId(targetBlock.asItem())))) {
+                            return true;
+                        }
+                    } else if (targetBlock == Blocks.TALL_SEAGRASS) {
+                        if (!compat.isBlockSupported(shortBlock)
+                                || !worldState.getFluidState().is(FluidTags.WATER)
+                                || !worldState.getFluidState().isSource()
+                                || !optimisticTracker.getConfirmedBlockState(clientLevel, pos.above()).is(Blocks.WATER)) {
+                            return true;
+                        }
+                        placementBlock = shortBlock;
+                        placementState = shortBlock.defaultBlockState();
+                        substituted = true;
+                    } else {
+                        Item tallItem = targetBlock.asItem();
+                        Item shortItem = shortBlock.asItem();
+                        if (!creative
+                                && compat.isBlockSupported(shortBlock)
+                                && (tallItem == Items.AIR || !engine.hasItemAvailable(ClientWireConverter.getItemId(tallItem)))
+                                && shortItem != Items.AIR
+                                && engine.hasItemAvailable(ClientWireConverter.getItemId(shortItem))) {
+                            if (hasBoneMealCache[0] < 0) {
+                                hasBoneMealCache[0] = engine.hasItemAvailable("minecraft:bone_meal") ? (byte) 1 : (byte) 0;
+                            }
+                            if (hasBoneMealCache[0] == 1) {
+                                var confirmedLevel = optimisticTracker.confirmedLevelView(clientLevel);
+                                if (confirmedLevel.getBlockState(pos.above()).isAir()
+                                        && shortBlock.defaultBlockState().canSurvive(confirmedLevel, pos)) {
+                                    placementBlock = shortBlock;
+                                    placementState = shortBlock.defaultBlockState();
+                                    substituted = true;
+                                }
+                            }
+                        }
+                    }
+                }
+                if (!substituted && deadCoralWithLive && DEAD_CORAL_TO_LIVE.containsKey(targetBlock)) {
+                    Block liveBlock = DEAD_CORAL_TO_LIVE.get(targetBlock);
+                    if (liveBlock != null && compat.isBlockSupported(liveBlock)) {
+                        placementBlock = liveBlock;
+                        placementState = liveBlock.withPropertiesOf(schemState);
+                    }
                 }
             }
 
             // 6. Gravity block support check: skip placing falling blocks when the confirmed block below cannot support them.
-            if (settings.printGravityBlockCheck()
+            if (gravityBlockCheck
                     && placementBlock instanceof FallingBlock
-                    && FallingBlock.isFree(OptimisticBlockPlacementTracker.get().getConfirmedBlockState(clientLevel, pos.below()))) {
+                    && FallingBlock.isFree(optimisticTracker.getConfirmedBlockState(clientLevel, pos.below()))) {
                 return true;
             }
 
@@ -397,7 +439,7 @@ public final class PrintModeHandler implements ModeHandler {
             String itemId = ClientWireConverter.getItemId(item);
             String blockId = ClientWireConverter.getBlockId(placementBlock);
             WireBlockState wireTarget = ClientWireConverter.toWireBlockState(placementState);
-            boolean requireEmptyShulker = settings.emptyShulkerBoxOnly() && placementBlock instanceof ShulkerBoxBlock;
+            boolean requireEmptyShulker = emptyShulkerBoxOnly && placementBlock instanceof ShulkerBoxBlock;
 
             batchPlanner.add(new PlacementBatchPlanner.Candidate(
                     pos.immutable(),

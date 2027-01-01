@@ -6,6 +6,7 @@ import net.minecraft.client.player.LocalPlayer;
 import net.minecraft.core.BlockPos;
 import net.minecraft.world.level.block.LiquidBlock;
 import net.minecraft.world.level.block.state.BlockState;
+import net.minecraft.world.phys.Vec3;
 import org.jetbrains.annotations.Nullable;
 import pwt.litematica.printer.client.config.PrinterMode;
 import pwt.litematica.printer.client.config.PrinterSettings;
@@ -25,9 +26,11 @@ import pwt.litematica.printer.common.wire.WireDirection;
 import pwt.litematica.printer.common.wire.WireItemStack;
 
 import java.util.ArrayList;
+import java.util.IdentityHashMap;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 import java.util.Set;
 
 /**
@@ -116,6 +119,9 @@ public final class MineModeHandler implements ModeHandler {
         int[] queuedBatchCount = {0};
         int maxQueuedThisTick = Math.max(1, Math.min(engine.remainingActionBudgetThisTick(), PrinterConstants.MAX_BATCH_SIZE * 2));
         boolean[] swapEnqueued = {false};
+        Vec3 eye = player.getEyePosition();
+        Map<BlockState, Optional<ToolEvaluator.ToolCandidate>> toolCache = !creative ? new IdentityHashMap<>(16) : null;
+        BlockPos.MutableBlockPos belowPos = new BlockPos.MutableBlockPos();
 
         scanner.scan(player, settings.reachDistance(), activeBoxes, settings.scanTimeBudgetMs(), TimeBudgetedAreaScanner.ScanOrder.TOP_DOWN, pos -> {
             if (!engine.canScheduleNewRequests() || queuedBatchCount[0] >= maxQueuedThisTick) {
@@ -133,8 +139,9 @@ public final class MineModeHandler implements ModeHandler {
                 if (!MineTargetRules.isKelpBlockId(blockId)) {
                     return true;
                 }
+                belowPos.set(pos.getX(), pos.getY() - 1, pos.getZ());
                 String belowBlockId = ClientWireConverter.getBlockId(
-                        optimisticTracker.getConfirmedBlockState(level, pos.below()).getBlock()
+                        optimisticTracker.getConfirmedBlockState(level, belowPos).getBlock()
                 );
                 if (!MineTargetRules.isKelpRoot(blockId, belowBlockId)) {
                     return true;
@@ -142,10 +149,10 @@ public final class MineModeHandler implements ModeHandler {
             } else if (!matchesFilter(blockId, filterMode, filterIds)) {
                 return true;
             }
-            WireBlockPos wirePos = ClientWireConverter.toWireBlockPos(pos);
-            if (engine.isPosPendingOrCooldown(wirePos)) {
+            if (engine.isPosPendingOrCooldown(pos.getX(), pos.getY(), pos.getZ())) {
                 return true;
             }
+            WireBlockPos wirePos = ClientWireConverter.toWireBlockPos(pos);
 
             if (creative) {
                 WireBlockState wireState = ClientWireConverter.toWireBlockState(state);
@@ -167,9 +174,16 @@ public final class MineModeHandler implements ModeHandler {
                 return engine.canScheduleNewRequests() && queuedBatchCount[0] < maxQueuedThisTick;
             }
 
-            ToolEvaluator.ToolCandidate candidate = autoTool
-                    ? ToolEvaluator.findBestTool(player, level, engine.optimisticSnapshot(), state, mineHotbar, s -> true)
-                    : ToolEvaluator.evaluateSlotCandidate(player, level, state, engine.optimisticSnapshot(), mineHotbar);
+            Optional<ToolEvaluator.ToolCandidate> cachedTool = toolCache.get(state);
+            ToolEvaluator.ToolCandidate candidate;
+            if (cachedTool != null) {
+                candidate = cachedTool.orElse(null);
+            } else {
+                candidate = autoTool
+                        ? ToolEvaluator.findBestTool(player, level, engine.optimisticSnapshot(), state, mineHotbar, s -> true)
+                        : ToolEvaluator.evaluateSlotCandidate(player, level, state, engine.optimisticSnapshot(), mineHotbar);
+                toolCache.put(state, Optional.ofNullable(candidate));
+            }
 
             if (candidate == null) {
                 return true;
@@ -187,6 +201,7 @@ public final class MineModeHandler implements ModeHandler {
                         ClientPrinterStateEngine.EnsureResult ensured = engine.ensureSlotInHotbar(
                                 mc, mineHotbar, candidate.slotRef(), candidate.itemId(), candidate.durabilityPredicate()
                         );
+                        toolCache.clear();
                         if (ensured == ClientPrinterStateEngine.EnsureResult.SWAPPED_ENQUEUED) {
                             swapEnqueued[0] = true;
                             return false;
@@ -217,12 +232,13 @@ public final class MineModeHandler implements ModeHandler {
                             PrinterConstants.BREAK_FLAG_SWITCH_SELECTED_SLOT
                     );
                     readyBatches.remove(wireState);
+                    toolCache.clear();
                 }
                 return engine.canScheduleNewRequests() && queuedBatchCount[0] < maxQueuedThisTick;
             }
 
             if (allowNonInstant) {
-                double distSqr = player.getEyePosition().distanceToSqr(
+                double distSqr = eye.distanceToSqr(
                         pos.getX() + 0.5, pos.getY() + 0.5, pos.getZ() + 0.5
                 );
                 if (distSqr < fallbackDistSqr[0]) {

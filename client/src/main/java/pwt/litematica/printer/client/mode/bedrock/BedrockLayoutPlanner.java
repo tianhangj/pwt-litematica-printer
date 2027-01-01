@@ -44,6 +44,7 @@ import java.util.Set;
  */
 public final class BedrockLayoutPlanner {
     private static final double REACH_SAFETY_BUFFER = 0.5;
+    private static final Direction[] ALL_DIRECTIONS = Direction.values();
     private static final Direction[] HORIZONTAL = {
             Direction.NORTH, Direction.SOUTH, Direction.EAST, Direction.WEST
     };
@@ -135,8 +136,8 @@ public final class BedrockLayoutPlanner {
         if (destroyTime != 0.0F && !ToolEvaluator.isInstantBreakProgress(progress)) {
             return new TempSupportSpec(false, block, null, null, false, false, "当前镐子无法瞬破该临时支撑方块");
         }
-        String blockId = BuiltInRegistries.BLOCK.getKey(block).toString();
-        String itemId = BuiltInRegistries.ITEM.getKey(item).toString();
+        String blockId = ClientWireConverter.getBlockId(block);
+        String itemId = ClientWireConverter.getItemId(item);
         boolean sticky = block instanceof SlimeBlock || block instanceof HoneyBlock;
         return new TempSupportSpec(true, block, blockId, itemId, sticky, destroyTime > 0.0F, null);
     }
@@ -434,7 +435,7 @@ public final class BedrockLayoutPlanner {
         if (Direction.UP != preferred && Direction.UP != forbidden) {
             order[idx++] = Direction.UP;
         }
-        for (Direction d : Direction.values()) {
+        for (Direction d : ALL_DIRECTIONS) {
             if (d != preferred && d != forbidden && d != Direction.UP) {
                 order[idx++] = d;
             }
@@ -451,13 +452,17 @@ public final class BedrockLayoutPlanner {
         if (level.isInWorldBounds(above) && confirmed.hasNeighborSignal(above)) {
             return true;
         }
-        for (Direction d : Direction.values()) {
-            BlockPos neighbor = pistonPos.relative(d);
-            if (level.isInWorldBounds(neighbor) && confirmed.getBlockState(neighbor).isSignalSource()) {
+        BlockPos.MutableBlockPos cursor = new BlockPos.MutableBlockPos();
+        int px = pistonPos.getX();
+        int py = pistonPos.getY();
+        int pz = pistonPos.getZ();
+        for (Direction d : ALL_DIRECTIONS) {
+            cursor.set(px + d.getStepX(), py + d.getStepY(), pz + d.getStepZ());
+            if (level.isInWorldBounds(cursor) && confirmed.getBlockState(cursor).isSignalSource()) {
                 return true;
             }
-            BlockPos qcNeighbor = above.relative(d);
-            if (level.isInWorldBounds(qcNeighbor) && confirmed.getBlockState(qcNeighbor).isSignalSource()) {
+            cursor.set(px + d.getStepX(), py + 1 + d.getStepY(), pz + d.getStepZ());
+            if (level.isInWorldBounds(cursor) && confirmed.getBlockState(cursor).isSignalSource()) {
                 return true;
             }
         }

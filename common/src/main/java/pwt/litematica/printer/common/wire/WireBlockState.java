@@ -22,17 +22,21 @@ public record WireBlockState(String blockId, Map<String, String> nonDefaultPrope
         if (nonDefaultProperties.size() > MAX_PROPERTY_COUNT) {
             throw new IllegalArgumentException("Too many block properties: " + nonDefaultProperties.size());
         }
-        TreeMap<String, String> sorted = new TreeMap<>();
-        for (Map.Entry<String, String> entry : nonDefaultProperties.entrySet()) {
-            String key = Objects.requireNonNull(entry.getKey(), "property key");
-            String value = Objects.requireNonNull(entry.getValue(), "property value");
-            if (key.isEmpty() || key.length() > MAX_PROPERTY_TOKEN_LENGTH
-                    || value.isEmpty() || value.length() > MAX_PROPERTY_TOKEN_LENGTH) {
-                throw new IllegalArgumentException("Invalid property entry: " + key + "=" + value);
+        if (nonDefaultProperties.isEmpty()) {
+            nonDefaultProperties = Map.of();
+        } else {
+            TreeMap<String, String> sorted = new TreeMap<>();
+            for (Map.Entry<String, String> entry : nonDefaultProperties.entrySet()) {
+                String key = Objects.requireNonNull(entry.getKey(), "property key");
+                String value = Objects.requireNonNull(entry.getValue(), "property value");
+                if (key.isEmpty() || key.length() > MAX_PROPERTY_TOKEN_LENGTH
+                        || value.isEmpty() || value.length() > MAX_PROPERTY_TOKEN_LENGTH) {
+                    throw new IllegalArgumentException("Invalid property entry: " + key + "=" + value);
+                }
+                sorted.put(key, value);
             }
-            sorted.put(key, value);
+            nonDefaultProperties = Collections.unmodifiableMap(sorted);
         }
-        nonDefaultProperties = Collections.unmodifiableMap(sorted);
     }
 
     public static WireBlockState of(String blockId) {
@@ -53,6 +57,9 @@ public record WireBlockState(String blockId, Map<String, String> nonDefaultPrope
         int count = in.readVarInt();
         if (count < 0 || count > MAX_PROPERTY_COUNT) {
             throw new IllegalArgumentException("Invalid property count: " + count);
+        }
+        if (count == 0) {
+            return WireBlockState.of(blockId);
         }
         TreeMap<String, String> props = new TreeMap<>();
         for (int i = 0; i < count; i++) {

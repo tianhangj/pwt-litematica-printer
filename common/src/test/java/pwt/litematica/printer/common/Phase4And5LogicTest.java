@@ -102,43 +102,61 @@ class Phase4And5LogicTest {
     }
 
     @Test
-    void floatingCandleColumnPolicyEnforcesTopDownAndSupportExceptions() {
+    void floatingCandleColumnPolicyEnforcesSupportSlotBlockingAndConcurrentNonAdjacentCandles() {
         FloatingCandleColumnPolicy policy = new FloatingCandleColumnPolicy(List.of(
                 new WireBlockPos(4, 70, 8),
+                new WireBlockPos(4, 73, 8),
                 new WireBlockPos(4, 74, 8)
         ));
 
-        // Top-down ordering: only y=74 is eligible in column (4, 8) until placed.
-        assertTrue(policy.isHighestIncompleteCandleInColumn(4, 74, 8));
-        assertFalse(policy.isHighestIncompleteCandleInColumn(4, 70, 8));
+        // Contiguous vertical chain (74 -> 73): 74 can be placed now; 73 is blocked until 74 completes.
+        assertTrue(policy.canPlaceCandleNow(4, 74, 8));
+        assertFalse(policy.canPlaceCandleNow(4, 73, 8));
+        // Non-adjacent candle in the same column (70, separated from 73 by air at 71..72) can be placed concurrently!
+        assertTrue(policy.canPlaceCandleNow(4, 70, 8));
 
-        // Blocks below y=74 are blocked if they cannot support y=74 directly (or are lower than 73).
+        // Candle positions themselves and direct non-supporting slots underneath them are blocked.
+        assertTrue(policy.isPlacementBlockedByFloatingCandle(4, 74, 8, false));
         assertTrue(policy.isPlacementBlockedByFloatingCandle(4, 73, 8, false));
-        assertTrue(policy.isPlacementBlockedByFloatingCandle(4, 72, 8, true));
-        assertTrue(policy.isPlacementBlockedByFloatingCandle(4, 69, 8, true));
+        assertTrue(policy.isPlacementBlockedByFloatingCandle(4, 72, 8, false));
+        assertTrue(policy.isPlacementBlockedByFloatingCandle(4, 69, 8, false));
+        assertTrue(policy.isSupportPosOfIncompleteCandle(4, 73, 8));
+        assertTrue(policy.isSupportPosOfIncompleteCandle(4, 72, 8));
+        assertTrue(policy.isSupportPosOfIncompleteCandle(4, 69, 8));
+        assertFalse(policy.isSupportPosOfIncompleteCandle(4, 71, 8));
 
-        // Direct supporting block immediately underneath highest incomplete candle is allowed.
-        assertFalse(policy.isPlacementBlockedByFloatingCandle(4, 73, 8, true));
+        // Direct supporting block immediately underneath an incomplete candle is allowed.
+        assertFalse(policy.isPlacementBlockedByFloatingCandle(4, 72, 8, true));
+        assertFalse(policy.isPlacementBlockedByFloatingCandle(4, 69, 8, true));
 
-        // Blocks above highest incomplete candle or in other columns are unaffected.
+        // Unrelated lower blocks (y=71, y=68) are NOT blocked so floors far beneath chandeliers never get holes.
+        assertFalse(policy.isPlacementBlockedByFloatingCandle(4, 71, 8, false));
+        assertFalse(policy.isPlacementBlockedByFloatingCandle(4, 68, 8, false));
+
+        // Multi-block footprints (e.g., door at y=68 whose upper half occupies y=69, or bed head at (4, 69, 8)) ARE blocked.
+        assertTrue(policy.isFootprintBlockedByFloatingCandle(4, 68, 8, false, 4, 69, 8, false));
+        assertTrue(policy.isFootprintBlockedByFloatingCandle(5, 69, 8, false, 4, 69, 8, false));
+        assertFalse(policy.isFootprintBlockedByFloatingCandle(4, 67, 8, false, 4, 68, 8, false));
+
+        // Blocks above candles or in other columns are unaffected.
         assertFalse(policy.isPlacementBlockedByFloatingCandle(4, 75, 8, false));
         assertFalse(policy.isPlacementBlockedByFloatingCandle(5, 73, 8, false));
     }
 
     @Test
-    void floatingCandleReachColumnBoxesClampXZAndLowerYWhilePreservingUpperY() {
+    void floatingCandleReachSupportBoxesBoundXZByOneAndUpperYByTwo() {
         ScanBox largeSchematic = new ScanBox(0, 0, 0, 200, 120, 200);
         ScanBox disjointSchematic = new ScanBox(300, 0, 300, 320, 120, 320);
         ScanBox belowReachSchematic = new ScanBox(45, 0, 45, 55, 19, 55);
         ScanBox reachBox = new ScanBox(45, 20, 45, 57, 32, 57);
 
-        List<ScanBox> columnBoxes = FloatingCandleColumnPolicy.computeReachColumnBoxes(
+        List<ScanBox> supportBoxes = FloatingCandleColumnPolicy.computeReachSupportBoxes(
                 List.of(largeSchematic, disjointSchematic, belowReachSchematic),
                 reachBox
         );
-        assertEquals(1, columnBoxes.size());
-        // X/Z clamped to reachBox, minY clamped to reachBox.minY (20), maxY preserved up to schematic top (120).
-        assertEquals(new ScanBox(45, 20, 45, 57, 120, 57), columnBoxes.get(0));
+        assertEquals(1, supportBoxes.size());
+        // X/Z expanded by +-1 (for bed heads), minY clamped to reachBox.minY (20), maxY capped at reachBox.maxY + 2 (34).
+        assertEquals(new ScanBox(44, 20, 44, 58, 34, 58), supportBoxes.get(0));
     }
 
     @Test

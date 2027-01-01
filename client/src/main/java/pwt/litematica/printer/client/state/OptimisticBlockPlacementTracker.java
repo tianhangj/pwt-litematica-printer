@@ -1,5 +1,7 @@
 package pwt.litematica.printer.client.state;
 
+import it.unimi.dsi.fastutil.longs.LongIterator;
+import it.unimi.dsi.fastutil.longs.LongOpenHashSet;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.multiplayer.ClientLevel;
 import net.minecraft.client.player.LocalPlayer;
@@ -16,6 +18,7 @@ import net.minecraft.world.level.block.state.properties.BedPart;
 import net.minecraft.world.level.block.state.properties.DoubleBlockHalf;
 import net.minecraft.world.level.material.FluidState;
 import net.minecraft.world.phys.shapes.CollisionContext;
+import org.jetbrains.annotations.Nullable;
 import pwt.litematica.printer.client.config.PrinterSettings;
 import pwt.litematica.printer.client.platform.ClientPlatformAdapter;
 import pwt.litematica.printer.client.scan.DirtyRegionTracker;
@@ -27,10 +30,8 @@ import pwt.litematica.printer.common.wire.WireBlockPos;
 import pwt.litematica.printer.common.wire.WireBlockState;
 
 import java.util.ArrayList;
-import java.util.HashSet;
 import java.util.List;
 import java.util.Optional;
-import java.util.Set;
 
 /**
  * Client-side optimistic block prediction & rollback coordinator.
@@ -48,6 +49,8 @@ public final class OptimisticBlockPlacementTracker {
     private static final OptimisticBlockPlacementTracker INSTANCE = new OptimisticBlockPlacementTracker();
 
     private final OptimisticPlacementTrackerCore<BlockState> core = new OptimisticPlacementTrackerCore<>();
+    private @Nullable ClientLevel cachedViewLevel;
+    private @Nullable ConfirmedClientLevelView cachedView;
 
     private OptimisticBlockPlacementTracker() {
     }
@@ -57,7 +60,7 @@ public final class OptimisticBlockPlacementTracker {
     }
 
     public boolean hasPending() {
-        return core.pendingCellCount() > 0 || core.pendingRequestCount() > 0;
+        return core.hasPending();
     }
 
     /**
@@ -65,8 +68,8 @@ public final class OptimisticBlockPlacementTracker {
      * unconfirmed optimistic client prediction currently rendered in {@code level}.
      */
     public BlockState getConfirmedBlockState(ClientLevel level, BlockPos pos) {
-        if (hasPending()) {
-            BlockState confirmed = core.getConfirmedState(ClientWireConverter.toWireBlockPos(pos));
+        if (core.hasPendingCells()) {
+            BlockState confirmed = core.getConfirmedState(pos.getX(), pos.getY(), pos.getZ());
             if (confirmed != null) {
                 return confirmed;
             }
@@ -83,10 +86,17 @@ public final class OptimisticBlockPlacementTracker {
      * directly when no optimistic predictions are pending).
      */
     public LevelReader confirmedLevelView(ClientLevel level) {
-        if (!hasPending()) {
+        if (!core.hasPendingCells()) {
             return level;
         }
-        return new ConfirmedClientLevelView(level, this);
+        ConfirmedClientLevelView view = this.cachedView;
+        if (view != null && this.cachedViewLevel == level) {
+            return view;
+        }
+        view = new ConfirmedClientLevelView(level, this);
+        this.cachedViewLevel = level;
+        this.cachedView = view;
+        return view;
     }
 
     public void predictSingle(
@@ -146,7 +156,7 @@ public final class OptimisticBlockPlacementTracker {
 
         List<List<CellPrediction<BlockState>>> entryPredictions = new ArrayList<>(entries.size());
         ClientPlatformAdapter platform = ClientPlatformAdapter.get();
-        Set<Long> touchedChunks = new HashSet<>();
+        LongOpenHashSet touchedChunks = new LongOpenHashSet(4);
         boolean anyApplied = false;
 
         for (PlaceEntry entry : entries) {
@@ -299,8 +309,8 @@ public final class OptimisticBlockPlacementTracker {
     }
 
     public void onServerBlockUpdate(BlockPos pos, BlockState authoritativeState) {
-        if (pos != null && authoritativeState != null) {
-            core.onServerBlockUpdate(ClientWireConverter.toWireBlockPos(pos), authoritativeState);
+        if (pos != null && authoritativeState != null && core.hasPendingCells()) {
+            core.onServerBlockUpdate(pos.getX(), pos.getY(), pos.getZ(), authoritativeState);
         }
     }
 
@@ -309,19 +319,23 @@ public final class OptimisticBlockPlacementTracker {
     }
 
     public boolean hasPendingAt(BlockPos pos) {
-        return pos != null && core.hasPendingAt(ClientWireConverter.toWireBlockPos(pos));
+        return pos != null && core.hasPendingAt(pos.getX(), pos.getY(), pos.getZ());
     }
 
     public void onClientTick(Minecraft mc) {
         if (mc == null || mc.level == null) {
-            core.clearWithoutRollback();
+            clearWithoutRollback();
             return;
         }
-        applyRollbacks(mc, core.pruneExpired(System.currentTimeMillis(), ORPHAN_TIMEOUT_MS));
+        if (core.hasPending()) {
+            applyRollbacks(mc, core.pruneExpired(System.currentTimeMillis(), ORPHAN_TIMEOUT_MS));
+        }
     }
 
     public void clearWithoutRollback() {
         core.clearWithoutRollback();
+        cachedViewLevel = null;
+        cachedView = null;
     }
 
     private record AppliedRollback(BlockPos pos, BlockState previousState, BlockState restoreState) {
@@ -333,7 +347,7 @@ public final class OptimisticBlockPlacementTracker {
         }
         ClientLevel level = mc.level;
         ClientPlatformAdapter platform = ClientPlatformAdapter.get();
-        Set<Long> touchedChunks = new HashSet<>();
+        LongOpenHashSet touchedChunks = new LongOpenHashSet(4);
         List<AppliedRollback> toRestore = new ArrayList<>(rollbacks.size());
 
         for (RollbackOp<BlockState> op : rollbacks) {
@@ -364,13 +378,15 @@ public final class OptimisticBlockPlacementTracker {
         flushSchematicChunkUpdates(platform, touchedChunks);
     }
 
-    private static void recordSchematicTouch(ClientPlatformAdapter platform, BlockPos pos, Set<Long> touchedChunks) {
+    private static void recordSchematicTouch(ClientPlatformAdapter platform, BlockPos pos, LongOpenHashSet touchedChunks) {
         platform.notifySchematicVerifierBlockChange(pos);
         touchedChunks.add(packChunkKey(pos.getX() >> 4, pos.getZ() >> 4));
     }
 
-    private static void flushSchematicChunkUpdates(ClientPlatformAdapter platform, Set<Long> touchedChunks) {
-        for (long key : touchedChunks) {
+    private static void flushSchematicChunkUpdates(ClientPlatformAdapter platform, LongOpenHashSet touchedChunks) {
+        LongIterator it = touchedChunks.iterator();
+        while (it.hasNext()) {
+            long key = it.nextLong();
             platform.notifySchematicChunkRenderUpdate((int) key, (int) (key >>> 32));
         }
     }

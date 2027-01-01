@@ -35,14 +35,24 @@ import pwt.litematica.printer.common.wire.WireItemStack;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Optional;
 import java.util.TreeMap;
+import java.util.concurrent.ConcurrentHashMap;
 
 /**
  * Converts client Minecraft objects into version-agnostic wire models and
  * reconciles authoritative {@link WireItemStack} responses back onto client display stacks.
  */
 public final class ClientWireConverter {
+    private static final int MAX_CACHED_WIRE_STATES = 8192;
+
+    private static final ConcurrentHashMap<Item, String> ITEM_ID_CACHE = new ConcurrentHashMap<>(512);
+    private static final ConcurrentHashMap<Block, String> BLOCK_ID_CACHE = new ConcurrentHashMap<>(512);
+    private static final ConcurrentHashMap<String, Item> ITEM_BY_ID_CACHE = new ConcurrentHashMap<>(512);
+    private static final ConcurrentHashMap<String, Block> BLOCK_BY_ID_CACHE = new ConcurrentHashMap<>(512);
+    private static final ConcurrentHashMap<BlockState, WireBlockState> WIRE_STATE_CACHE = new ConcurrentHashMap<>(512);
+
     private ClientWireConverter() {
     }
 
@@ -66,41 +76,99 @@ public final class ClientWireConverter {
     }
 
     public static String getItemId(Item item) {
+        if (item == null) {
+            return "minecraft:air";
+        }
+        String cached = ITEM_ID_CACHE.get(item);
+        if (cached != null) {
+            return cached;
+        }
         Identifier key = BuiltInRegistries.ITEM.getKey(item);
-        return key != null ? key.toString() : "minecraft:air";
+        String id = key != null ? key.toString() : "minecraft:air";
+        if (key != null) {
+            ITEM_ID_CACHE.putIfAbsent(item, id);
+            ITEM_BY_ID_CACHE.putIfAbsent(id, item);
+        }
+        return id;
     }
 
     public static String getBlockId(Block block) {
+        if (block == null) {
+            return "minecraft:air";
+        }
+        String cached = BLOCK_ID_CACHE.get(block);
+        if (cached != null) {
+            return cached;
+        }
         Identifier key = BuiltInRegistries.BLOCK.getKey(block);
-        return key != null ? key.toString() : "minecraft:air";
+        String id = key != null ? key.toString() : "minecraft:air";
+        if (key != null) {
+            BLOCK_ID_CACHE.putIfAbsent(block, id);
+            BLOCK_BY_ID_CACHE.putIfAbsent(id, block);
+        }
+        return id;
+    }
+
+    public static @Nullable Item resolveItemOrNull(@Nullable String itemId) {
+        if (itemId == null || itemId.isEmpty()) {
+            return null;
+        }
+        Item cached = ITEM_BY_ID_CACHE.get(itemId);
+        if (cached != null) {
+            return cached;
+        }
+        Identifier id = Identifier.tryParse(itemId);
+        if (id == null || !BuiltInRegistries.ITEM.containsKey(id)) {
+            return null;
+        }
+        Item resolved = BuiltInRegistries.ITEM.getValue(id);
+        if (resolved != null) {
+            ITEM_BY_ID_CACHE.putIfAbsent(itemId, resolved);
+            ITEM_ID_CACHE.putIfAbsent(resolved, id.toString());
+        }
+        return resolved;
+    }
+
+    public static @Nullable Block resolveBlockOrNull(@Nullable String blockId) {
+        if (blockId == null || blockId.isEmpty()) {
+            return null;
+        }
+        Block cached = BLOCK_BY_ID_CACHE.get(blockId);
+        if (cached != null) {
+            return cached;
+        }
+        Identifier id = Identifier.tryParse(blockId);
+        if (id == null || !BuiltInRegistries.BLOCK.containsKey(id)) {
+            return null;
+        }
+        Block resolved = BuiltInRegistries.BLOCK.getValue(id);
+        if (resolved != null) {
+            BLOCK_BY_ID_CACHE.putIfAbsent(blockId, resolved);
+            BLOCK_ID_CACHE.putIfAbsent(resolved, id.toString());
+        }
+        return resolved;
     }
 
     public static Optional<Item> resolveItem(String itemId) {
-        Identifier id = Identifier.tryParse(itemId);
-        if (id == null || !BuiltInRegistries.ITEM.containsKey(id)) {
-            return Optional.empty();
-        }
-        return BuiltInRegistries.ITEM.getOptional(id);
+        return Optional.ofNullable(resolveItemOrNull(itemId));
     }
 
     public static Optional<Block> resolveBlock(String blockId) {
-        Identifier id = Identifier.tryParse(blockId);
-        if (id == null || !BuiltInRegistries.BLOCK.containsKey(id)) {
-            return Optional.empty();
-        }
-        return BuiltInRegistries.BLOCK.getOptional(id);
+        return Optional.ofNullable(resolveBlockOrNull(blockId));
     }
 
     public static Optional<BlockState> resolveBlockState(WireBlockState wire) {
         if (wire == null) {
             return Optional.empty();
         }
-        Optional<Block> blockOpt = resolveBlock(wire.blockId());
-        if (blockOpt.isEmpty()) {
+        Block block = resolveBlockOrNull(wire.blockId());
+        if (block == null) {
             return Optional.empty();
         }
-        Block block = blockOpt.get();
         BlockState state = block.defaultBlockState();
+        if (wire.nonDefaultProperties().isEmpty()) {
+            return Optional.of(state);
+        }
         StateDefinition<Block, BlockState> definition = block.getStateDefinition();
         for (Map.Entry<String, String> entry : wire.nonDefaultProperties().entrySet()) {
             Property<?> property = definition.getProperty(entry.getKey());
@@ -126,27 +194,43 @@ public final class ClientWireConverter {
     }
 
     public static WireBlockState toWireBlockState(BlockState state) {
+        WireBlockState cached = WIRE_STATE_CACHE.get(state);
+        if (cached != null) {
+            return cached;
+        }
         Block block = state.getBlock();
         String blockId = getBlockId(block);
         BlockState defaultState = block.defaultBlockState();
-        Map<String, String> diff = new TreeMap<>();
-        for (Property<?> prop : state.getProperties()) {
-            encodePropertyDiff(state, defaultState, prop, diff);
+        WireBlockState result;
+        if (state == defaultState) {
+            result = WireBlockState.of(blockId);
+        } else {
+            Map<String, String> diff = null;
+            for (Property<?> prop : state.getProperties()) {
+                diff = encodePropertyDiff(state, defaultState, prop, diff);
+            }
+            result = diff == null ? WireBlockState.of(blockId) : new WireBlockState(blockId, diff);
         }
-        return new WireBlockState(blockId, diff);
+        if (WIRE_STATE_CACHE.size() < MAX_CACHED_WIRE_STATES) {
+            WIRE_STATE_CACHE.putIfAbsent(state, result);
+        }
+        return result;
     }
 
-    private static <T extends Comparable<T>> void encodePropertyDiff(
+    private static <T extends Comparable<T>> @Nullable Map<String, String> encodePropertyDiff(
             BlockState state,
             BlockState defaultState,
             Property<T> property,
-            Map<String, String> out
+            @Nullable Map<String, String> out
     ) {
         T current = state.getValue(property);
         T def = defaultState.getValue(property);
         if (!current.equals(def)) {
-            out.put(property.getName(), property.getName(current));
+            Map<String, String> map = out != null ? out : new TreeMap<>();
+            map.put(property.getName(), property.getName(current));
+            return map;
         }
+        return out;
     }
 
     public static boolean isShulkerBoxItem(ItemStack stack) {
@@ -156,21 +240,25 @@ public final class ClientWireConverter {
     }
 
     public static boolean isShulkerBoxItemId(String itemId) {
-        Optional<Item> item = resolveItem(itemId);
-        return item.isPresent()
-                && item.get() instanceof BlockItem blockItem
-                && blockItem.getBlock() instanceof ShulkerBoxBlock;
+        Item item = resolveItemOrNull(itemId);
+        return item instanceof BlockItem blockItem && blockItem.getBlock() instanceof ShulkerBoxBlock;
     }
 
     public static boolean canFitInsideShulker(WireItemStack stack) {
         if (stack == null || stack.empty()) {
             return true;
         }
-        if (stack.containerItems() != null || isShulkerBoxItemId(stack.itemId())) {
+        if (stack.containerItems() != null) {
             return false;
         }
-        Optional<Item> item = resolveItem(stack.itemId());
-        return item.isEmpty() || item.get().canFitInsideContainerItems();
+        Item item = resolveItemOrNull(stack.itemId());
+        if (item == null) {
+            return true;
+        }
+        if (item instanceof BlockItem blockItem && blockItem.getBlock() instanceof ShulkerBoxBlock) {
+            return false;
+        }
+        return item.canFitInsideContainerItems();
     }
 
     public static WireItemStack toWireItemStack(ItemStack stack, boolean includeContainer) {
@@ -214,15 +302,60 @@ public final class ClientWireConverter {
         return new WireItemStack(false, itemId, stack.getCount(), damage, potionId, hasLootOrBeData, containerItems);
     }
 
+    public static boolean matchesDisplayStack(ItemStack existing, WireItemStack wire) {
+        if (wire.empty()) {
+            return existing.isEmpty();
+        }
+        if (existing.isEmpty() || existing.getCount() != wire.count()) {
+            return false;
+        }
+        Item expectedItem = resolveItemOrNull(wire.itemId());
+        if (expectedItem == null || !existing.is(expectedItem)) {
+            return false;
+        }
+        int existingDamage = existing.isDamageableItem() ? existing.getDamageValue() : 0;
+        if (existingDamage != wire.damage()) {
+            return false;
+        }
+        if (wire.potionId() != null) {
+            PotionContents potionContents = existing.get(DataComponents.POTION_CONTENTS);
+            String existingPotion = potionContents != null
+                    ? potionContents.potion().flatMap(Holder::unwrapKey).map(k -> k.identifier().toString()).orElse(null)
+                    : null;
+            if (!Objects.equals(existingPotion, wire.potionId())) {
+                return false;
+            }
+        }
+        if (wire.containerItems() != null && isShulkerBoxItem(existing)) {
+            ItemContainerContents existingContents = existing.get(DataComponents.CONTAINER);
+            List<WireItemStack> expectedInner = wire.containerItems();
+            if (existingContents == null || existingContents.equals(ItemContainerContents.EMPTY)) {
+                for (int i = 0; i < PrinterConstants.SHULKER_SLOT_COUNT; i++) {
+                    if (!expectedInner.get(i).empty()) {
+                        return false;
+                    }
+                }
+                return true;
+            }
+            NonNullList<ItemStack> inner = NonNullList.withSize(PrinterConstants.SHULKER_SLOT_COUNT, ItemStack.EMPTY);
+            existingContents.copyInto(inner);
+            for (int i = 0; i < PrinterConstants.SHULKER_SLOT_COUNT; i++) {
+                if (!matchesDisplayStack(inner.get(i), expectedInner.get(i))) {
+                    return false;
+                }
+            }
+        }
+        return true;
+    }
+
     public static ItemStack toClientDisplayStack(ItemStack existingDisplay, WireItemStack wire) {
         if (wire.empty()) {
             return ItemStack.EMPTY;
         }
-        Optional<Item> itemOpt = resolveItem(wire.itemId());
-        if (itemOpt.isEmpty()) {
+        Item item = resolveItemOrNull(wire.itemId());
+        if (item == null) {
             return ItemStack.EMPTY;
         }
-        Item item = itemOpt.get();
         ItemStack out;
         if (!existingDisplay.isEmpty() && existingDisplay.is(item)) {
             out = existingDisplay.copy();

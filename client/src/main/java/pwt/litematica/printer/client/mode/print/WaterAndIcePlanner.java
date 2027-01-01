@@ -53,14 +53,28 @@ public final class WaterAndIcePlanner {
             BlockState schemState
     ) {
         PrinterSettings settings = PrinterSettings.get();
-        ClientPrinterStateEngine engine = ClientPrinterStateEngine.get();
-        ClientPlatformAdapter platform = ClientPlatformAdapter.get();
-        WireBlockPos wirePos = ClientWireConverter.toWireBlockPos(pos);
-
-        if (engine.isPosPendingOrCooldown(wirePos) || !engine.canScheduleNewRequests()) {
+        if (!(settings.placeWaterWithBucket() || settings.placeLavaWithBucket() || settings.placeWaterWithIce())
+                || schemState.getFluidState().isEmpty()) {
             return false;
         }
+        ClientPrinterStateEngine engine = ClientPrinterStateEngine.get();
+        if (engine.isPosPendingOrCooldown(pos.getX(), pos.getY(), pos.getZ()) || !engine.canScheduleNewRequests()) {
+            return false;
+        }
+        return tryHandleAlreadyChecked(mc, level, player, pos, worldState, schemState, settings, engine, ClientPlatformAdapter.get());
+    }
 
+    static boolean tryHandleAlreadyChecked(
+            Minecraft mc,
+            ClientLevel level,
+            LocalPlayer player,
+            BlockPos pos,
+            BlockState worldState,
+            BlockState schemState,
+            PrinterSettings settings,
+            ClientPrinterStateEngine engine,
+            ClientPlatformAdapter platform
+    ) {
         FluidState schemFluid = schemState.getFluidState();
         FluidState worldFluid = worldState.getFluidState();
 
@@ -87,7 +101,7 @@ public final class WaterAndIcePlanner {
                     boolean scheduled = engine.scheduleInteract(
                             mc,
                             WireHand.MAIN_HAND,
-                            wirePos,
+                            ClientWireConverter.toWireBlockPos(pos),
                             WireDirection.UP,
                             "minecraft:water_bucket",
                             ClientWireConverter.toWireBlockState(worldState),
@@ -110,7 +124,7 @@ public final class WaterAndIcePlanner {
                 boolean scheduled = engine.scheduleInteract(
                         mc,
                         WireHand.MAIN_HAND,
-                        wirePos,
+                        ClientWireConverter.toWireBlockPos(pos),
                         WireDirection.UP,
                         "minecraft:lava_bucket",
                         ClientWireConverter.toWireBlockState(worldState),
@@ -174,7 +188,7 @@ public final class WaterAndIcePlanner {
                     return engine.scheduleInstantBreak(
                             mc,
                             toolHotbar,
-                            wirePos,
+                            ClientWireConverter.toWireBlockPos(pos),
                             WireDirection.UP,
                             ClientWireConverter.toWireBlockState(worldState),
                             !player.hasInfiniteMaterials()
@@ -187,7 +201,7 @@ public final class WaterAndIcePlanner {
                 WireBlockState iceState = WireBlockState.of("minecraft:ice");
                 return engine.schedulePlace(
                         mc,
-                        wirePos,
+                        ClientWireConverter.toWireBlockPos(pos),
                         "minecraft:ice",
                         "minecraft:ice",
                         iceState,
@@ -236,15 +250,11 @@ public final class WaterAndIcePlanner {
         if (player.hasInfiniteMaterials() || !engine.canScheduleNewRequests() || !MissingBlockTracker.get().isWithinReach(player, pos)) {
             return;
         }
-        InventorySnapshot snapshot = engine.optimisticSnapshot();
-        for (InventorySnapshot.SlotEntry entry : snapshot.allEntries()) {
-            WireItemStack stack = entry.stack();
-            if (!stack.empty() && itemId.equals(stack.itemId())) {
-                return;
-            }
+        if (engine.hasItemAvailable(itemId)) {
+            return;
         }
         MissingBlockTracker.get().recordMissingFromOptimistic(
-                itemId, MissingItemTrackerCore.RequirementKind.ANY, snapshot
+                itemId, MissingItemTrackerCore.RequirementKind.ANY, engine.optimisticSnapshot()
         );
     }
 }

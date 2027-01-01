@@ -32,9 +32,10 @@ public final class PrinterModeController {
     private static final PrinterModeController INSTANCE = new PrinterModeController();
 
     private final Map<PrinterMode, ModeHandler> handlers = new EnumMap<>(PrinterMode.class);
-    private boolean enabled;
+    private volatile boolean enabled;
     private boolean pausedByShulkerSlot;
-    private PrinterMode runningMode = PrinterMode.NONE;
+    private volatile PrinterMode runningMode = PrinterMode.NONE;
+    private volatile List<Integer> cachedBlockedShulkerSlots = List.of();
     private volatile Consumer<Boolean> enabledStateListener;
 
     private PrinterModeController() {
@@ -64,12 +65,16 @@ public final class PrinterModeController {
         }
     }
 
-    public synchronized boolean isEnabled() {
+    public boolean isEnabled() {
         return enabled;
     }
 
-    public synchronized PrinterMode runningMode() {
+    public PrinterMode runningMode() {
         return runningMode;
+    }
+
+    public List<Integer> cachedBlockedShulkerSlots() {
+        return enabled ? cachedBlockedShulkerSlots : List.of();
     }
 
     public synchronized boolean toggle(Minecraft mc) {
@@ -82,6 +87,7 @@ public final class PrinterModeController {
             enabled = false;
             pausedByShulkerSlot = false;
             runningMode = PrinterMode.NONE;
+            cachedBlockedShulkerSlots = List.of();
             DirtyRegionTracker.get().clear();
             ClientPrinterStateEngine.get().disable(mc);
             notifyEnabledState(false);
@@ -117,6 +123,7 @@ public final class PrinterModeController {
                 handler.onActivate(mc);
             }
         }
+        cachedBlockedShulkerSlots = activeBlockedShulkerSlots(mc);
         notifyEnabledState(true);
         return true;
     }
@@ -134,6 +141,7 @@ public final class PrinterModeController {
         if (runningMode != normalized) {
             deactivateActiveHandler(mc);
             pausedByShulkerSlot = false;
+            cachedBlockedShulkerSlots = List.of();
             DirtyRegionTracker.get().clear();
             ClientPrinterStateEngine.get().clearBlockedHotbarShulkerSlot();
             runningMode = normalized;
@@ -141,6 +149,7 @@ public final class PrinterModeController {
             if (handler != null) {
                 handler.onActivate(mc);
             }
+            cachedBlockedShulkerSlots = activeBlockedShulkerSlots(mc);
         }
     }
 
@@ -149,6 +158,7 @@ public final class PrinterModeController {
         enabled = false;
         pausedByShulkerSlot = false;
         runningMode = PrinterMode.NONE;
+        cachedBlockedShulkerSlots = List.of();
         DirtyRegionTracker.get().clear();
         OptimisticBlockPlacementTracker.get().clearWithoutRollback();
         notifyEnabledState(false);
@@ -162,6 +172,7 @@ public final class PrinterModeController {
 
     public synchronized void onRespawn(Minecraft mc) {
         pausedByShulkerSlot = false;
+        cachedBlockedShulkerSlots = List.of();
         DirtyRegionTracker.get().clear();
         OptimisticBlockPlacementTracker.get().clearWithoutRollback();
         SignTextSyncPlanner.get().clear();
@@ -185,6 +196,7 @@ public final class PrinterModeController {
         enabled = false;
         pausedByShulkerSlot = false;
         runningMode = PrinterMode.NONE;
+        cachedBlockedShulkerSlots = List.of();
         DirtyRegionTracker.get().clear();
         SignTextSyncPlanner.get().clear();
         EasyPlaceServerProtocolHandler.get().clear();
@@ -201,6 +213,7 @@ public final class PrinterModeController {
             enabled = false;
             pausedByShulkerSlot = false;
             runningMode = PrinterMode.NONE;
+            cachedBlockedShulkerSlots = List.of();
             DirtyRegionTracker.get().clear();
             ClientPrinterStateEngine.get().reset();
             notifyEnabledState(false);
@@ -215,6 +228,7 @@ public final class PrinterModeController {
         }
         ClientPrinterStateEngine engine = ClientPrinterStateEngine.get();
         List<Integer> blockedSlots = activeBlockedShulkerSlots(mc);
+        cachedBlockedShulkerSlots = blockedSlots;
         if (!blockedSlots.isEmpty()) {
             pausedByShulkerSlot = true;
             pauseActiveHandler(mc);
@@ -234,6 +248,7 @@ public final class PrinterModeController {
         }
         if (engine.blockedHotbarShulkerSlot() >= 0) {
             pausedByShulkerSlot = true;
+            cachedBlockedShulkerSlots = activeBlockedShulkerSlots(mc);
             pauseActiveHandler(mc);
             return;
         }

@@ -33,6 +33,25 @@ public record SlotRef(Kind kind, int outerSlot, int innerSlot) {
         }
     }
 
+    private static final SlotRef[] PLAYER_SLOT_CACHE = new SlotRef[PrinterConstants.OFFHAND_SLOT + 1];
+    private static final SlotRef[][] SHULKER_SLOT_CACHE = new SlotRef[PrinterConstants.OFFHAND_SLOT + 1][];
+
+    static {
+        for (int outer = 0; outer < PrinterConstants.PLAYER_MAIN_INV_SIZE; outer++) {
+            initCachedOuterSlot(outer);
+        }
+        initCachedOuterSlot(PrinterConstants.OFFHAND_SLOT);
+    }
+
+    private static void initCachedOuterSlot(int outer) {
+        PLAYER_SLOT_CACHE[outer] = new SlotRef(Kind.PLAYER_INV, outer, -1);
+        SlotRef[] inner = new SlotRef[PrinterConstants.SHULKER_SLOT_COUNT];
+        for (int i = 0; i < PrinterConstants.SHULKER_SLOT_COUNT; i++) {
+            inner[i] = new SlotRef(Kind.SHULKER_IN_PLAYER, outer, i);
+        }
+        SHULKER_SLOT_CACHE[outer] = inner;
+    }
+
     public SlotRef {
         Objects.requireNonNull(kind, "kind");
         if (!isValidOuterSlot(outerSlot)) {
@@ -46,10 +65,16 @@ public record SlotRef(Kind kind, int outerSlot, int innerSlot) {
     }
 
     public static SlotRef playerSlot(int outerSlot) {
+        if (isValidOuterSlot(outerSlot)) {
+            return PLAYER_SLOT_CACHE[outerSlot];
+        }
         return new SlotRef(Kind.PLAYER_INV, outerSlot, -1);
     }
 
     public static SlotRef shulkerSlot(int outerSlot, int innerSlot) {
+        if (isValidOuterSlot(outerSlot) && innerSlot >= 0 && innerSlot < PrinterConstants.SHULKER_SLOT_COUNT) {
+            return SHULKER_SLOT_CACHE[outerSlot][innerSlot];
+        }
         return new SlotRef(Kind.SHULKER_IN_PLAYER, outerSlot, innerSlot);
     }
 
@@ -69,7 +94,10 @@ public record SlotRef(Kind kind, int outerSlot, int innerSlot) {
     public static SlotRef decode(WireReader in) {
         Kind kind = Kind.fromWireByte(in.readByte());
         int outerSlot = in.readVarInt();
-        int innerSlot = kind == Kind.SHULKER_IN_PLAYER ? (in.readByte() & 0xFF) : -1;
-        return new SlotRef(kind, outerSlot, innerSlot);
+        if (kind == Kind.SHULKER_IN_PLAYER) {
+            int innerSlot = in.readByte() & 0xFF;
+            return shulkerSlot(outerSlot, innerSlot);
+        }
+        return playerSlot(outerSlot);
     }
 }

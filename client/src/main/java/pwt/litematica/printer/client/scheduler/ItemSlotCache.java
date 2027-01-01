@@ -1,5 +1,7 @@
 package pwt.litematica.printer.client.scheduler;
 
+import it.unimi.dsi.fastutil.ints.Int2ObjectOpenHashMap;
+import it.unimi.dsi.fastutil.ints.IntArrayList;
 import org.jetbrains.annotations.Nullable;
 import pwt.litematica.printer.client.queue.PendingAction;
 import pwt.litematica.printer.client.state.InventorySnapshot;
@@ -9,22 +11,20 @@ import pwt.litematica.printer.common.wire.SlotRef;
 import pwt.litematica.printer.common.wire.WireHand;
 import pwt.litematica.printer.common.wire.WireItemStack;
 
-import java.util.ArrayList;
 import java.util.HashMap;
-import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
 import java.util.function.Predicate;
 
 /**
- * O(1) {@code itemId -> List<slotId>} index over {@link InventorySnapshot} with
+ * O(1) {@code itemId -> IntArrayList(slotIds)} index over {@link InventorySnapshot} with
  * component-predicate filtering, incremental slot updates, and fallback scan when caching is disabled.
  */
 public final class ItemSlotCache {
     private boolean enabled = true;
-    private final Map<String, List<Integer>> itemIdToSlotIds = new HashMap<>();
-    private final Map<Integer, String> slotIdToItemId = new HashMap<>();
+    private final Map<String, IntArrayList> itemIdToSlotIds = new HashMap<>(64);
+    private final Int2ObjectOpenHashMap<String> slotIdToItemId = new Int2ObjectOpenHashMap<>(64);
 
     public boolean isEnabled() {
         return enabled;
@@ -47,21 +47,21 @@ public final class ItemSlotCache {
         if (!enabled) {
             return;
         }
-        for (InventorySnapshot.SlotEntry entry : optimisticSnapshot.allEntries()) {
-            String itemId = entry.stack().itemId();
-            slotIdToItemId.put(entry.slotId(), itemId);
+        optimisticSnapshot.forEachNonEmptyEntry((slotId, ref, stack) -> {
+            String itemId = stack.itemId();
+            slotIdToItemId.put(slotId, itemId);
             itemIdToSlotIds
-                    .computeIfAbsent(itemId, k -> new ArrayList<>(4))
-                    .add(entry.slotId());
-        }
+                    .computeIfAbsent(itemId, k -> new IntArrayList(4))
+                    .add(slotId);
+        });
     }
 
     public void updateSlot(InventorySnapshot optimisticSnapshot, SlotRef ref) {
         if (!enabled) {
             return;
         }
-        Integer slotId = optimisticSnapshot.getSlotId(ref);
-        if (slotId == null) {
+        int slotId = optimisticSnapshot.getSlotIdOrNeg(ref);
+        if (slotId < 0) {
             return;
         }
         WireItemStack current = optimisticSnapshot.getStack(ref);
@@ -71,9 +71,9 @@ public final class ItemSlotCache {
             return;
         }
         if (oldItemId != null) {
-            List<Integer> oldList = itemIdToSlotIds.get(oldItemId);
+            IntArrayList oldList = itemIdToSlotIds.get(oldItemId);
             if (oldList != null) {
-                oldList.remove(slotId);
+                oldList.rem(slotId);
                 if (oldList.isEmpty()) {
                     itemIdToSlotIds.remove(oldItemId);
                 }
@@ -83,7 +83,7 @@ public final class ItemSlotCache {
             slotIdToItemId.remove(slotId);
         } else {
             slotIdToItemId.put(slotId, newItemId);
-            itemIdToSlotIds.computeIfAbsent(newItemId, k -> new ArrayList<>(4)).add(slotId);
+            itemIdToSlotIds.computeIfAbsent(newItemId, k -> new IntArrayList(4)).add(slotId);
         }
     }
 
@@ -125,6 +125,63 @@ public final class ItemSlotCache {
         }
     }
 
+    public boolean hasMatchingItem(
+            String itemId,
+            InventorySnapshot optimisticSnapshot,
+            Predicate<WireItemStack> predicate
+    ) {
+        if (itemId == null || itemId.isEmpty()) {
+            return false;
+        }
+        if (enabled) {
+            IntArrayList candidates = itemIdToSlotIds.get(itemId);
+            if (candidates == null || candidates.isEmpty()) {
+                return false;
+            }
+            for (int i = 0, n = candidates.size(); i < n; i++) {
+                SlotRef ref = optimisticSnapshot.resolveSlotRef(candidates.getInt(i));
+                if (ref == null) {
+                    continue;
+                }
+                WireItemStack stack = optimisticSnapshot.getStack(ref);
+                if (!stack.empty() && itemId.equals(stack.itemId()) && predicate.test(stack)) {
+                    return true;
+                }
+            }
+            return false;
+        }
+        return optimisticSnapshot.hasMatchingItem(itemId, predicate);
+    }
+
+    public int countMatchingItem(
+            String itemId,
+            InventorySnapshot optimisticSnapshot,
+            Predicate<WireItemStack> predicate
+    ) {
+        if (itemId == null || itemId.isEmpty()) {
+            return 0;
+        }
+        if (enabled) {
+            IntArrayList candidates = itemIdToSlotIds.get(itemId);
+            if (candidates == null || candidates.isEmpty()) {
+                return 0;
+            }
+            int total = 0;
+            for (int i = 0, n = candidates.size(); i < n; i++) {
+                SlotRef ref = optimisticSnapshot.resolveSlotRef(candidates.getInt(i));
+                if (ref == null) {
+                    continue;
+                }
+                WireItemStack stack = optimisticSnapshot.getStack(ref);
+                if (!stack.empty() && itemId.equals(stack.itemId()) && predicate.test(stack)) {
+                    total += stack.count();
+                }
+            }
+            return total;
+        }
+        return optimisticSnapshot.countMatchingItem(itemId, predicate);
+    }
+
     public Optional<SlotRef> findBestSlot(
             String itemId,
             InventorySnapshot optimisticSnapshot,
@@ -150,13 +207,13 @@ public final class ItemSlotCache {
         }
 
         if (enabled) {
-            List<Integer> candidates = itemIdToSlotIds.get(itemId);
+            IntArrayList candidates = itemIdToSlotIds.get(itemId);
             if (candidates == null || candidates.isEmpty()) {
                 return Optional.empty();
             }
             SlotRef best = null;
-            for (int slotId : candidates) {
-                SlotRef ref = optimisticSnapshot.resolveSlotRef(slotId);
+            for (int i = 0, n = candidates.size(); i < n; i++) {
+                SlotRef ref = optimisticSnapshot.resolveSlotRef(candidates.getInt(i));
                 if (ref == null || (slotFilter != null && !slotFilter.test(ref))) {
                     continue;
                 }
@@ -198,17 +255,17 @@ public final class ItemSlotCache {
             return Optional.of(hotbarRef);
         }
 
-        SlotRef best = null;
-        for (InventorySnapshot.SlotEntry entry : snapshot.allEntries()) {
-            if ((slotFilter != null && !slotFilter.test(entry.ref()))
-                    || !matches(entry.stack(), itemId, predicate, minCount)) {
-                continue;
+        final SlotRef[] bestHolder = {null};
+        snapshot.forEachNonEmptyEntry((slotId, ref, stack) -> {
+            if ((slotFilter != null && !slotFilter.test(ref))
+                    || !matches(stack, itemId, predicate, minCount)) {
+                return;
             }
-            if (SlotExtractionOrder.isHigherPriority(entry.ref(), best)) {
-                best = entry.ref();
+            if (SlotExtractionOrder.isHigherPriority(ref, bestHolder[0])) {
+                bestHolder[0] = ref;
             }
-        }
-        return Optional.ofNullable(best);
+        });
+        return Optional.ofNullable(bestHolder[0]);
     }
 
     private static boolean matches(

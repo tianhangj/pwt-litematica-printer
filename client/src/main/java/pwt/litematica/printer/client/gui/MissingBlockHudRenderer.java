@@ -10,6 +10,7 @@ import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.Items;
 import net.minecraft.world.item.alchemy.PotionContents;
 import net.minecraft.world.item.alchemy.Potions;
+import org.jetbrains.annotations.Nullable;
 import pwt.litematica.printer.client.config.PrinterSettings;
 import pwt.litematica.printer.client.state.ClientWireConverter;
 import pwt.litematica.printer.client.state.MissingBlockTracker;
@@ -18,7 +19,7 @@ import pwt.litematica.printer.common.logic.MissingItemTrackerCore.RequirementKin
 
 import java.util.ArrayList;
 import java.util.List;
-import java.util.Optional;
+import java.util.Objects;
 
 /**
  * Renders the Missing Block Record HUD in the bottom-right corner, modeled after
@@ -35,6 +36,16 @@ public final class MissingBlockHudRenderer {
 
     private record RenderRow(ItemStack stack, String name) {
     }
+
+    // Per-frame layout cache invalidated when MissingBlockTracker's immutable snapshot, maxLines, or language changes.
+    private static @Nullable List<Entry> cachedEntriesRef;
+    private static int cachedMaxLines = -1;
+    private static @Nullable String cachedLanguage;
+    private static List<RenderRow> cachedRows = List.of();
+    private static String cachedTitle = "";
+    private static @Nullable String cachedOverflowText;
+    private static int cachedBoxW;
+    private static int cachedBoxH;
 
     private MissingBlockHudRenderer() {
     }
@@ -58,37 +69,17 @@ public final class MissingBlockHudRenderer {
         }
 
         int maxLines = settings.missingBlockHudMaxLines();
-        int visibleCount = Math.min(entries.size(), maxLines);
-        boolean hasOverflow = entries.size() > visibleCount;
-
         Font font = mc.font;
-        List<RenderRow> rows = new ArrayList<>(visibleCount);
-        int maxNameWidth = 0;
-        for (int i = 0; i < visibleCount; i++) {
-            Entry entry = entries.get(i);
-            ItemStack iconStack = buildDisplayStack(entry);
-            String name = !iconStack.isEmpty() ? iconStack.getHoverName().getString() : entry.itemId();
-            if (entry.kind() == RequirementKind.EMPTY_SHULKER) {
-                name = name + StringUtils.translate("pwt_printer.hud.missing_blocks.empty_shulker_suffix");
-            }
-            maxNameWidth = Math.max(maxNameWidth, font.width(name));
-            rows.add(new RenderRow(iconStack, name));
+        String language = mc.getLanguageManager() != null ? mc.getLanguageManager().getSelected() : "";
+        if (entries != cachedEntriesRef || maxLines != cachedMaxLines || !Objects.equals(language, cachedLanguage)) {
+            rebuildCache(font, entries, maxLines, language);
         }
 
-        String title = GuiBase.TXT_BOLD
-                + StringUtils.translate("pwt_printer.hud.missing_blocks.title")
-                + GuiBase.TXT_RST;
-        String overflowText = hasOverflow
-                ? StringUtils.translate("pwt_printer.hud.missing_blocks.more", entries.size() - visibleCount)
-                : null;
-
-        int contentWidth = Math.max(font.width(title) + 4, 18 + maxNameWidth + 4);
-        if (overflowText != null) {
-            contentWidth = Math.max(contentWidth, 18 + font.width(overflowText) + 4);
-        }
-        int contentHeight = HEADER_HEIGHT + visibleCount * LINE_HEIGHT + (hasOverflow ? OVERFLOW_HEIGHT : 0);
-        int boxW = contentWidth + CONTENT_MARGIN * 2;
-        int boxH = contentHeight + CONTENT_MARGIN * 2;
+        List<RenderRow> rows = cachedRows;
+        String title = cachedTitle;
+        String overflowText = cachedOverflowText;
+        int boxW = cachedBoxW;
+        int boxH = cachedBoxH;
 
         int screenW = (int) (ctx.guiWidth() / scale);
         int screenH = (int) (ctx.guiHeight() / scale);
@@ -112,7 +103,8 @@ public final class MissingBlockHudRenderer {
             }
 
             int iconY = contentY + HEADER_HEIGHT;
-            for (RenderRow row : rows) {
+            for (int i = 0, n = rows.size(); i < n; i++) {
+                RenderRow row = rows.get(i);
                 if (!row.stack().isEmpty()) {
                     ctx.renderItem(row.stack(), contentX, iconY);
                 }
@@ -124,8 +116,8 @@ public final class MissingBlockHudRenderer {
 
             int textX = contentX + 18;
             int textY = contentY + 16;
-            for (RenderRow row : rows) {
-                ctx.drawString(font, row.name(), textX, textY, TEXT_COLOR, shadow);
+            for (int i = 0, n = rows.size(); i < n; i++) {
+                ctx.drawString(font, rows.get(i).name(), textX, textY, TEXT_COLOR, shadow);
                 textY += LINE_HEIGHT;
             }
             if (overflowText != null) {
@@ -138,12 +130,52 @@ public final class MissingBlockHudRenderer {
         }
     }
 
+    private static void rebuildCache(Font font, List<Entry> entries, int maxLines, String language) {
+        int visibleCount = Math.min(entries.size(), maxLines);
+        boolean hasOverflow = entries.size() > visibleCount;
+        String emptyShulkerSuffix = StringUtils.translate("pwt_printer.hud.missing_blocks.empty_shulker_suffix");
+
+        List<RenderRow> rows = new ArrayList<>(visibleCount);
+        int maxNameWidth = 0;
+        for (int i = 0; i < visibleCount; i++) {
+            Entry entry = entries.get(i);
+            ItemStack iconStack = buildDisplayStack(entry);
+            String name = !iconStack.isEmpty() ? iconStack.getHoverName().getString() : entry.itemId();
+            if (entry.kind() == RequirementKind.EMPTY_SHULKER) {
+                name = name + emptyShulkerSuffix;
+            }
+            maxNameWidth = Math.max(maxNameWidth, font.width(name));
+            rows.add(new RenderRow(iconStack, name));
+        }
+
+        String title = GuiBase.TXT_BOLD
+                + StringUtils.translate("pwt_printer.hud.missing_blocks.title")
+                + GuiBase.TXT_RST;
+        String overflowText = hasOverflow
+                ? StringUtils.translate("pwt_printer.hud.missing_blocks.more", entries.size() - visibleCount)
+                : null;
+
+        int contentWidth = Math.max(font.width(title) + 4, 18 + maxNameWidth + 4);
+        if (overflowText != null) {
+            contentWidth = Math.max(contentWidth, 18 + font.width(overflowText) + 4);
+        }
+        int contentHeight = HEADER_HEIGHT + visibleCount * LINE_HEIGHT + (hasOverflow ? OVERFLOW_HEIGHT : 0);
+
+        cachedRows = rows;
+        cachedTitle = title;
+        cachedOverflowText = overflowText;
+        cachedBoxW = contentWidth + CONTENT_MARGIN * 2;
+        cachedBoxH = contentHeight + CONTENT_MARGIN * 2;
+        cachedEntriesRef = entries;
+        cachedMaxLines = maxLines;
+        cachedLanguage = language;
+    }
+
     private static ItemStack buildDisplayStack(Entry entry) {
-        Optional<Item> itemOpt = ClientWireConverter.resolveItem(entry.itemId());
-        if (itemOpt.isEmpty()) {
+        Item item = ClientWireConverter.resolveItemOrNull(entry.itemId());
+        if (item == null) {
             return ItemStack.EMPTY;
         }
-        Item item = itemOpt.get();
         if (entry.kind() == RequirementKind.WATER_POTION && item == Items.POTION) {
             return PotionContents.createItemStack(Items.POTION, Potions.WATER);
         }

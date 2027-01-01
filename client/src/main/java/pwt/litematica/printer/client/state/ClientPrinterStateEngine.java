@@ -1,7 +1,10 @@
 package pwt.litematica.printer.client.state;
 
+import it.unimi.dsi.fastutil.longs.Long2LongMap;
+import it.unimi.dsi.fastutil.longs.Long2LongOpenHashMap;
 import net.fabricmc.fabric.api.client.networking.v1.ClientPlayNetworking;
 import net.minecraft.client.Minecraft;
+import net.minecraft.core.BlockPos;
 import net.minecraft.core.NonNullList;
 import net.minecraft.core.component.DataComponents;
 import net.minecraft.network.protocol.game.ClientboundContainerSetContentPacket;
@@ -120,9 +123,18 @@ public final class ClientPrinterStateEngine {
     private final InventorySnapshot confirmedSnapshot = new InventorySnapshot();
     private InventorySnapshot optimisticSnapshot = new InventorySnapshot();
     private final ItemSlotCache itemSlotCache = new ItemSlotCache();
-    private final Map<WireBlockPos, Long> posCooldownStartTick = new ConcurrentHashMap<>();
+    private final Long2LongOpenHashMap packedPosCooldownStartTick = new Long2LongOpenHashMap(64);
+    private @Nullable Map<WireBlockPos, Long> overflowPosCooldownStartTick;
     private final Map<String, Long> mergePairCooldownUntilMs = new ConcurrentHashMap<>();
     private long clientTickCounter;
+    private long optimisticGeneration;
+    private long lastIdleMergeEmptyGen = -1L;
+    private byte lastIdleMergeEmptyHotbar = -1;
+    private long nextMergeCooldownExpiryMs = Long.MAX_VALUE;
+    private final ItemStack[] lastIdleMergeStacks = new ItemStack[PrinterConstants.PLAYER_MAIN_INV_SIZE];
+    private final int[] lastIdleMergeCounts = new int[PrinterConstants.PLAYER_MAIN_INV_SIZE];
+    private final int[] lastIdleMergeDamages = new int[PrinterConstants.PLAYER_MAIN_INV_SIZE];
+    private final @Nullable Object[] lastIdleMergeContainers = new Object[PrinterConstants.PLAYER_MAIN_INV_SIZE];
 
     private volatile SchedulerState state = SchedulerState.IDLE;
     private volatile byte printerHotbarSlot = 0;
@@ -146,6 +158,26 @@ public final class ClientPrinterStateEngine {
     private volatile int creativePickedShulkerSlot = -1;
 
     private ClientPrinterStateEngine() {
+        packedPosCooldownStartTick.defaultReturnValue(Long.MIN_VALUE);
+    }
+
+    private static boolean canPackPos(int x, int y, int z) {
+        return x >= -33_554_432 && x <= 33_554_431
+                && z >= -33_554_432 && z <= 33_554_431
+                && y >= -2048 && y <= 2047;
+    }
+
+    private void clearPosCooldowns() {
+        packedPosCooldownStartTick.clear();
+        if (overflowPosCooldownStartTick != null) {
+            overflowPosCooldownStartTick.clear();
+        }
+    }
+
+    private void clearMergeCooldowns() {
+        mergePairCooldownUntilMs.clear();
+        nextMergeCooldownExpiryMs = Long.MAX_VALUE;
+        lastIdleMergeEmptyGen = -1L;
     }
 
     public static ClientPrinterStateEngine get() {
@@ -329,21 +361,76 @@ public final class ClientPrinterStateEngine {
         return optimisticSnapshot;
     }
 
+    public synchronized boolean hasItemAvailable(String itemId) {
+        return itemSlotCache.hasMatchingItem(itemId, optimisticSnapshot, ItemPredicates.ANY_NON_EMPTY);
+    }
+
+    public synchronized boolean hasMatchingItemAvailable(String itemId, Predicate<WireItemStack> filter) {
+        return itemSlotCache.hasMatchingItem(itemId, optimisticSnapshot, filter);
+    }
+
+    public synchronized int countItemAvailable(String itemId) {
+        return itemSlotCache.countMatchingItem(itemId, optimisticSnapshot, ItemPredicates.ANY_NON_EMPTY);
+    }
+
+    public synchronized int remainingInFlightCapacity() {
+        return ring.remainingCapacity();
+    }
+
+    public synchronized int targetInFlightCapacity() {
+        return ring.targetCapacity();
+    }
+
+    public synchronized @Nullable String hotbarItemId() {
+        WireItemStack stack = optimisticSnapshot.getPlayerStack(printerHotbarSlot);
+        return (stack == null || stack.empty()) ? null : stack.itemId();
+    }
+
     public synchronized boolean isPosOnCooldown(WireBlockPos pos) {
-        Long startTick = posCooldownStartTick.get(pos);
+        return pos != null && isPosOnCooldown(pos.x(), pos.y(), pos.z());
+    }
+
+    public synchronized boolean isPosOnCooldown(int x, int y, int z) {
+        int cooldownTicks = PrinterSettings.get().placeCooldownTicks();
+        if (cooldownTicks <= 0) {
+            return false;
+        }
+        if (canPackPos(x, y, z)) {
+            if (packedPosCooldownStartTick.isEmpty()) {
+                return false;
+            }
+            long key = BlockPos.asLong(x, y, z);
+            long startTick = packedPosCooldownStartTick.get(key);
+            if (startTick == Long.MIN_VALUE) {
+                return false;
+            }
+            if ((clientTickCounter - startTick) >= cooldownTicks) {
+                packedPosCooldownStartTick.remove(key);
+                return false;
+            }
+            return true;
+        }
+        if (overflowPosCooldownStartTick == null || overflowPosCooldownStartTick.isEmpty()) {
+            return false;
+        }
+        WireBlockPos pos = new WireBlockPos(x, y, z);
+        Long startTick = overflowPosCooldownStartTick.get(pos);
         if (startTick == null) {
             return false;
         }
-        int cooldownTicks = PrinterSettings.get().placeCooldownTicks();
-        if (cooldownTicks <= 0 || (clientTickCounter - startTick) >= cooldownTicks) {
-            posCooldownStartTick.remove(pos);
+        if ((clientTickCounter - startTick) >= cooldownTicks) {
+            overflowPosCooldownStartTick.remove(pos);
             return false;
         }
         return true;
     }
 
     public synchronized boolean isPosPendingOrCooldown(WireBlockPos pos) {
-        return isPosOnCooldown(pos) || ring.containsPos(pos);
+        return pos != null && isPosPendingOrCooldown(pos.x(), pos.y(), pos.z());
+    }
+
+    public synchronized boolean isPosPendingOrCooldown(int x, int y, int z) {
+        return isPosOnCooldown(x, y, z) || ring.containsPos(x, y, z);
     }
 
     public synchronized boolean enable(Minecraft mc) {
@@ -354,8 +441,8 @@ public final class ClientPrinterStateEngine {
         blockedHotbarShulkerSlot = -1;
         creativePickedShulkerSlot = -1;
         itemSlotCache.clear();
-        posCooldownStartTick.clear();
-        mergePairCooldownUntilMs.clear();
+        clearPosCooldowns();
+        clearMergeCooldowns();
         actionsDispatchedThisTick = 0;
         dynamicTickBudgetCap = Integer.MAX_VALUE;
         hitRateLimitThisTick = false;
@@ -399,9 +486,10 @@ public final class ClientPrinterStateEngine {
         OptimisticBlockPlacementTracker.get().clearWithoutRollback();
         confirmedSnapshot.clear();
         optimisticSnapshot = new InventorySnapshot();
+        optimisticGeneration++;
         itemSlotCache.clear();
-        posCooldownStartTick.clear();
-        mergePairCooldownUntilMs.clear();
+        clearPosCooldowns();
+        clearMergeCooldowns();
         deferredExternalAction = null;
         resyncAfterExternalEnd = false;
         fullRebuildAfterResync = false;
@@ -422,8 +510,8 @@ public final class ClientPrinterStateEngine {
         ring.clear();
         OptimisticBlockPlacementTracker.get().clearWithoutRollback();
         itemSlotCache.clear();
-        posCooldownStartTick.clear();
-        mergePairCooldownUntilMs.clear();
+        clearPosCooldowns();
+        clearMergeCooldowns();
         deferredExternalAction = null;
         resyncAfterExternalEnd = false;
         fullRebuildAfterResync = false;
@@ -464,6 +552,20 @@ public final class ClientPrinterStateEngine {
             int expectedDelta,
             Predicate<WireItemStack> itemFilter
     ) {
+        return schedulePlace(mc, pos, itemId, blockId, targetState, flags, expectedDelta, itemFilter, true);
+    }
+
+    public synchronized boolean schedulePlace(
+            Minecraft mc,
+            WireBlockPos pos,
+            String itemId,
+            String blockId,
+            WireBlockState targetState,
+            byte flags,
+            int expectedDelta,
+            Predicate<WireItemStack> itemFilter,
+            boolean allowOptimisticPrediction
+    ) {
         if (mc.player == null || !canScheduleNewRequests() || isPosOnCooldown(pos)) {
             return false;
         }
@@ -480,7 +582,9 @@ public final class ClientPrinterStateEngine {
         if (creative) {
             if ((slotFilter == null || slotFilter.test(SlotRef.playerSlot(hotbar)))
                     && matchesSlotStack(optimisticSnapshot.getPlayerStack(hotbar), itemId, itemFilter, 1)) {
-                return enqueueDirectPlace(mc, hotbar, pos, itemId, blockId, targetState, flags, expectedDelta, false, true, now);
+                return enqueueDirectPlace(
+                        mc, hotbar, pos, itemId, blockId, targetState, flags, expectedDelta, false, true, now, allowOptimisticPrediction
+                );
             }
             if (canCreativePickForFilter(itemId, itemFilter)) {
                 ReturnPrepResult prep = prepareHotbarForCreativePick(mc, hotbar, now);
@@ -490,7 +594,9 @@ public final class ClientPrinterStateEngine {
                 String potionId = resolveCreativePotionId(itemFilter);
                 if (ring.canEnqueue(2) && canAffordActionCost(2)) {
                     enqueueCreativePick(mc, hotbar, itemId, potionId, now);
-                    return enqueueDirectPlace(mc, hotbar, pos, itemId, blockId, targetState, flags, expectedDelta, false, true, now);
+                    return enqueueDirectPlace(
+                            mc, hotbar, pos, itemId, blockId, targetState, flags, expectedDelta, false, true, now, allowOptimisticPrediction
+                    );
                 }
                 if (ring.targetCapacity() < 2 && ring.canEnqueue(1) && canAffordActionCost(1)) {
                     enqueueCreativePick(mc, hotbar, itemId, potionId, now);
@@ -514,7 +620,9 @@ public final class ClientPrinterStateEngine {
         SlotRef source = slotOpt.get();
 
         if (source.kind() == SlotRef.Kind.PLAYER_INV && source.outerSlot() == hotbar) {
-            return enqueueDirectPlace(mc, hotbar, pos, itemId, blockId, targetState, flags, expectedDelta, false, creative, now);
+            return enqueueDirectPlace(
+                    mc, hotbar, pos, itemId, blockId, targetState, flags, expectedDelta, false, creative, now, allowOptimisticPrediction
+            );
         }
 
         if (checkAndBlockHotbarShulkerBeforePrep(hotbar)) {
@@ -539,7 +647,9 @@ public final class ClientPrinterStateEngine {
         ClientPlayNetworking.send(new PrinterPayloads.SwapAndPlaceC2SPayload(
                 new SwapAndPlaceC2S(reqId, source, hotbar, pos, itemId, targetState, flags)
         ));
-        OptimisticBlockPlacementTracker.get().predictSingle(mc, reqId, itemId, pos, targetState, now);
+        if (allowOptimisticPrediction) {
+            OptimisticBlockPlacementTracker.get().predictSingle(mc, reqId, itemId, pos, targetState, now);
+        }
         return true;
     }
 
@@ -800,33 +910,346 @@ public final class ClientPrinterStateEngine {
                     }
                 }
             }
-        } else if (creative
-                && scheduleMode != ScheduleMode.RETURN_FIRST
-                && matchesSlotStack(optimisticSnapshot.getPlayerStack(hotbar), tempItemId, ItemPredicates.ANY_NON_EMPTY, 1)
-                && ring.canEnqueue(1)
-                && canAffordActionCost(4)) {
-            AtomicSequenceStep step1 = buildAtomicDirectPlaceStep(
-                    hotbar, supportPos, tempItemId, tempBlockId, tempWireState, 1, now
+        } else if (creative && scheduleMode != ScheduleMode.RETURN_FIRST) {
+            boolean holdingTemp = matchesSlotStack(
+                    optimisticSnapshot.getPlayerStack(hotbar), tempItemId, ItemPredicates.ANY_NON_EMPTY, 1
             );
-            AtomicSequenceStep step2 = buildAtomicCreativePickStep(hotbar, candleItemId, now);
-            AtomicSequenceStep step3 = buildAtomicDirectPlaceStep(
-                    hotbar, candlePos, candleItemId, candleBlockId, candleWireState, candleDelta, now
-            );
-            AtomicSequenceStep step4 = buildAtomicInstantBreakStep(hotbar, supportPos, tempWireState, now);
-            if (scheduleAtomicSequence(mc, true, List.of(step1, step2, step3, step4))) {
-                return FloatingCandleDispatchResult.COMPLETED_ATOMIC;
+            if (holdingTemp && ring.canEnqueue(1) && canAffordActionCost(4)) {
+                AtomicSequenceStep step1 = buildAtomicDirectPlaceStep(
+                        hotbar, supportPos, tempItemId, tempBlockId, tempWireState, 1, now
+                );
+                AtomicSequenceStep step2 = buildAtomicCreativePickStep(hotbar, candleItemId, now);
+                AtomicSequenceStep step3 = buildAtomicDirectPlaceStep(
+                        hotbar, candlePos, candleItemId, candleBlockId, candleWireState, candleDelta, now
+                );
+                AtomicSequenceStep step4 = buildAtomicInstantBreakStep(hotbar, supportPos, tempWireState, now);
+                if (scheduleAtomicSequence(mc, true, List.of(step1, step2, step3, step4))) {
+                    return FloatingCandleDispatchResult.COMPLETED_ATOMIC;
+                }
+            } else if (!holdingTemp && ring.canEnqueue(2) && canAffordActionCost(5)) {
+                ReturnPrepResult prep = prepareHotbarForCreativePick(mc, hotbar, now);
+                if (prep == ReturnPrepResult.RETURN_ENQUEUED_WAIT_NEXT_TICK) {
+                    return FloatingCandleDispatchResult.STEP_DISPATCHED;
+                }
+                if (prep == ReturnPrepResult.NO_ACTION) {
+                    enqueueCreativePick(mc, hotbar, tempItemId, null, now);
+                    AtomicSequenceStep step1 = buildAtomicDirectPlaceStep(
+                            hotbar, supportPos, tempItemId, tempBlockId, tempWireState, 1, now
+                    );
+                    AtomicSequenceStep step2 = buildAtomicCreativePickStep(hotbar, candleItemId, now);
+                    AtomicSequenceStep step3 = buildAtomicDirectPlaceStep(
+                            hotbar, candlePos, candleItemId, candleBlockId, candleWireState, candleDelta, now
+                    );
+                    AtomicSequenceStep step4 = buildAtomicInstantBreakStep(hotbar, supportPos, tempWireState, now);
+                    if (scheduleAtomicSequence(mc, true, List.of(step1, step2, step3, step4))) {
+                        return FloatingCandleDispatchResult.COMPLETED_ATOMIC;
+                    }
+                    return FloatingCandleDispatchResult.STEP_DISPATCHED;
+                }
             }
         }
 
         int beforeActions = actionsDispatchedThisTick;
         boolean placedSupport = schedulePlace(
                 mc, supportPos, tempItemId, tempBlockId, tempWireState,
-                (byte) 0, 1, ItemPredicates.ANY_NON_EMPTY
+                (byte) 0, 1, ItemPredicates.ANY_NON_EMPTY, false
         );
         if (placedSupport || actionsDispatchedThisTick > beforeActions) {
             return FloatingCandleDispatchResult.STEP_DISPATCHED;
         }
         return FloatingCandleDispatchResult.NOT_DISPATCHED;
+    }
+
+    /**
+     * Dispatches a batch of {@code K >= 2} non-conflicting same-item floating candles in a single tick
+     * using {@code VerifiedMultiPlace/SwapAndMultiPlace} + {@code VerifiedMultiInstantBreak} (reducing
+     * 2*K slot swaps and K packets down to at most 2 swaps and 3..5 pipelined packets).
+     */
+    public synchronized FloatingCandleDispatchResult scheduleFloatingCandleBatchFull(
+            Minecraft mc,
+            List<PlaceEntry> supportEntries,
+            List<WireBlockPos> supportPositions,
+            String tempItemId,
+            String tempBlockId,
+            WireBlockState tempWireState,
+            List<PlaceEntry> candleEntries,
+            List<WireBlockPos> candlePositions,
+            String candleItemId,
+            String candleBlockId,
+            int totalCandleDelta
+    ) {
+        int count = supportEntries.size();
+        if (mc.player == null
+                || count < 2
+                || count != supportPositions.size()
+                || count != candleEntries.size()
+                || count != candlePositions.size()
+                || count > PrinterConstants.MAX_BATCH_SIZE
+                || !canScheduleNewRequests()) {
+            return FloatingCandleDispatchResult.NOT_DISPATCHED;
+        }
+        var compat = PrinterServerGuard.get().compatFilter();
+        if (!compat.isBlockSupportedById(tempBlockId)
+                || !compat.isItemSupportedById(tempItemId)
+                || !compat.isBlockSupportedById(candleBlockId)
+                || !compat.isItemSupportedById(candleItemId)) {
+            return FloatingCandleDispatchResult.NOT_DISPATCHED;
+        }
+
+        byte hotbar = printerHotbarSlot;
+        boolean creative = mc.player.hasInfiniteMaterials();
+        long now = System.currentTimeMillis();
+
+        if (!creative && scheduleMode != ScheduleMode.RETURN_FIRST) {
+            if (checkAndBlockHotbarShulkerBeforePrep(hotbar)) {
+                return FloatingCandleDispatchResult.NOT_DISPATCHED;
+            }
+            int totalCost = count * 3;
+            if (!ring.canEnqueue(3) || !canAffordActionCost(totalCost)) {
+                return FloatingCandleDispatchResult.NOT_DISPATCHED;
+            }
+            InventorySnapshot sim = optimisticSnapshot.deepCopy();
+            Optional<SlotRef> tempSourceOpt = ItemSlotCache.scanBestSlot(
+                    tempItemId, sim, ItemPredicates.ANY_NON_EMPTY, hotbar, count
+            );
+            if (tempSourceOpt.isEmpty()) {
+                return FloatingCandleDispatchResult.NOT_DISPATCHED;
+            }
+            SlotRef tempSource = tempSourceOpt.get();
+            boolean tempInHotbar = tempSource.kind() == SlotRef.Kind.PLAYER_INV && tempSource.outerSlot() == hotbar;
+            if (!tempInHotbar && sim.wouldSwapNestShulker(tempSource, SlotRef.playerSlot(hotbar))) {
+                blockedHotbarShulkerSlot = hotbar;
+                return FloatingCandleDispatchResult.NOT_DISPATCHED;
+            }
+            if (!tempInHotbar) {
+                sim.applySwap(tempSource, SlotRef.playerSlot(hotbar));
+            }
+            sim.applyDecrement(hotbar, count, false);
+
+            int minCandleCount = Math.max(1, totalCandleDelta);
+            Optional<SlotRef> candleSourceOpt = ItemSlotCache.scanBestSlot(
+                    candleItemId, sim, ItemPredicates.ANY_NON_EMPTY, hotbar, minCandleCount
+            );
+            if (candleSourceOpt.isEmpty()) {
+                return FloatingCandleDispatchResult.NOT_DISPATCHED;
+            }
+            SlotRef candleSource = candleSourceOpt.get();
+            boolean candleInHotbar = candleSource.kind() == SlotRef.Kind.PLAYER_INV && candleSource.outerSlot() == hotbar;
+            if (!candleInHotbar && sim.wouldSwapNestShulker(candleSource, SlotRef.playerSlot(hotbar))) {
+                blockedHotbarShulkerSlot = hotbar;
+                return FloatingCandleDispatchResult.NOT_DISPATCHED;
+            }
+
+            boolean placedSupports = tempInHotbar
+                    ? enqueueDirectMultiPlace(mc, hotbar, tempItemId, supportEntries, supportPositions, count, false, now, false)
+                    : enqueueSwapAndMultiPlace(mc, tempSource, hotbar, tempItemId, supportEntries, supportPositions, count, false, now, false);
+            if (!placedSupports) {
+                return FloatingCandleDispatchResult.NOT_DISPATCHED;
+            }
+            boolean placedCandles = candleInHotbar
+                    ? enqueueDirectMultiPlace(mc, hotbar, candleItemId, candleEntries, candlePositions, totalCandleDelta, false, now, true)
+                    : enqueueSwapAndMultiPlace(mc, candleSource, hotbar, candleItemId, candleEntries, candlePositions, totalCandleDelta, false, now, true);
+            if (!placedCandles) {
+                return FloatingCandleDispatchResult.STEP_DISPATCHED;
+            }
+            scheduleMultiInstantBreak(mc, hotbar, supportPositions, WireDirection.UP, tempWireState, false, (byte) 0);
+            return FloatingCandleDispatchResult.COMPLETED_ATOMIC;
+        }
+
+        if (creative && scheduleMode != ScheduleMode.RETURN_FIRST) {
+            boolean holdingTemp = matchesSlotStack(
+                    optimisticSnapshot.getPlayerStack(hotbar), tempItemId, ItemPredicates.ANY_NON_EMPTY, 1
+            );
+            int neededSlots = holdingTemp ? 4 : 5;
+            int totalCost = (holdingTemp ? 1 : 2) + count * 3;
+            if (!ring.canEnqueue(neededSlots) || !canAffordActionCost(totalCost)) {
+                return FloatingCandleDispatchResult.NOT_DISPATCHED;
+            }
+            if (!holdingTemp) {
+                ReturnPrepResult prep = prepareHotbarForCreativePick(mc, hotbar, now);
+                if (prep == ReturnPrepResult.RETURN_ENQUEUED_WAIT_NEXT_TICK) {
+                    return FloatingCandleDispatchResult.STEP_DISPATCHED;
+                }
+                if (prep == ReturnPrepResult.BLOCKED) {
+                    return FloatingCandleDispatchResult.NOT_DISPATCHED;
+                }
+                enqueueCreativePick(mc, hotbar, tempItemId, null, now);
+            }
+            boolean placedSupports = enqueueDirectMultiPlace(
+                    mc, hotbar, tempItemId, supportEntries, supportPositions, count, true, now, false
+            );
+            if (!placedSupports) {
+                return FloatingCandleDispatchResult.STEP_DISPATCHED;
+            }
+            enqueueCreativePick(mc, hotbar, candleItemId, null, now);
+            boolean placedCandles = enqueueDirectMultiPlace(
+                    mc, hotbar, candleItemId, candleEntries, candlePositions, totalCandleDelta, true, now, true
+            );
+            if (!placedCandles) {
+                return FloatingCandleDispatchResult.STEP_DISPATCHED;
+            }
+            scheduleMultiInstantBreak(mc, hotbar, supportPositions, WireDirection.UP, tempWireState, false, (byte) 0);
+            return FloatingCandleDispatchResult.COMPLETED_ATOMIC;
+        }
+
+        return FloatingCandleDispatchResult.NOT_DISPATCHED;
+    }
+
+    /**
+     * Stages a batch of temporary support blocks in a single {@code VerifiedMultiPlace/SwapAndMultiPlace}
+     * (or single {@code VerifiedPlace} for size 1) without optimistic client prediction. Used by
+     * {@code RETURN_FIRST} and low-capacity fallbacks so all staged supports land in 1 RTT.
+     */
+    public synchronized FloatingCandleDispatchResult scheduleFloatingCandleBatchStageSupports(
+            Minecraft mc,
+            List<PlaceEntry> supportEntries,
+            String tempItemId,
+            String tempBlockId,
+            WireBlockState tempWireState
+    ) {
+        if (mc.player == null || supportEntries == null || supportEntries.isEmpty() || !canScheduleNewRequests()) {
+            return FloatingCandleDispatchResult.NOT_DISPATCHED;
+        }
+        int beforeActions = actionsDispatchedThisTick;
+        boolean dispatched;
+        if (supportEntries.size() == 1) {
+            dispatched = schedulePlace(
+                    mc,
+                    supportEntries.get(0).pos(),
+                    tempItemId,
+                    tempBlockId,
+                    tempWireState,
+                    (byte) 0,
+                    1,
+                    ItemPredicates.ANY_NON_EMPTY,
+                    false
+            );
+        } else {
+            dispatched = scheduleMultiPlace(
+                    mc,
+                    tempItemId,
+                    supportEntries,
+                    supportEntries.size(),
+                    ItemPredicates.ANY_NON_EMPTY,
+                    false
+            );
+        }
+        if (dispatched || actionsDispatchedThisTick > beforeActions) {
+            return FloatingCandleDispatchResult.STEP_DISPATCHED;
+        }
+        return FloatingCandleDispatchResult.NOT_DISPATCHED;
+    }
+
+    /**
+     * Finishes a batch of {@code K >= 2} staged floating candles whose temporary supports are already
+     * confirmed in the world, placing all same-item candles in one {@code MultiPlace/SwapAndMultiPlace}
+     * and immediately breaking all {@code K} supports in one {@code VerifiedMultiInstantBreak} in the
+     * same tick (honoring {@code RETURN_FIRST} and shulker guards).
+     */
+    public synchronized FloatingCandleDispatchResult scheduleFloatingCandleBatchFinish(
+            Minecraft mc,
+            List<WireBlockPos> supportPositions,
+            WireBlockState tempWireState,
+            List<PlaceEntry> candleEntries,
+            List<WireBlockPos> candlePositions,
+            String candleItemId,
+            String candleBlockId,
+            int totalCandleDelta
+    ) {
+        int count = candleEntries.size();
+        if (mc.player == null
+                || count < 2
+                || count != supportPositions.size()
+                || count != candlePositions.size()
+                || count > PrinterConstants.MAX_BATCH_SIZE
+                || !canScheduleNewRequests()) {
+            return FloatingCandleDispatchResult.NOT_DISPATCHED;
+        }
+        var compat = PrinterServerGuard.get().compatFilter();
+        if (!compat.isBlockSupportedById(candleBlockId) || !compat.isItemSupportedById(candleItemId)) {
+            return FloatingCandleDispatchResult.NOT_DISPATCHED;
+        }
+
+        byte hotbar = printerHotbarSlot;
+        boolean creative = mc.player.hasInfiniteMaterials();
+        long now = System.currentTimeMillis();
+
+        if (creative) {
+            boolean holdingCandle = matchesSlotStack(
+                    optimisticSnapshot.getPlayerStack(hotbar), candleItemId, ItemPredicates.ANY_NON_EMPTY, 1
+            );
+            int neededSlots = holdingCandle ? 2 : 3;
+            int totalCost = (holdingCandle ? 0 : 1) + count * 2;
+            if (!ring.canEnqueue(neededSlots) || !canAffordActionCost(totalCost)) {
+                return FloatingCandleDispatchResult.NOT_DISPATCHED;
+            }
+            if (!holdingCandle) {
+                ReturnPrepResult prep = prepareHotbarForCreativePick(mc, hotbar, now);
+                if (prep == ReturnPrepResult.RETURN_ENQUEUED_WAIT_NEXT_TICK) {
+                    return FloatingCandleDispatchResult.STEP_DISPATCHED;
+                }
+                if (prep == ReturnPrepResult.BLOCKED) {
+                    return FloatingCandleDispatchResult.NOT_DISPATCHED;
+                }
+                enqueueCreativePick(mc, hotbar, candleItemId, null, now);
+            }
+            boolean placed = enqueueDirectMultiPlace(
+                    mc, hotbar, candleItemId, candleEntries, candlePositions, totalCandleDelta, true, now, true
+            );
+            if (!placed) {
+                return FloatingCandleDispatchResult.STEP_DISPATCHED;
+            }
+            scheduleMultiInstantBreak(mc, hotbar, supportPositions, WireDirection.UP, tempWireState, false, (byte) 0);
+            return FloatingCandleDispatchResult.COMPLETED_ATOMIC;
+        }
+
+        int minCount = Math.max(1, totalCandleDelta);
+        Optional<SlotRef> slotOpt = itemSlotCache.findBestSlot(
+                candleItemId, optimisticSnapshot, ItemPredicates.ANY_NON_EMPTY, hotbar, minCount
+        );
+        if (slotOpt.isEmpty()) {
+            return FloatingCandleDispatchResult.NOT_DISPATCHED;
+        }
+        SlotRef source = slotOpt.get();
+        int totalCost = count * 2;
+        if (source.kind() == SlotRef.Kind.PLAYER_INV && source.outerSlot() == hotbar) {
+            if (!ring.canEnqueue(2) || !canAffordActionCost(totalCost)) {
+                return FloatingCandleDispatchResult.NOT_DISPATCHED;
+            }
+            boolean placed = enqueueDirectMultiPlace(
+                    mc, hotbar, candleItemId, candleEntries, candlePositions, totalCandleDelta, false, now, true
+            );
+            if (!placed) {
+                return FloatingCandleDispatchResult.NOT_DISPATCHED;
+            }
+            scheduleMultiInstantBreak(mc, hotbar, supportPositions, WireDirection.UP, tempWireState, false, (byte) 0);
+            return FloatingCandleDispatchResult.COMPLETED_ATOMIC;
+        }
+
+        if (checkAndBlockHotbarShulkerBeforePrep(hotbar)) {
+            return FloatingCandleDispatchResult.NOT_DISPATCHED;
+        }
+        ReturnPrepResult prep = prepareReturnFirstIfNeeded(mc, hotbar, source, false, now);
+        if (prep == ReturnPrepResult.RETURN_ENQUEUED_WAIT_NEXT_TICK) {
+            return FloatingCandleDispatchResult.STEP_DISPATCHED;
+        }
+        if (prep == ReturnPrepResult.BLOCKED) {
+            return FloatingCandleDispatchResult.NOT_DISPATCHED;
+        }
+        if (checkAndBlockHotbarShulkerBeforeSwap(hotbar, source)) {
+            return FloatingCandleDispatchResult.NOT_DISPATCHED;
+        }
+        if (!ring.canEnqueue(2) || !canAffordActionCost(totalCost)) {
+            return FloatingCandleDispatchResult.NOT_DISPATCHED;
+        }
+        boolean placed = enqueueSwapAndMultiPlace(
+                mc, source, hotbar, candleItemId, candleEntries, candlePositions, totalCandleDelta, false, now, true
+        );
+        if (!placed) {
+            return FloatingCandleDispatchResult.NOT_DISPATCHED;
+        }
+        scheduleMultiInstantBreak(mc, hotbar, supportPositions, WireDirection.UP, tempWireState, false, (byte) 0);
+        return FloatingCandleDispatchResult.COMPLETED_ATOMIC;
     }
 
     /**
@@ -1216,6 +1639,17 @@ public final class ClientPrinterStateEngine {
             int totalExpectedDelta,
             Predicate<WireItemStack> itemFilter
     ) {
+        return scheduleMultiPlace(mc, itemId, entries, totalExpectedDelta, itemFilter, true);
+    }
+
+    public synchronized boolean scheduleMultiPlace(
+            Minecraft mc,
+            String itemId,
+            List<PlaceEntry> entries,
+            int totalExpectedDelta,
+            Predicate<WireItemStack> itemFilter,
+            boolean allowOptimisticPrediction
+    ) {
         if (mc.player == null || entries.isEmpty() || entries.size() > PrinterConstants.MAX_BATCH_SIZE || !canScheduleNewRequests()) {
             return false;
         }
@@ -1241,7 +1675,9 @@ public final class ClientPrinterStateEngine {
         if (creative) {
             if ((slotFilter == null || slotFilter.test(SlotRef.playerSlot(hotbar)))
                     && matchesSlotStack(optimisticSnapshot.getPlayerStack(hotbar), itemId, itemFilter, 1)) {
-                return enqueueDirectMultiPlace(mc, hotbar, itemId, entries, positions, totalExpectedDelta, true, now);
+                return enqueueDirectMultiPlace(
+                        mc, hotbar, itemId, entries, positions, totalExpectedDelta, true, now, allowOptimisticPrediction
+                );
             }
             if (canCreativePickForFilter(itemId, itemFilter)) {
                 ReturnPrepResult prep = prepareHotbarForCreativePick(mc, hotbar, now);
@@ -1252,7 +1688,9 @@ public final class ClientPrinterStateEngine {
                 int totalCost = 1 + entries.size();
                 if (ring.canEnqueue(2) && canAffordActionCost(totalCost)) {
                     enqueueCreativePick(mc, hotbar, itemId, potionId, now);
-                    return enqueueDirectMultiPlace(mc, hotbar, itemId, entries, positions, totalExpectedDelta, true, now);
+                    return enqueueDirectMultiPlace(
+                            mc, hotbar, itemId, entries, positions, totalExpectedDelta, true, now, allowOptimisticPrediction
+                    );
                 }
                 if (ring.targetCapacity() < 2 && ring.canEnqueue(1) && canAffordActionCost(1)) {
                     enqueueCreativePick(mc, hotbar, itemId, potionId, now);
@@ -1270,7 +1708,9 @@ public final class ClientPrinterStateEngine {
         SlotRef source = slotOpt.get();
 
         if (source.kind() == SlotRef.Kind.PLAYER_INV && source.outerSlot() == hotbar) {
-            return enqueueDirectMultiPlace(mc, hotbar, itemId, entries, positions, totalExpectedDelta, creative, now);
+            return enqueueDirectMultiPlace(
+                    mc, hotbar, itemId, entries, positions, totalExpectedDelta, creative, now, allowOptimisticPrediction
+            );
         }
 
         if (checkAndBlockHotbarShulkerBeforePrep(hotbar)) {
@@ -1283,19 +1723,9 @@ public final class ClientPrinterStateEngine {
         if (checkAndBlockHotbarShulkerBeforeSwap(hotbar, source)) {
             return false;
         }
-        int cost = entries.size();
-        if (!ring.canEnqueue(1) || !canAffordActionCost(cost)) {
-            return false;
-        }
-        int reqId = nextRequestId();
-        PendingAction action = new PendingAction.PendingSwapAndMultiPlace(reqId, now, source, hotbar, positions, totalExpectedDelta);
-        actionsDispatchedThisTick += cost;
-        enqueueAndReplay(mc, action, creative);
-        ClientPlayNetworking.send(new PrinterPayloads.SwapAndMultiPlaceC2SPayload(
-                new SwapAndMultiPlaceC2S(reqId, source, hotbar, itemId, entries)
-        ));
-        OptimisticBlockPlacementTracker.get().predictBatch(mc, reqId, itemId, entries, now);
-        return true;
+        return enqueueSwapAndMultiPlace(
+                mc, source, hotbar, itemId, entries, positions, totalExpectedDelta, creative, now, allowOptimisticPrediction
+        );
     }
 
     public synchronized boolean scheduleSwap(Minecraft mc, SlotRef slotA, SlotRef slotB) {
@@ -1341,6 +1771,14 @@ public final class ClientPrinterStateEngine {
             return false;
         }
         Inventory inv = mc.player.getInventory();
+        long nowMs = System.currentTimeMillis();
+        if (ring.isEmpty()
+                && lastIdleMergeEmptyGen == optimisticGeneration
+                && lastIdleMergeEmptyHotbar == printerHotbarSlot
+                && nowMs < nextMergeCooldownExpiryMs
+                && matchesLastIdleMergeInventory(inv)) {
+            return false;
+        }
         List<IdleMergePlanner.StackCandidate> candidates = new ArrayList<>();
         Map<String, List<NativeMergeGroup>> groupsByItem = new HashMap<>();
         int[] nextGroupKey = {1};
@@ -1353,24 +1791,29 @@ public final class ClientPrinterStateEngine {
             addIdleMergeCandidate(ref, inv.getItem(outer), optimisticSnapshot.getPlayerStack(outer), groupsByItem, nextGroupKey, candidates);
         }
 
-        for (int outer : optimisticSnapshot.trackedShulkerOuterSlots()) {
-            if (ring.referencesOuterSlot(outer)) {
-                continue;
-            }
-            ItemStack outerNative = inv.getItem(outer);
-            if (outerNative.getCount() != 1 || !ClientWireConverter.isShulkerBoxItem(outerNative)) {
-                continue;
-            }
-            ItemContainerContents contents = outerNative.get(DataComponents.CONTAINER);
-            if (contents == null) {
-                continue;
-            }
+        if (optimisticSnapshot.hasTrackedShulkers()) {
             NonNullList<ItemStack> innerNatives = NonNullList.withSize(PrinterConstants.SHULKER_SLOT_COUNT, ItemStack.EMPTY);
-            contents.copyInto(innerNatives);
-            for (int inner = 0; inner < PrinterConstants.SHULKER_SLOT_COUNT; inner++) {
-                SlotRef ref = SlotRef.shulkerSlot(outer, inner);
-                addIdleMergeCandidate(ref, innerNatives.get(inner), optimisticSnapshot.getStack(ref), groupsByItem, nextGroupKey, candidates);
-            }
+            optimisticSnapshot.forEachTrackedShulkerOuterSlot(outer -> {
+                if (ring.referencesOuterSlot(outer)) {
+                    return;
+                }
+                ItemStack outerNative = inv.getItem(outer);
+                if (outerNative.getCount() != 1 || !ClientWireConverter.isShulkerBoxItem(outerNative)) {
+                    return;
+                }
+                ItemContainerContents contents = outerNative.get(DataComponents.CONTAINER);
+                if (contents == null || contents.equals(ItemContainerContents.EMPTY)) {
+                    return;
+                }
+                contents.copyInto(innerNatives);
+                for (int inner = 0; inner < PrinterConstants.SHULKER_SLOT_COUNT; inner++) {
+                    ItemStack innerStack = innerNatives.get(inner);
+                    if (!innerStack.isEmpty()) {
+                        SlotRef ref = SlotRef.shulkerSlot(outer, inner);
+                        addIdleMergeCandidate(ref, innerStack, optimisticSnapshot.getStack(ref), groupsByItem, nextGroupKey, candidates);
+                    }
+                }
+            });
         }
 
         IdleMergePlanner.MergePlan plan = IdleMergePlanner.findNextMergePair(
@@ -1380,9 +1823,71 @@ public final class ClientPrinterStateEngine {
                 this::isMergePairAllowed
         );
         if (plan == null) {
+            if (ring.isEmpty()) {
+                recordEmptyIdleMergeInventory(inv);
+                lastIdleMergeEmptyGen = optimisticGeneration;
+                lastIdleMergeEmptyHotbar = printerHotbarSlot;
+                recomputeNextMergeCooldownExpiry(nowMs);
+            }
             return false;
         }
+        lastIdleMergeEmptyGen = -1L;
         return scheduleMerge(mc, plan.slotA(), plan.slotB(), plan.maxStackSize());
+    }
+
+    private void recomputeNextMergeCooldownExpiry(long nowMs) {
+        if (mergePairCooldownUntilMs.isEmpty()) {
+            nextMergeCooldownExpiryMs = Long.MAX_VALUE;
+            return;
+        }
+        long earliest = Long.MAX_VALUE;
+        for (Long until : mergePairCooldownUntilMs.values()) {
+            if (until > nowMs && until < earliest) {
+                earliest = until;
+            }
+        }
+        nextMergeCooldownExpiryMs = earliest;
+    }
+
+    private boolean matchesLastIdleMergeInventory(Inventory inv) {
+        for (int outer = 0; outer < PrinterConstants.PLAYER_MAIN_INV_SIZE; outer++) {
+            ItemStack stack = inv.getItem(outer);
+            if (stack != lastIdleMergeStacks[outer]) {
+                return false;
+            }
+            if (!stack.isEmpty()) {
+                if (stack.getCount() != lastIdleMergeCounts[outer]) {
+                    return false;
+                }
+                int dmg = stack.isDamageableItem() ? stack.getDamageValue() : 0;
+                if (dmg != lastIdleMergeDamages[outer]) {
+                    return false;
+                }
+                Object container = ClientWireConverter.isShulkerBoxItem(stack) ? stack.get(DataComponents.CONTAINER) : null;
+                if (container != lastIdleMergeContainers[outer]) {
+                    return false;
+                }
+            }
+        }
+        return true;
+    }
+
+    private void recordEmptyIdleMergeInventory(Inventory inv) {
+        for (int outer = 0; outer < PrinterConstants.PLAYER_MAIN_INV_SIZE; outer++) {
+            ItemStack stack = inv.getItem(outer);
+            lastIdleMergeStacks[outer] = stack;
+            if (stack.isEmpty()) {
+                lastIdleMergeCounts[outer] = 0;
+                lastIdleMergeDamages[outer] = 0;
+                lastIdleMergeContainers[outer] = null;
+            } else {
+                lastIdleMergeCounts[outer] = stack.getCount();
+                lastIdleMergeDamages[outer] = stack.isDamageableItem() ? stack.getDamageValue() : 0;
+                lastIdleMergeContainers[outer] = ClientWireConverter.isShulkerBoxItem(stack)
+                        ? stack.get(DataComponents.CONTAINER)
+                        : null;
+            }
+        }
     }
 
     private record NativeMergeGroup(int groupKey, ItemStack sample) {
@@ -1648,7 +2153,8 @@ public final class ClientPrinterStateEngine {
             int expectedDelta,
             boolean useOffhand,
             boolean creative,
-            long now
+            long now,
+            boolean allowOptimisticPrediction
     ) {
         if (!ring.canEnqueue(1) || !canAffordActionCost(1)) {
             return false;
@@ -1662,7 +2168,9 @@ public final class ClientPrinterStateEngine {
         ClientPlayNetworking.send(new PrinterPayloads.VerifiedPlaceC2SPayload(
                 new VerifiedPlaceC2S(reqId, hotbar, pos, itemId, blockId, targetState, flags)
         ));
-        OptimisticBlockPlacementTracker.get().predictSingle(mc, reqId, itemId, pos, targetState, now);
+        if (allowOptimisticPrediction) {
+            OptimisticBlockPlacementTracker.get().predictSingle(mc, reqId, itemId, pos, targetState, now);
+        }
         return true;
     }
 
@@ -1674,7 +2182,8 @@ public final class ClientPrinterStateEngine {
             List<WireBlockPos> positions,
             int totalExpectedDelta,
             boolean creative,
-            long now
+            long now,
+            boolean allowOptimisticPrediction
     ) {
         int cost = entries.size();
         if (!ring.canEnqueue(1) || !canAffordActionCost(cost)) {
@@ -1687,7 +2196,38 @@ public final class ClientPrinterStateEngine {
         ClientPlayNetworking.send(new PrinterPayloads.VerifiedMultiPlaceC2SPayload(
                 new VerifiedMultiPlaceC2S(reqId, hotbar, itemId, entries)
         ));
-        OptimisticBlockPlacementTracker.get().predictBatch(mc, reqId, itemId, entries, now);
+        if (allowOptimisticPrediction) {
+            OptimisticBlockPlacementTracker.get().predictBatch(mc, reqId, itemId, entries, now);
+        }
+        return true;
+    }
+
+    private boolean enqueueSwapAndMultiPlace(
+            Minecraft mc,
+            SlotRef source,
+            byte hotbar,
+            String itemId,
+            List<PlaceEntry> entries,
+            List<WireBlockPos> positions,
+            int totalExpectedDelta,
+            boolean creative,
+            long now,
+            boolean allowOptimisticPrediction
+    ) {
+        int cost = entries.size();
+        if (!ring.canEnqueue(1) || !canAffordActionCost(cost)) {
+            return false;
+        }
+        int reqId = nextRequestId();
+        PendingAction action = new PendingAction.PendingSwapAndMultiPlace(reqId, now, source, hotbar, positions, totalExpectedDelta);
+        actionsDispatchedThisTick += cost;
+        enqueueAndReplay(mc, action, creative);
+        ClientPlayNetworking.send(new PrinterPayloads.SwapAndMultiPlaceC2SPayload(
+                new SwapAndMultiPlaceC2S(reqId, source, hotbar, itemId, entries)
+        ));
+        if (allowOptimisticPrediction) {
+            OptimisticBlockPlacementTracker.get().predictBatch(mc, reqId, itemId, entries, now);
+        }
         return true;
     }
 
@@ -2156,8 +2696,15 @@ public final class ClientPrinterStateEngine {
         if (resp.status() != CreativePickItemStatus.SUCCESS && creativePickedShulkerSlot == pending.hotbarSlot()) {
             creativePickedShulkerSlot = -1;
         }
-        confirmedSnapshot.updateOuterSlotAuthoritative(pending.hotbarSlot(), resp.afterHotbarStack());
-        afterReconcile(mc, List.of((int) pending.hotbarSlot()));
+        boolean fastPath = false;
+        if (resp.status() == CreativePickItemStatus.SUCCESS) {
+            pending.applyOptimistic(confirmedSnapshot, true);
+            fastPath = confirmedSnapshot.getPlayerStack(pending.hotbarSlot()).equals(resp.afterHotbarStack());
+        }
+        if (!fastPath) {
+            confirmedSnapshot.updateOuterSlotAuthoritative(pending.hotbarSlot(), resp.afterHotbarStack());
+        }
+        afterReconcile(mc, List.of((int) pending.hotbarSlot()), fastPath);
     }
 
     public synchronized void onAtomicActionSequence(Minecraft mc, AtomicActionSequenceS2C resp) {
@@ -2735,11 +3282,26 @@ public final class ClientPrinterStateEngine {
 
     public synchronized void onClientTick(Minecraft mc) {
         clientTickCounter++;
-        if (!posCooldownStartTick.isEmpty() && (clientTickCounter % 20L == 0L || posCooldownStartTick.size() > 256)) {
+        int cooldownSize = packedPosCooldownStartTick.size()
+                + (overflowPosCooldownStartTick != null ? overflowPosCooldownStartTick.size() : 0);
+        if (cooldownSize > 0 && (clientTickCounter % 20L == 0L || cooldownSize > 256)) {
             int cooldownTicks = PrinterSettings.get().placeCooldownTicks();
-            posCooldownStartTick.entrySet().removeIf(
-                    e -> cooldownTicks <= 0 || (clientTickCounter - e.getValue()) >= cooldownTicks
-            );
+            if (cooldownTicks <= 0) {
+                clearPosCooldowns();
+            } else {
+                var it = packedPosCooldownStartTick.long2LongEntrySet().fastIterator();
+                while (it.hasNext()) {
+                    Long2LongMap.Entry e = it.next();
+                    if ((clientTickCounter - e.getLongValue()) >= cooldownTicks) {
+                        it.remove();
+                    }
+                }
+                if (overflowPosCooldownStartTick != null && !overflowPosCooldownStartTick.isEmpty()) {
+                    overflowPosCooldownStartTick.entrySet().removeIf(
+                            e -> (clientTickCounter - e.getValue()) >= cooldownTicks
+                    );
+                }
+            }
         }
         if (!hitRateLimitThisTick && dynamicTickBudgetCap < maxActionsPerTick()) {
             int step = Math.max(8, maxActionsPerTick() / 8);
@@ -2764,8 +3326,8 @@ public final class ClientPrinterStateEngine {
             if (state == SchedulerState.DRAINING_FOR_DISABLE) {
                 clearDisableReturnState();
                 itemSlotCache.clear();
-                posCooldownStartTick.clear();
-                mergePairCooldownUntilMs.clear();
+                clearPosCooldowns();
+                clearMergeCooldowns();
                 state = SchedulerState.IDLE;
             } else {
                 state = (mc.player.containerMenu == mc.player.inventoryMenu && !mc.player.isUsingItem())
@@ -2914,9 +3476,10 @@ public final class ClientPrinterStateEngine {
         OptimisticBlockPlacementTracker.get().clearWithoutRollback();
         confirmedSnapshot.clear();
         optimisticSnapshot = new InventorySnapshot();
+        optimisticGeneration++;
         itemSlotCache.clear();
-        posCooldownStartTick.clear();
-        mergePairCooldownUntilMs.clear();
+        clearPosCooldowns();
+        clearMergeCooldowns();
         deferredExternalAction = null;
         resyncAfterExternalEnd = false;
         fullRebuildAfterResync = false;
@@ -2970,8 +3533,8 @@ public final class ClientPrinterStateEngine {
         if (state == SchedulerState.DRAINING_FOR_DISABLE) {
             clearDisableReturnState();
             itemSlotCache.clear();
-            posCooldownStartTick.clear();
-            mergePairCooldownUntilMs.clear();
+            clearPosCooldowns();
+            clearMergeCooldowns();
             state = SchedulerState.IDLE;
         } else if (mc.player != null) {
             state = (mc.player.containerMenu == mc.player.inventoryMenu && !mc.player.isUsingItem())
@@ -2991,6 +3554,7 @@ public final class ClientPrinterStateEngine {
     private void enqueueAndReplay(Minecraft mc, PendingAction action, boolean creative) {
         ring.enqueue(action);
         action.applyOptimistic(optimisticSnapshot, creative);
+        optimisticGeneration++;
         itemSlotCache.updateForAction(optimisticSnapshot, action);
         applyNativeDisplaySwapIfNeeded(mc, action);
         syncDisplayOuterSlots(mc, collectTouchedOuterSlots(action));
@@ -3083,6 +3647,7 @@ public final class ClientPrinterStateEngine {
         InventorySnapshot replay = confirmedSnapshot.deepCopy();
         ring.forEachInOrder(action -> action.applyOptimistic(replay, creativeMode));
         this.optimisticSnapshot = replay;
+        this.optimisticGeneration++;
         itemSlotCache.rebuild(replay);
     }
 
@@ -3097,6 +3662,9 @@ public final class ClientPrinterStateEngine {
             }
             WireItemStack opt = optimisticSnapshot.getPlayerStack(outer);
             ItemStack existing = inv.getItem(outer);
+            if (ClientWireConverter.matchesDisplayStack(existing, opt)) {
+                continue;
+            }
             inv.setItem(outer, ClientWireConverter.toClientDisplayStack(existing, opt));
         }
     }
@@ -3126,8 +3694,15 @@ public final class ClientPrinterStateEngine {
     }
 
     private void markCooldown(WireBlockPos pos) {
-        if (PrinterSettings.get().placeCooldownTicks() > 0) {
-            posCooldownStartTick.put(pos, clientTickCounter);
+        if (pos != null && PrinterSettings.get().placeCooldownTicks() > 0) {
+            if (canPackPos(pos.x(), pos.y(), pos.z())) {
+                packedPosCooldownStartTick.put(BlockPos.asLong(pos.x(), pos.y(), pos.z()), clientTickCounter);
+            } else {
+                if (overflowPosCooldownStartTick == null) {
+                    overflowPosCooldownStartTick = new HashMap<>(4);
+                }
+                overflowPosCooldownStartTick.put(pos, clientTickCounter);
+            }
         }
     }
 
@@ -3138,6 +3713,9 @@ public final class ClientPrinterStateEngine {
     }
 
     private boolean isMergePairAllowed(SlotRef a, SlotRef b) {
+        if (mergePairCooldownUntilMs.isEmpty()) {
+            return true;
+        }
         String key = mergePairKey(a, b);
         Long until = mergePairCooldownUntilMs.get(key);
         if (until == null) {
@@ -3151,6 +3729,11 @@ public final class ClientPrinterStateEngine {
     }
 
     private void markMergePairCooldown(SlotRef a, SlotRef b) {
-        mergePairCooldownUntilMs.put(mergePairKey(a, b), System.currentTimeMillis() + MERGE_FAILURE_COOLDOWN_MS);
+        long until = System.currentTimeMillis() + MERGE_FAILURE_COOLDOWN_MS;
+        mergePairCooldownUntilMs.put(mergePairKey(a, b), until);
+        if (until < nextMergeCooldownExpiryMs) {
+            nextMergeCooldownExpiryMs = until;
+        }
+        lastIdleMergeEmptyGen = -1L;
     }
 }

@@ -68,16 +68,31 @@ public final class TimeBudgetedAreaScanner {
         return result;
     }
 
+    public static double computeEffectiveReach(LocalPlayer player, double reachDistance) {
+        if (player == null || !Double.isFinite(reachDistance) || reachDistance <= 0.0) {
+            return 0.0;
+        }
+        double serverRange = player.blockInteractionRange() + 1.0;
+        if (!Double.isFinite(serverRange) || serverRange <= 0.0) {
+            return 0.0;
+        }
+        return Math.min(reachDistance, serverRange);
+    }
+
     public static boolean isWithinReach(LocalPlayer player, BlockPos pos, double reachDistance) {
         if (player == null || pos == null) {
+            return false;
+        }
+        double effectiveReach = computeEffectiveReach(player, reachDistance);
+        if (effectiveReach <= 0.0) {
             return false;
         }
         Vec3 eye = player.getEyePosition();
         return ScanBox.isBlockWithinSphere(
                 eye.x, eye.y, eye.z,
                 pos.getX(), pos.getY(), pos.getZ(),
-                reachDistance
-        ) && player.isWithinBlockInteractionRange(pos, 1.0);
+                effectiveReach
+        );
     }
 
     public static long computeDeadlineNanos(double budgetMs) {
@@ -125,11 +140,16 @@ public final class TimeBudgetedAreaScanner {
             hasCursor = false;
         }
 
+        double effectiveReach = computeEffectiveReach(player, reachDistance);
+        if (effectiveReach <= 0.0) {
+            reset();
+            return;
+        }
         Vec3 eye = player.getEyePosition();
         double eyeX = eye.x;
         double eyeY = eye.y;
         double eyeZ = eye.z;
-        double reachSq = reachDistance * reachDistance;
+        double effectiveReachSq = effectiveReach * effectiveReach;
 
         if (System.nanoTime() >= deadline) {
             return;
@@ -140,8 +160,10 @@ public final class TimeBudgetedAreaScanner {
         DirtyRegionTracker.get().drainDirtyWithin(
                 activeBoxes,
                 256,
-                pos -> ScanBox.isBlockWithinSphere(eyeX, eyeY, eyeZ, pos.getX(), pos.getY(), pos.getZ(), reachDistance)
-                        && player.isWithinBlockInteractionRange(pos, 1.0),
+                eyeX,
+                eyeY,
+                eyeZ,
+                effectiveReachSq,
                 pos -> {
                     if (!visitor.test(pos)) {
                         keepGoing[0] = false;
@@ -176,20 +198,17 @@ public final class TimeBudgetedAreaScanner {
             while (order == ScanOrder.BOTTOM_UP ? (y <= yEnd) : (y >= yEnd)) {
                 double dy = Math.max(Math.max(y - eyeY, eyeY - (y + 1.0)), 0.0);
                 double dySq = dy * dy;
-                if (dySq < reachSq) {
+                if (dySq < effectiveReachSq) {
                     for (int x = xStart; x <= box.maxX(); x++) {
                         double dx = Math.max(Math.max(x - eyeX, eyeX - (x + 1.0)), 0.0);
                         double dxDySq = dx * dx + dySq;
-                        if (dxDySq < reachSq) {
+                        if (dxDySq < effectiveReachSq) {
                             for (int z = zStart; z <= box.maxZ(); z++) {
                                 double dz = Math.max(Math.max(z - eyeZ, eyeZ - (z + 1.0)), 0.0);
-                                if (dxDySq + dz * dz >= reachSq) {
+                                if (dxDySq + dz * dz >= effectiveReachSq) {
                                     continue;
                                 }
                                 mutable.set(x, y, z);
-                                if (!player.isWithinBlockInteractionRange(mutable, 1.0)) {
-                                    continue;
-                                }
                                 if (!visitor.test(mutable)) {
                                     saveCursor(b, x, y, z);
                                     return;

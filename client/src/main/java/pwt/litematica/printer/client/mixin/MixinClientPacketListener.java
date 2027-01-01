@@ -129,9 +129,6 @@ public abstract class MixinClientPacketListener {
 
     @Unique
     private static void pwt$prioritizeNearbyBlockRebuild(BlockPos pos, BlockState state) {
-        if (!pwt$shouldPrioritizeServerRebuilds()) {
-            return;
-        }
         Minecraft mc = Minecraft.getInstance();
         ClientLevel level = mc.level;
         LocalPlayer player = mc.player;

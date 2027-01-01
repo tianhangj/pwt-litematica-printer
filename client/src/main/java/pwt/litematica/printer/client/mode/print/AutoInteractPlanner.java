@@ -68,6 +68,7 @@ import java.util.function.Predicate;
  * {@code VerifiedInteract} with {@link ExplosionSafetyGuard}.
  */
 public final class AutoInteractPlanner {
+    private static final Direction[] ALL_DIRECTIONS = Direction.values();
     private static final Map<Block, Block> TALL_TO_SHORT_BONEMEAL_PLANTS = Map.of(
             Blocks.TALL_GRASS, Blocks.SHORT_GRASS,
             Blocks.LARGE_FERN, Blocks.FERN,
@@ -115,11 +116,22 @@ public final class AutoInteractPlanner {
     ) {
         PrinterSettings settings = PrinterSettings.get();
         ClientPrinterStateEngine engine = ClientPrinterStateEngine.get();
-        WireBlockPos wirePos = ClientWireConverter.toWireBlockPos(pos);
-        if (engine.isPosPendingOrCooldown(wirePos) || !engine.canScheduleNewRequests()) {
+        if (engine.isPosPendingOrCooldown(pos.getX(), pos.getY(), pos.getZ()) || !engine.canScheduleNewRequests()) {
             return false;
         }
+        return tryHandleAlreadyChecked(mc, level, player, pos, worldState, schemState, settings, engine);
+    }
 
+    static boolean tryHandleAlreadyChecked(
+            Minecraft mc,
+            ClientLevel level,
+            LocalPlayer player,
+            BlockPos pos,
+            BlockState worldState,
+            BlockState schemState,
+            PrinterSettings settings,
+            ClientPrinterStateEngine engine
+    ) {
         if (tryPlaceCandleOnCake(mc, level, player, pos, worldState, schemState, engine)) {
             return true;
         }
@@ -261,7 +273,7 @@ public final class AutoInteractPlanner {
             BlockState frameState = confirmed.getBlockState(framePos);
             if (frameState.is(Blocks.OBSIDIAN)) {
                 WireDirection face = ClientWireConverter.toWireDirection(Direction.UP);
-                for (Direction d : Direction.values()) {
+                for (Direction d : ALL_DIRECTIONS) {
                     if (framePos.relative(d).equals(pos)) {
                         face = ClientWireConverter.toWireDirection(d);
                         break;
@@ -805,13 +817,11 @@ public final class AutoInteractPlanner {
             String itemId,
             Predicate<WireItemStack> filter
     ) {
-        for (InventorySnapshot.SlotEntry entry : snapshot.allEntries()) {
-            WireItemStack stack = entry.stack();
-            if (!stack.empty() && itemId.equals(stack.itemId()) && filter.test(stack)) {
-                return true;
-            }
+        ClientPrinterStateEngine engine = ClientPrinterStateEngine.get();
+        if (snapshot == engine.optimisticSnapshot()) {
+            return engine.hasMatchingItemAvailable(itemId, filter);
         }
-        return false;
+        return snapshot.hasMatchingItem(itemId, filter);
     }
 
     private static void recordMissingInteractItem(
@@ -828,16 +838,9 @@ public final class AutoInteractPlanner {
 
     private static @Nullable String findFirstCompostableItemId(LocalPlayer player, InventorySnapshot snapshot) {
         ClientPlatformAdapter platform = ClientPlatformAdapter.get();
-        for (InventorySnapshot.SlotEntry entry : snapshot.allEntries()) {
-            WireItemStack wire = entry.stack();
-            if (wire.empty()) {
-                continue;
-            }
-            ItemStack nativeStack = ToolEvaluator.resolveNativeStack(player.getInventory(), entry.ref(), wire);
-            if (platform.isCompostable(nativeStack)) {
-                return wire.itemId();
-            }
-        }
-        return null;
+        ToolEvaluator.ToolCandidate candidate = ToolEvaluator.findMatchingTool(
+                player, snapshot, ClientPrinterStateEngine.get().printerHotbarSlot(), platform::isCompostable
+        );
+        return candidate != null ? candidate.itemId() : null;
     }
 }

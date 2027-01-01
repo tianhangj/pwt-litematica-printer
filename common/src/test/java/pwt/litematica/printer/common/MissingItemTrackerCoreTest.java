@@ -109,4 +109,17 @@ class MissingItemTrackerCoreTest {
         assertTrue(MissingItemTrackerCore.isBlockWithinReach(15.0, 64.5, 10.5, 10, 64, 10, 4.0));
         assertFalse(MissingItemTrackerCore.isBlockWithinReach(15.1, 64.5, 10.5, 10, 64, 10, 4.0));
     }
+
+    @Test
+    void isTrackedAtZeroMatchesOnlyExactKindAtZeroBaseline() {
+        MissingItemTrackerCore tracker = new MissingItemTrackerCore();
+        assertFalse(tracker.isTrackedAtZero("minecraft:stone", RequirementKind.ANY));
+
+        tracker.recordMissing("minecraft:stone", RequirementKind.ANY, 2);
+        assertFalse(tracker.isTrackedAtZero("minecraft:stone", RequirementKind.ANY));
+
+        tracker.reconcile(entry -> 0);
+        assertTrue(tracker.isTrackedAtZero("minecraft:stone", RequirementKind.ANY));
+        assertFalse(tracker.isTrackedAtZero("minecraft:stone", RequirementKind.EMPTY_SHULKER));
+    }
 }

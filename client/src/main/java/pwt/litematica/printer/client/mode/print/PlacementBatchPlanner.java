@@ -32,6 +32,8 @@ import java.util.function.Predicate;
  * and dispatches {@code VerifiedMultiPlace} / {@code SwapAndMultiPlace} batches.
  */
 public final class PlacementBatchPlanner {
+    private static final Direction[] ALL_DIRECTIONS = Direction.values();
+
     public record Candidate(
             BlockPos pos,
             String itemId,
@@ -231,9 +233,11 @@ public final class PlacementBatchPlanner {
         List<Candidate> ordered = new ArrayList<>(sorted.size());
         ArrayDeque<BlockPos> queue = new ArrayDeque<>(sorted.size());
         Map<BlockPos, Candidate> pending = new HashMap<>(sorted.size() * 2);
+        BlockPos.MutableBlockPos neighborCursor = new BlockPos.MutableBlockPos();
+        OptimisticBlockPlacementTracker tracker = OptimisticBlockPlacementTracker.get();
 
         for (Candidate c : sorted) {
-            if (hasWorldNeighbor(mc, c.pos())) {
+            if (hasWorldNeighbor(mc, c.pos(), tracker, neighborCursor)) {
                 ordered.add(c);
                 queue.add(c.pos());
             } else {
@@ -243,12 +247,15 @@ public final class PlacementBatchPlanner {
 
         while (!queue.isEmpty() && !pending.isEmpty()) {
             BlockPos placedPos = queue.poll();
-            for (Direction dir : Direction.values()) {
-                BlockPos neighbor = placedPos.relative(dir);
-                Candidate next = pending.remove(neighbor);
+            int px = placedPos.getX();
+            int py = placedPos.getY();
+            int pz = placedPos.getZ();
+            for (Direction dir : ALL_DIRECTIONS) {
+                neighborCursor.set(px + dir.getStepX(), py + dir.getStepY(), pz + dir.getStepZ());
+                Candidate next = pending.remove(neighborCursor);
                 if (next != null) {
                     ordered.add(next);
-                    queue.add(neighbor);
+                    queue.add(next.pos());
                 }
             }
         }
@@ -263,13 +270,21 @@ public final class PlacementBatchPlanner {
         return ordered;
     }
 
-    private static boolean hasWorldNeighbor(Minecraft mc, BlockPos pos) {
+    private static boolean hasWorldNeighbor(
+            Minecraft mc,
+            BlockPos pos,
+            OptimisticBlockPlacementTracker tracker,
+            BlockPos.MutableBlockPos cursor
+    ) {
         if (mc.level == null) {
             return true;
         }
-        OptimisticBlockPlacementTracker tracker = OptimisticBlockPlacementTracker.get();
-        for (Direction dir : Direction.values()) {
-            if (!tracker.getConfirmedBlockState(mc.level, pos.relative(dir)).isAir()) {
+        int px = pos.getX();
+        int py = pos.getY();
+        int pz = pos.getZ();
+        for (Direction dir : ALL_DIRECTIONS) {
+            cursor.set(px + dir.getStepX(), py + dir.getStepY(), pz + dir.getStepZ());
+            if (!tracker.getConfirmedBlockState(mc.level, cursor).isAir()) {
                 return true;
             }
         }

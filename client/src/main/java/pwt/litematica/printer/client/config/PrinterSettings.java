@@ -2,7 +2,6 @@ package pwt.litematica.printer.client.config;
 
 import pwt.litematica.printer.common.PrinterConstants;
 
-import java.util.ArrayList;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Set;
@@ -93,18 +92,16 @@ public final class PrinterSettings {
 
     // Fluid mode
     private volatile boolean fluidIncludeFlowing = false;
-    private final List<String> fluidReplacementBlockIds = new ArrayList<>(List.of(
-            "minecraft:sand"
-    ));
+    private volatile List<String> fluidReplacementBlockIds = List.of("minecraft:sand");
 
     // Fill mode
     private volatile FillSourceMode fillSourceMode = FillSourceMode.HELD_ITEM;
-    private final List<String> fillBlockIds = new ArrayList<>();
+    private volatile List<String> fillBlockIds = List.of();
     private volatile boolean fillReplaceFluids = true;
 
     // Mine mode
     private volatile MineFilterMode mineFilterMode = MineFilterMode.ALL;
-    private final Set<String> mineFilterBlockIds = new LinkedHashSet<>();
+    private volatile Set<String> mineFilterBlockIds = Set.of();
     private volatile boolean mineAutoToolSwitch = true;
     private volatile boolean mineAllowNonInstant = true;
     private volatile boolean mineUseSelection = true;
@@ -116,9 +113,9 @@ public final class PrinterSettings {
     private volatile boolean bedrockAllowHorizontal = true;
     private volatile boolean bedrockAllowDownward = true;
     private volatile boolean bedrockProtectVoidFloor = true;
-    private final List<String> bedrockTempSupportBlockIds = new ArrayList<>(List.of("minecraft:slime_block"));
+    private volatile List<String> bedrockTempSupportBlockIds = List.of("minecraft:slime_block");
     private volatile boolean bedrockBreakBlocksEnabled = false;
-    private final Set<String> bedrockBreakBlockIds = new LinkedHashSet<>();
+    private volatile Set<String> bedrockBreakBlockIds = Set.of();
 
     // HUD
     private volatile HudDisplayMode hudDisplayMode = HudDisplayMode.RUNNING_ONLY;
@@ -473,6 +470,26 @@ public final class PrinterSettings {
         this.interactDeadCoralWithLive = interactDeadCoralWithLive;
     }
 
+    public boolean hasAnyOptionalAutoInteractEnabled() {
+        return cauldronFill
+                || autoLightNetherPortal
+                || autoIgnite
+                || autoStripLogs
+                || autoPathShovelTop
+                || autoTillFarmland
+                || autoCarvePumpkin
+                || autoBonemealCrops
+                || autoChargeRespawnAnchor
+                || autoPotPlants
+                || interactRepeater
+                || interactComparator
+                || interactNoteBlock
+                || interactDaylightDetector
+                || interactOpenables
+                || interactExtinguishCandle
+                || interactComposter;
+    }
+
     public boolean fluidIncludeFlowing() {
         return fluidIncludeFlowing;
     }
@@ -481,15 +498,12 @@ public final class PrinterSettings {
         this.fluidIncludeFlowing = fluidIncludeFlowing;
     }
 
-    public synchronized List<String> fluidReplacementBlockIds() {
-        return List.copyOf(fluidReplacementBlockIds);
+    public List<String> fluidReplacementBlockIds() {
+        return fluidReplacementBlockIds;
     }
 
     public synchronized void setFluidReplacementBlockIds(List<String> ids) {
-        fluidReplacementBlockIds.clear();
-        if (ids != null) {
-            fluidReplacementBlockIds.addAll(ids);
-        }
+        this.fluidReplacementBlockIds = ids == null || ids.isEmpty() ? List.of() : List.copyOf(ids);
     }
 
     public FillSourceMode fillSourceMode() {
@@ -500,15 +514,12 @@ public final class PrinterSettings {
         this.fillSourceMode = fillSourceMode == null ? FillSourceMode.HELD_ITEM : fillSourceMode;
     }
 
-    public synchronized List<String> fillBlockIds() {
-        return List.copyOf(fillBlockIds);
+    public List<String> fillBlockIds() {
+        return fillBlockIds;
     }
 
     public synchronized void setFillBlockIds(List<String> ids) {
-        fillBlockIds.clear();
-        if (ids != null) {
-            fillBlockIds.addAll(ids);
-        }
+        this.fillBlockIds = ids == null || ids.isEmpty() ? List.of() : List.copyOf(ids);
     }
 
     public boolean fillReplaceFluids() {
@@ -527,15 +538,14 @@ public final class PrinterSettings {
         this.mineFilterMode = mineFilterMode == null ? MineFilterMode.ALL : mineFilterMode;
     }
 
-    public synchronized Set<String> mineFilterBlockIds() {
-        return Set.copyOf(mineFilterBlockIds);
+    public Set<String> mineFilterBlockIds() {
+        return mineFilterBlockIds;
     }
 
     public synchronized void setMineFilterBlockIds(Set<String> ids) {
-        mineFilterBlockIds.clear();
-        if (ids != null) {
-            mineFilterBlockIds.addAll(ids);
-        }
+        this.mineFilterBlockIds = ids == null || ids.isEmpty()
+                ? Set.of()
+                : java.util.Collections.unmodifiableSet(new LinkedHashSet<>(ids));
     }
 
     public boolean mineAutoToolSwitch() {
@@ -610,15 +620,12 @@ public final class PrinterSettings {
         this.bedrockProtectVoidFloor = bedrockProtectVoidFloor;
     }
 
-    public synchronized List<String> bedrockTempSupportBlockIds() {
-        return List.copyOf(bedrockTempSupportBlockIds);
+    public List<String> bedrockTempSupportBlockIds() {
+        return bedrockTempSupportBlockIds;
     }
 
     public synchronized void setBedrockTempSupportBlockIds(List<String> ids) {
-        bedrockTempSupportBlockIds.clear();
-        if (ids != null) {
-            bedrockTempSupportBlockIds.addAll(ids);
-        }
+        this.bedrockTempSupportBlockIds = ids == null || ids.isEmpty() ? List.of() : List.copyOf(ids);
     }
 
     public boolean bedrockBreakBlocksEnabled() {
@@ -629,15 +636,14 @@ public final class PrinterSettings {
         this.bedrockBreakBlocksEnabled = bedrockBreakBlocksEnabled;
     }
 
-    public synchronized Set<String> bedrockBreakBlockIds() {
-        return Set.copyOf(bedrockBreakBlockIds);
+    public Set<String> bedrockBreakBlockIds() {
+        return bedrockBreakBlockIds;
     }
 
     public synchronized void setBedrockBreakBlockIds(Set<String> ids) {
-        bedrockBreakBlockIds.clear();
-        if (ids != null) {
-            bedrockBreakBlockIds.addAll(ids);
-        }
+        this.bedrockBreakBlockIds = ids == null || ids.isEmpty()
+                ? Set.of()
+                : java.util.Collections.unmodifiableSet(new LinkedHashSet<>(ids));
     }
 
     public HudDisplayMode hudDisplayMode() {

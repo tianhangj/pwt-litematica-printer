@@ -8,6 +8,7 @@ import net.minecraft.world.item.Item;
 import net.minecraft.world.level.block.Block;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import pwt.litematica.printer.client.state.ClientWireConverter;
 import pwt.litematica.printer.common.PrinterConstants;
 import pwt.litematica.printer.common.compat.Vanilla2612Catalog;
 
@@ -28,12 +29,16 @@ public final class ServerCompatFilter {
     private final Set<Item> unsupportedItems = ConcurrentHashMap.newKeySet();
     private final Set<String> runtimeUnsupportedBlockIds = ConcurrentHashMap.newKeySet();
     private final Set<String> runtimeUnsupportedItemIds = ConcurrentHashMap.newKeySet();
+    private volatile boolean hasUnsupportedBlocks;
+    private volatile boolean hasUnsupportedItems;
 
     public void reset() {
         unsupportedBlocks.clear();
         unsupportedItems.clear();
         runtimeUnsupportedBlockIds.clear();
         runtimeUnsupportedItemIds.clear();
+        hasUnsupportedBlocks = false;
+        hasUnsupportedItems = false;
     }
 
     public void rebuildForServer(String serverMcVersion, int serverDataVersion) {
@@ -69,6 +74,9 @@ public final class ServerCompatFilter {
             }
         }
 
+        hasUnsupportedBlocks = !unsupportedBlocks.isEmpty();
+        hasUnsupportedItems = !unsupportedItems.isEmpty();
+
         LOGGER.info(
                 "Compatibility pre-filter active for server {} (dataVersion={} vs client={}): unsupportedBlocks={} {}, unsupportedItems={} {}",
                 serverMcVersion,
@@ -82,60 +90,103 @@ public final class ServerCompatFilter {
     }
 
     public boolean isBlockSupported(Block block) {
+        if (!hasUnsupportedBlocks) {
+            return true;
+        }
         if (unsupportedBlocks.contains(block)) {
             return false;
         }
-        Identifier key = BuiltInRegistries.BLOCK.getKey(block);
-        return key == null || !runtimeUnsupportedBlockIds.contains(key.toString());
+        if (runtimeUnsupportedBlockIds.isEmpty()) {
+            return true;
+        }
+        return !runtimeUnsupportedBlockIds.contains(ClientWireConverter.getBlockId(block));
     }
 
     public boolean isItemSupported(Item item) {
+        if (!hasUnsupportedItems) {
+            return true;
+        }
         if (unsupportedItems.contains(item)) {
             return false;
         }
-        Identifier key = BuiltInRegistries.ITEM.getKey(item);
-        return key == null || !runtimeUnsupportedItemIds.contains(key.toString());
+        if (runtimeUnsupportedItemIds.isEmpty()) {
+            return true;
+        }
+        return !runtimeUnsupportedItemIds.contains(ClientWireConverter.getItemId(item));
     }
 
     public boolean isBlockSupportedById(String blockId) {
-        if (blockId == null || blockId.isEmpty() || runtimeUnsupportedBlockIds.contains(blockId)) {
+        if (blockId == null || blockId.isEmpty()) {
             return false;
         }
-        Identifier id = Identifier.tryParse(blockId);
-        if (id == null || !BuiltInRegistries.BLOCK.containsKey(id)) {
+        if (!hasUnsupportedBlocks) {
             return true;
         }
-        return !unsupportedBlocks.contains(BuiltInRegistries.BLOCK.getValue(id));
+        if (!runtimeUnsupportedBlockIds.isEmpty() && runtimeUnsupportedBlockIds.contains(blockId)) {
+            return false;
+        }
+        Block block = ClientWireConverter.resolveBlockOrNull(blockId);
+        return block == null || !unsupportedBlocks.contains(block);
     }
 
     public boolean isItemSupportedById(String itemId) {
-        if (itemId == null || itemId.isEmpty() || runtimeUnsupportedItemIds.contains(itemId)) {
+        if (itemId == null || itemId.isEmpty()) {
             return false;
         }
-        Identifier id = Identifier.tryParse(itemId);
-        if (id == null || !BuiltInRegistries.ITEM.containsKey(id)) {
+        if (!hasUnsupportedItems) {
             return true;
         }
-        return !unsupportedItems.contains(BuiltInRegistries.ITEM.getValue(id));
+        if (!runtimeUnsupportedItemIds.isEmpty() && runtimeUnsupportedItemIds.contains(itemId)) {
+            return false;
+        }
+        Item item = ClientWireConverter.resolveItemOrNull(itemId);
+        return item == null || !unsupportedItems.contains(item);
     }
 
     public void markRuntimeUnsupportedBlock(String blockId) {
         if (blockId != null && !blockId.isEmpty()) {
             runtimeUnsupportedBlockIds.add(blockId);
+            Block block = ClientWireConverter.resolveBlockOrNull(blockId);
+            if (block != null) {
+                unsupportedBlocks.add(block);
+            }
+            hasUnsupportedBlocks = true;
         }
     }
 
     public void markRuntimeUnsupportedItem(String itemId) {
         if (itemId != null && !itemId.isEmpty()) {
             runtimeUnsupportedItemIds.add(itemId);
+            Item item = ClientWireConverter.resolveItemOrNull(itemId);
+            if (item != null) {
+                unsupportedItems.add(item);
+            }
+            hasUnsupportedItems = true;
         }
     }
 
     public int unsupportedBlockCount() {
-        return unsupportedBlocks.size() + runtimeUnsupportedBlockIds.size();
+        return unsupportedBlocks.size() + countUnresolvedIds(runtimeUnsupportedBlockIds, true);
     }
 
     public int unsupportedItemCount() {
-        return unsupportedItems.size() + runtimeUnsupportedItemIds.size();
+        return unsupportedItems.size() + countUnresolvedIds(runtimeUnsupportedItemIds, false);
+    }
+
+    private int countUnresolvedIds(Set<String> ids, boolean isBlock) {
+        if (ids.isEmpty()) {
+            return 0;
+        }
+        int extra = 0;
+        for (String id : ids) {
+            if (isBlock) {
+                if (ClientWireConverter.resolveBlockOrNull(id) == null) {
+                    extra++;
+                }
+            } else if (ClientWireConverter.resolveItemOrNull(id) == null) {
+                extra++;
+            }
+        }
+        return extra;
     }
 }

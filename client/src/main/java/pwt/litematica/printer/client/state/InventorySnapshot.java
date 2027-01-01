@@ -1,5 +1,7 @@
 package pwt.litematica.printer.client.state;
 
+import it.unimi.dsi.fastutil.ints.Int2ObjectMap;
+import it.unimi.dsi.fastutil.ints.Int2ObjectOpenHashMap;
 import net.minecraft.world.entity.player.Inventory;
 import net.minecraft.world.item.ItemStack;
 import org.jetbrains.annotations.Nullable;
@@ -9,13 +11,15 @@ import pwt.litematica.printer.common.wire.SlotRef;
 import pwt.litematica.printer.common.wire.WireItemStack;
 
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.Collections;
-import java.util.HashMap;
+import java.util.HashSet;
 import java.util.List;
-import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
 import java.util.concurrent.atomic.AtomicInteger;
+import java.util.function.IntConsumer;
+import java.util.function.Predicate;
 
 /**
  * Logical client inventory snapshot with virtual {@code slotId} allocation,
@@ -23,6 +27,8 @@ import java.util.concurrent.atomic.AtomicInteger;
  * Supports cheap deep copies for deterministic Tail Replay.
  */
 public final class InventorySnapshot {
+    private static final int OUTER_SLOT_ARRAY_LEN = PrinterConstants.OFFHAND_SLOT + 1;
+    private static final int NO_SHULKER_TOKEN = -1;
     public static final int[] PLAYER_OUTER_SLOTS;
 
     static {
@@ -36,14 +42,20 @@ public final class InventorySnapshot {
     public record SlotEntry(int slotId, SlotRef ref, WireItemStack stack) {
     }
 
+    @FunctionalInterface
+    public interface SlotEntryConsumer {
+        void accept(int slotId, SlotRef ref, WireItemStack stack);
+    }
+
     private final AtomicInteger tokenAllocator;
     private final AtomicInteger slotIdAllocator;
 
-    private final Map<Integer, WireItemStack> playerSlots = new HashMap<>(48);
-    private final Map<Integer, Integer> outerSlotToShulkerToken = new HashMap<>();
-    private final Map<Integer, int[]> shulkerTokenToSlotIds = new HashMap<>();
-    private final Map<Integer, WireItemStack[]> shulkerTokenToItems = new HashMap<>();
-    private final Map<Integer, SlotRef> slotIdToCurrentRef = new HashMap<>();
+    private final WireItemStack[] playerSlots = new WireItemStack[OUTER_SLOT_ARRAY_LEN];
+    private final int[] outerSlotToShulkerToken = new int[OUTER_SLOT_ARRAY_LEN];
+    private int trackedShulkerCount;
+    private final Int2ObjectOpenHashMap<int[]> shulkerTokenToSlotIds = new Int2ObjectOpenHashMap<>(8);
+    private final Int2ObjectOpenHashMap<WireItemStack[]> shulkerTokenToItems = new Int2ObjectOpenHashMap<>(8);
+    private final Int2ObjectOpenHashMap<SlotRef> shulkerSlotIdToCurrentRef = new Int2ObjectOpenHashMap<>(16);
     private final SlotReturnTracker returnTracker;
     private final SlotReturnTracker.SlotView slotView = new SlotReturnTracker.SlotView() {
         @Override
@@ -58,7 +70,7 @@ public final class InventorySnapshot {
 
         @Override
         public boolean isTrackedShulkerOuter(int outerSlot) {
-            return outerSlotToShulkerToken.containsKey(outerSlot);
+            return SlotRef.isValidOuterSlot(outerSlot) && outerSlotToShulkerToken[outerSlot] != NO_SHULKER_TOKEN;
         }
 
         @Override
@@ -89,64 +101,63 @@ public final class InventorySnapshot {
     };
 
     public InventorySnapshot() {
-        this(new AtomicInteger(1), new AtomicInteger(100), new SlotReturnTracker());
+        this(new AtomicInteger(1), new AtomicInteger(100), new SlotReturnTracker(), true);
     }
 
     private InventorySnapshot(
             AtomicInteger tokenAllocator,
             AtomicInteger slotIdAllocator,
-            SlotReturnTracker returnTracker
+            SlotReturnTracker returnTracker,
+            boolean initDefaults
     ) {
         this.tokenAllocator = tokenAllocator;
         this.slotIdAllocator = slotIdAllocator;
         this.returnTracker = returnTracker;
-        for (int outer : PLAYER_OUTER_SLOTS) {
-            playerSlots.put(outer, WireItemStack.EMPTY);
-            slotIdToCurrentRef.put(outer, SlotRef.playerSlot(outer));
+        if (initDefaults) {
+            Arrays.fill(playerSlots, WireItemStack.EMPTY);
+            Arrays.fill(outerSlotToShulkerToken, NO_SHULKER_TOKEN);
         }
     }
 
     public InventorySnapshot deepCopy() {
-        InventorySnapshot copy = new InventorySnapshot(this.tokenAllocator, this.slotIdAllocator, this.returnTracker.deepCopy());
-        copy.playerSlots.putAll(this.playerSlots);
-        copy.outerSlotToShulkerToken.putAll(this.outerSlotToShulkerToken);
-        for (Map.Entry<Integer, int[]> e : this.shulkerTokenToSlotIds.entrySet()) {
-            copy.shulkerTokenToSlotIds.put(e.getKey(), e.getValue().clone());
+        InventorySnapshot copy = new InventorySnapshot(this.tokenAllocator, this.slotIdAllocator, this.returnTracker.deepCopy(), false);
+        System.arraycopy(this.playerSlots, 0, copy.playerSlots, 0, OUTER_SLOT_ARRAY_LEN);
+        System.arraycopy(this.outerSlotToShulkerToken, 0, copy.outerSlotToShulkerToken, 0, OUTER_SLOT_ARRAY_LEN);
+        copy.trackedShulkerCount = this.trackedShulkerCount;
+        if (this.trackedShulkerCount > 0) {
+            // int[] slot IDs for a registered shulker token are immutable after creation.
+            copy.shulkerTokenToSlotIds.putAll(this.shulkerTokenToSlotIds);
+            for (Int2ObjectMap.Entry<WireItemStack[]> e : this.shulkerTokenToItems.int2ObjectEntrySet()) {
+                copy.shulkerTokenToItems.put(e.getIntKey(), e.getValue().clone());
+            }
+            copy.shulkerSlotIdToCurrentRef.putAll(this.shulkerSlotIdToCurrentRef);
         }
-        for (Map.Entry<Integer, WireItemStack[]> e : this.shulkerTokenToItems.entrySet()) {
-            copy.shulkerTokenToItems.put(e.getKey(), e.getValue().clone());
-        }
-        copy.slotIdToCurrentRef.clear();
-        copy.slotIdToCurrentRef.putAll(this.slotIdToCurrentRef);
         return copy;
     }
 
     public void clear() {
-        playerSlots.clear();
-        outerSlotToShulkerToken.clear();
-        shulkerTokenToSlotIds.clear();
-        shulkerTokenToItems.clear();
-        slotIdToCurrentRef.clear();
-        returnTracker.clear();
-        for (int outer : PLAYER_OUTER_SLOTS) {
-            playerSlots.put(outer, WireItemStack.EMPTY);
-            slotIdToCurrentRef.put(outer, SlotRef.playerSlot(outer));
+        Arrays.fill(playerSlots, WireItemStack.EMPTY);
+        Arrays.fill(outerSlotToShulkerToken, NO_SHULKER_TOKEN);
+        trackedShulkerCount = 0;
+        if (!shulkerTokenToSlotIds.isEmpty()) {
+            shulkerTokenToSlotIds.clear();
         }
+        if (!shulkerTokenToItems.isEmpty()) {
+            shulkerTokenToItems.clear();
+        }
+        if (!shulkerSlotIdToCurrentRef.isEmpty()) {
+            shulkerSlotIdToCurrentRef.clear();
+        }
+        returnTracker.clear();
     }
 
     public void rebuildFromPlayerInventory(Inventory inv) {
-        playerSlots.clear();
-        outerSlotToShulkerToken.clear();
-        shulkerTokenToSlotIds.clear();
-        shulkerTokenToItems.clear();
-        slotIdToCurrentRef.clear();
-        returnTracker.clear();
+        clear();
 
         for (int outer : PLAYER_OUTER_SLOTS) {
             ItemStack nativeStack = inv.getItem(outer);
             WireItemStack wire = ClientWireConverter.toWireItemStack(nativeStack, true);
-            playerSlots.put(outer, wire);
-            slotIdToCurrentRef.put(outer, SlotRef.playerSlot(outer));
+            playerSlots[outer] = wire;
             if (isTrackedShulker(wire)) {
                 registerNewShulkerAt(outer, wire);
             }
@@ -172,28 +183,30 @@ public final class InventorySnapshot {
         if (!SlotRef.isValidOuterSlot(outerSlot)) {
             return;
         }
-        WireItemStack previous = playerSlots.getOrDefault(outerSlot, WireItemStack.EMPTY);
-        playerSlots.put(outerSlot, wire);
+        WireItemStack previous = playerSlots[outerSlot];
+        playerSlots[outerSlot] = wire;
         returnTracker.onSlotUpdated(outerSlot, previous, wire, preserveBorrowedIfSameItem);
 
-        Integer existingToken = outerSlotToShulkerToken.get(outerSlot);
+        int existingToken = outerSlotToShulkerToken[outerSlot];
         if (isTrackedShulker(wire)) {
-            if (existingToken != null) {
+            if (existingToken != NO_SHULKER_TOKEN) {
                 WireItemStack[] items = shulkerTokenToItems.get(existingToken);
                 if (items != null) {
-                    WireItemStack[] prevItems = items.clone();
-                    fillShulkerItems(items, wire);
                     int[] ids = shulkerTokenToSlotIds.get(existingToken);
-                    if (ids != null) {
-                        for (int i = 0; i < PrinterConstants.SHULKER_SLOT_COUNT; i++) {
-                            returnTracker.onSlotUpdated(ids[i], prevItems[i], items[i], preserveBorrowedIfSameItem);
+                    List<WireItemStack> src = wire.containerItems();
+                    for (int i = 0; i < PrinterConstants.SHULKER_SLOT_COUNT; i++) {
+                        WireItemStack prev = items[i];
+                        WireItemStack next = (src != null && i < src.size() && src.get(i) != null) ? src.get(i) : WireItemStack.EMPTY;
+                        items[i] = next;
+                        if (ids != null) {
+                            returnTracker.onSlotUpdated(ids[i], prev, next, preserveBorrowedIfSameItem);
                         }
                     }
                 }
             } else {
                 registerNewShulkerAt(outerSlot, wire);
             }
-        } else if (existingToken != null) {
+        } else if (existingToken != NO_SHULKER_TOKEN) {
             unregisterShulkerAt(outerSlot);
         }
     }
@@ -203,8 +216,8 @@ public final class InventorySnapshot {
             updateOuterSlotAuthoritative(ref.outerSlot(), wire);
             return;
         }
-        Integer token = outerSlotToShulkerToken.get(ref.outerSlot());
-        if (token == null) {
+        int token = outerSlotToShulkerToken[ref.outerSlot()];
+        if (token == NO_SHULKER_TOKEN) {
             return;
         }
         WireItemStack[] items = shulkerTokenToItems.get(token);
@@ -253,15 +266,15 @@ public final class InventorySnapshot {
         }
         WireItemStack stackA = getStack(slotA);
         WireItemStack stackB = getStack(slotB);
-        Integer idA = getSlotId(slotA);
-        Integer idB = getSlotId(slotB);
+        int idA = getSlotIdOrNeg(slotA);
+        int idB = getSlotIdOrNeg(slotB);
         boolean emptyA = stackA.empty();
         boolean emptyB = stackB.empty();
 
         setRawSlotStack(slotA, stackB);
         setRawSlotStack(slotB, stackA);
 
-        if (idA != null && idB != null) {
+        if (idA >= 0 && idB >= 0) {
             returnTracker.onSwap(idA, emptyA, idB, emptyB);
         }
     }
@@ -303,10 +316,10 @@ public final class InventorySnapshot {
         WireItemStack nextB = new WireItemStack(
                 false, stackB.itemId(), newCountB, stackB.damage(), stackB.potionId(), stackB.hasLootOrBeData(), null
         );
-        Integer idA = getSlotId(slotA);
+        int idA = getSlotIdOrNeg(slotA);
         setRawSlotStack(slotA, nextA);
         setRawSlotStack(slotB, nextB);
-        if (newCountA <= 0 && idA != null) {
+        if (newCountA <= 0 && idA >= 0) {
             returnTracker.onMergeEmptiedSource(idA);
         }
     }
@@ -336,7 +349,7 @@ public final class InventorySnapshot {
                     current.hasLootOrBeData(),
                     current.containerItems()
             );
-            playerSlots.put(outerSlot, updated);
+            playerSlots[outerSlot] = updated;
         }
     }
 
@@ -362,7 +375,7 @@ public final class InventorySnapshot {
         if (current.empty()) {
             return;
         }
-        playerSlots.put(outerSlot, new WireItemStack(
+        playerSlots[outerSlot] = new WireItemStack(
                 false,
                 current.itemId(),
                 current.count(),
@@ -370,7 +383,7 @@ public final class InventorySnapshot {
                 current.potionId(),
                 current.hasLootOrBeData(),
                 current.containerItems()
-        ));
+        );
     }
 
     public void applyCreativePick(int outerSlot, String itemId, int count, @Nullable String potionId) {
@@ -394,15 +407,15 @@ public final class InventorySnapshot {
     }
 
     public WireItemStack getPlayerStack(int outerSlot) {
-        return playerSlots.getOrDefault(outerSlot, WireItemStack.EMPTY);
+        return SlotRef.isValidOuterSlot(outerSlot) ? playerSlots[outerSlot] : WireItemStack.EMPTY;
     }
 
     public WireItemStack getStack(SlotRef ref) {
         if (ref.kind() == SlotRef.Kind.PLAYER_INV) {
-            return getPlayerStack(ref.outerSlot());
+            return playerSlots[ref.outerSlot()];
         }
-        Integer token = outerSlotToShulkerToken.get(ref.outerSlot());
-        if (token == null) {
+        int token = outerSlotToShulkerToken[ref.outerSlot()];
+        if (token == NO_SHULKER_TOKEN) {
             return WireItemStack.EMPTY;
         }
         WireItemStack[] items = shulkerTokenToItems.get(token);
@@ -410,29 +423,37 @@ public final class InventorySnapshot {
     }
 
     public WireItemStack getStackBySlotId(int slotId) {
-        SlotRef ref = slotIdToCurrentRef.get(slotId);
+        SlotRef ref = resolveSlotRef(slotId);
         return ref != null ? getStack(ref) : WireItemStack.EMPTY;
     }
 
     public @Nullable SlotRef resolveSlotRef(int slotId) {
-        return slotIdToCurrentRef.get(slotId);
+        if (SlotRef.isValidOuterSlot(slotId)) {
+            return SlotRef.playerSlot(slotId);
+        }
+        return trackedShulkerCount > 0 ? shulkerSlotIdToCurrentRef.get(slotId) : null;
     }
 
-    public @Nullable Integer getSlotId(SlotRef ref) {
+    public int getSlotIdOrNeg(SlotRef ref) {
         if (ref.kind() == SlotRef.Kind.PLAYER_INV) {
             return ref.outerSlot();
         }
-        Integer token = outerSlotToShulkerToken.get(ref.outerSlot());
-        if (token == null) {
-            return null;
+        int token = outerSlotToShulkerToken[ref.outerSlot()];
+        if (token == NO_SHULKER_TOKEN) {
+            return -1;
         }
         int[] ids = shulkerTokenToSlotIds.get(token);
-        return ids != null ? ids[ref.innerSlot()] : null;
+        return ids != null ? ids[ref.innerSlot()] : -1;
+    }
+
+    public @Nullable Integer getSlotId(SlotRef ref) {
+        int id = getSlotIdOrNeg(ref);
+        return id >= 0 ? id : null;
     }
 
     public @Nullable SlotRef resolveBorrowedOriginForOuterSlot(int outerSlot) {
         Integer originSlotId = returnTracker.getOriginSlotId(outerSlot);
-        return originSlotId != null ? slotIdToCurrentRef.get(originSlotId) : null;
+        return originSlotId != null ? resolveSlotRef(originSlotId) : null;
     }
 
     public @Nullable SlotRef resolveReturnTargetForOuterSlot(int outerSlot) {
@@ -452,16 +473,16 @@ public final class InventorySnapshot {
             int excludedOuterSlot,
             int excludedSourceShulkerOuter
     ) {
-        if (itemId == null || itemId.isEmpty()) {
+        if (trackedShulkerCount == 0 || itemId == null || itemId.isEmpty()) {
             return null;
         }
         SlotRef mixedFallback = null;
-        for (Map.Entry<Integer, Integer> entry : outerSlotToShulkerToken.entrySet()) {
-            int outer = entry.getKey();
-            if (outer == excludedOuterSlot || outer == excludedSourceShulkerOuter) {
+        for (int outer : PLAYER_OUTER_SLOTS) {
+            int token = outerSlotToShulkerToken[outer];
+            if (token == NO_SHULKER_TOKEN || outer == excludedOuterSlot || outer == excludedSourceShulkerOuter) {
                 continue;
             }
-            WireItemStack[] items = shulkerTokenToItems.get(entry.getValue());
+            WireItemStack[] items = shulkerTokenToItems.get(token);
             if (items == null) {
                 continue;
             }
@@ -495,7 +516,7 @@ public final class InventorySnapshot {
 
     public int findEmptyMainInventorySlot(int excludedOuterSlot) {
         for (int i = PrinterConstants.HOTBAR_SLOT_COUNT; i < PrinterConstants.PLAYER_MAIN_INV_SIZE; i++) {
-            if (i != excludedOuterSlot && getPlayerStack(i).empty()) {
+            if (i != excludedOuterSlot && playerSlots[i].empty()) {
                 return i;
             }
         }
@@ -503,8 +524,11 @@ public final class InventorySnapshot {
     }
 
     public int findEmptySlotInShulkerAt(int outerSlot) {
-        Integer token = outerSlotToShulkerToken.get(outerSlot);
-        if (token == null) {
+        if (!SlotRef.isValidOuterSlot(outerSlot)) {
+            return -1;
+        }
+        int token = outerSlotToShulkerToken[outerSlot];
+        if (token == NO_SHULKER_TOKEN) {
             return -1;
         }
         WireItemStack[] items = shulkerTokenToItems.get(token);
@@ -519,49 +543,148 @@ public final class InventorySnapshot {
         return -1;
     }
 
-    public Set<Integer> trackedShulkerOuterSlots() {
-        return Set.copyOf(outerSlotToShulkerToken.keySet());
+    public boolean hasTrackedShulkers() {
+        return trackedShulkerCount > 0;
     }
 
-    public List<SlotEntry> allEntries() {
-        List<SlotEntry> entries = new ArrayList<>(slotIdToCurrentRef.size());
+    public void forEachTrackedShulkerOuterSlot(IntConsumer consumer) {
+        if (trackedShulkerCount == 0) {
+            return;
+        }
         for (int outer : PLAYER_OUTER_SLOTS) {
-            WireItemStack stack = getPlayerStack(outer);
-            if (!stack.empty()) {
-                entries.add(new SlotEntry(outer, SlotRef.playerSlot(outer), stack));
+            if (outerSlotToShulkerToken[outer] != NO_SHULKER_TOKEN) {
+                consumer.accept(outer);
             }
         }
-        for (Map.Entry<Integer, Integer> e : outerSlotToShulkerToken.entrySet()) {
-            int outer = e.getKey();
-            int token = e.getValue();
+    }
+
+    public Set<Integer> trackedShulkerOuterSlots() {
+        if (trackedShulkerCount == 0) {
+            return Set.of();
+        }
+        Set<Integer> result = new HashSet<>(trackedShulkerCount * 2);
+        for (int outer : PLAYER_OUTER_SLOTS) {
+            if (outerSlotToShulkerToken[outer] != NO_SHULKER_TOKEN) {
+                result.add(outer);
+            }
+        }
+        return result;
+    }
+
+    public void forEachNonEmptyEntry(SlotEntryConsumer consumer) {
+        for (int outer : PLAYER_OUTER_SLOTS) {
+            WireItemStack stack = playerSlots[outer];
+            if (!stack.empty()) {
+                consumer.accept(outer, SlotRef.playerSlot(outer), stack);
+            }
+        }
+        if (trackedShulkerCount == 0) {
+            return;
+        }
+        for (int outer : PLAYER_OUTER_SLOTS) {
+            int token = outerSlotToShulkerToken[outer];
+            if (token == NO_SHULKER_TOKEN) {
+                continue;
+            }
             int[] ids = shulkerTokenToSlotIds.get(token);
             WireItemStack[] items = shulkerTokenToItems.get(token);
             if (ids == null || items == null) {
                 continue;
             }
             for (int inner = 0; inner < PrinterConstants.SHULKER_SLOT_COUNT; inner++) {
-                if (!items[inner].empty()) {
-                    entries.add(new SlotEntry(ids[inner], SlotRef.shulkerSlot(outer, inner), items[inner]));
+                WireItemStack stack = items[inner];
+                if (!stack.empty()) {
+                    consumer.accept(ids[inner], SlotRef.shulkerSlot(outer, inner), stack);
                 }
             }
         }
+    }
+
+    public boolean hasMatchingItem(String itemId, Predicate<WireItemStack> predicate) {
+        if (itemId == null || itemId.isEmpty()) {
+            return false;
+        }
+        for (int outer : PLAYER_OUTER_SLOTS) {
+            WireItemStack stack = playerSlots[outer];
+            if (!stack.empty() && itemId.equals(stack.itemId()) && predicate.test(stack)) {
+                return true;
+            }
+        }
+        if (trackedShulkerCount == 0) {
+            return false;
+        }
+        for (int outer : PLAYER_OUTER_SLOTS) {
+            int token = outerSlotToShulkerToken[outer];
+            if (token == NO_SHULKER_TOKEN) {
+                continue;
+            }
+            WireItemStack[] items = shulkerTokenToItems.get(token);
+            if (items == null) {
+                continue;
+            }
+            for (int inner = 0; inner < PrinterConstants.SHULKER_SLOT_COUNT; inner++) {
+                WireItemStack stack = items[inner];
+                if (!stack.empty() && itemId.equals(stack.itemId()) && predicate.test(stack)) {
+                    return true;
+                }
+            }
+        }
+        return false;
+    }
+
+    public int countMatchingItem(String itemId, Predicate<WireItemStack> predicate) {
+        if (itemId == null || itemId.isEmpty()) {
+            return 0;
+        }
+        int total = 0;
+        for (int outer : PLAYER_OUTER_SLOTS) {
+            WireItemStack stack = playerSlots[outer];
+            if (!stack.empty() && itemId.equals(stack.itemId()) && predicate.test(stack)) {
+                total += stack.count();
+            }
+        }
+        if (trackedShulkerCount == 0) {
+            return total;
+        }
+        for (int outer : PLAYER_OUTER_SLOTS) {
+            int token = outerSlotToShulkerToken[outer];
+            if (token == NO_SHULKER_TOKEN) {
+                continue;
+            }
+            WireItemStack[] items = shulkerTokenToItems.get(token);
+            if (items == null) {
+                continue;
+            }
+            for (int inner = 0; inner < PrinterConstants.SHULKER_SLOT_COUNT; inner++) {
+                WireItemStack stack = items[inner];
+                if (!stack.empty() && itemId.equals(stack.itemId()) && predicate.test(stack)) {
+                    total += stack.count();
+                }
+            }
+        }
+        return total;
+    }
+
+    public List<SlotEntry> allEntries() {
+        List<SlotEntry> entries = new ArrayList<>(PLAYER_OUTER_SLOTS.length + shulkerSlotIdToCurrentRef.size());
+        forEachNonEmptyEntry((slotId, ref, stack) -> entries.add(new SlotEntry(slotId, ref, stack)));
         return entries;
     }
 
     private void swapPlayerOuterSlots(int slotA, int slotB) {
-        WireItemStack stackA = getPlayerStack(slotA);
-        WireItemStack stackB = getPlayerStack(slotB);
-        playerSlots.put(slotA, stackB);
-        playerSlots.put(slotB, stackA);
+        WireItemStack stackA = playerSlots[slotA];
+        WireItemStack stackB = playerSlots[slotB];
+        playerSlots[slotA] = stackB;
+        playerSlots[slotB] = stackA;
 
-        Integer tokenA = outerSlotToShulkerToken.remove(slotA);
-        Integer tokenB = outerSlotToShulkerToken.remove(slotB);
-        if (tokenA != null) {
-            outerSlotToShulkerToken.put(slotB, tokenA);
+        int tokenA = outerSlotToShulkerToken[slotA];
+        int tokenB = outerSlotToShulkerToken[slotB];
+        outerSlotToShulkerToken[slotA] = tokenB;
+        outerSlotToShulkerToken[slotB] = tokenA;
+        if (tokenA != NO_SHULKER_TOKEN) {
             rebindShulkerRefs(tokenA, slotB);
         }
-        if (tokenB != null) {
-            outerSlotToShulkerToken.put(slotA, tokenB);
+        if (tokenB != NO_SHULKER_TOKEN) {
             rebindShulkerRefs(tokenB, slotA);
         }
 
@@ -570,11 +693,11 @@ public final class InventorySnapshot {
 
     private void setRawSlotStack(SlotRef ref, WireItemStack stack) {
         if (ref.kind() == SlotRef.Kind.PLAYER_INV) {
-            playerSlots.put(ref.outerSlot(), stack);
+            playerSlots[ref.outerSlot()] = stack;
             return;
         }
-        Integer token = outerSlotToShulkerToken.get(ref.outerSlot());
-        if (token == null) {
+        int token = outerSlotToShulkerToken[ref.outerSlot()];
+        if (token == NO_SHULKER_TOKEN) {
             return;
         }
         WireItemStack[] items = shulkerTokenToItems.get(token);
@@ -585,24 +708,20 @@ public final class InventorySnapshot {
     }
 
     private void syncShulkerOuterContainerSnapshot(int outerSlot, int token) {
-        WireItemStack outer = getPlayerStack(outerSlot);
+        WireItemStack outer = playerSlots[outerSlot];
         WireItemStack[] items = shulkerTokenToItems.get(token);
         if (outer.empty() || items == null) {
             return;
         }
-        List<WireItemStack> list = new ArrayList<>(PrinterConstants.SHULKER_SLOT_COUNT);
-        for (int i = 0; i < PrinterConstants.SHULKER_SLOT_COUNT; i++) {
-            list.add(items[i]);
-        }
-        playerSlots.put(outerSlot, new WireItemStack(
+        playerSlots[outerSlot] = new WireItemStack(
                 false,
                 outer.itemId(),
                 outer.count(),
                 outer.damage(),
                 outer.potionId(),
                 outer.hasLootOrBeData(),
-                list
-        ));
+                Arrays.asList(items)
+        );
     }
 
     private static boolean isTrackedShulker(WireItemStack wire) {
@@ -618,24 +737,27 @@ public final class InventorySnapshot {
         for (int i = 0; i < PrinterConstants.SHULKER_SLOT_COUNT; i++) {
             int id = slotIdAllocator.getAndIncrement();
             ids[i] = id;
-            slotIdToCurrentRef.put(id, SlotRef.shulkerSlot(outerSlot, i));
+            shulkerSlotIdToCurrentRef.put(id, SlotRef.shulkerSlot(outerSlot, i));
         }
         fillShulkerItems(items, wire);
-        outerSlotToShulkerToken.put(outerSlot, token);
+        outerSlotToShulkerToken[outerSlot] = token;
+        trackedShulkerCount++;
         shulkerTokenToSlotIds.put(token, ids);
         shulkerTokenToItems.put(token, items);
     }
 
     private void unregisterShulkerAt(int outerSlot) {
-        Integer token = outerSlotToShulkerToken.remove(outerSlot);
-        if (token == null) {
+        int token = outerSlotToShulkerToken[outerSlot];
+        if (token == NO_SHULKER_TOKEN) {
             return;
         }
+        outerSlotToShulkerToken[outerSlot] = NO_SHULKER_TOKEN;
+        trackedShulkerCount--;
         int[] ids = shulkerTokenToSlotIds.remove(token);
         shulkerTokenToItems.remove(token);
         if (ids != null) {
             for (int id : ids) {
-                slotIdToCurrentRef.remove(id);
+                shulkerSlotIdToCurrentRef.remove(id);
                 returnTracker.onSlotRemoved(id);
             }
         }
@@ -647,7 +769,7 @@ public final class InventorySnapshot {
             return;
         }
         for (int i = 0; i < PrinterConstants.SHULKER_SLOT_COUNT; i++) {
-            slotIdToCurrentRef.put(ids[i], SlotRef.shulkerSlot(newOuterSlot, i));
+            shulkerSlotIdToCurrentRef.put(ids[i], SlotRef.shulkerSlot(newOuterSlot, i));
         }
     }
 

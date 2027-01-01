@@ -1,8 +1,13 @@
 package pwt.litematica.printer.client.queue;
 
+import it.unimi.dsi.fastutil.longs.Long2IntOpenHashMap;
+import net.minecraft.core.BlockPos;
 import org.jetbrains.annotations.Nullable;
+import pwt.litematica.printer.common.PrinterConstants;
+import pwt.litematica.printer.common.wire.SlotRef;
 import pwt.litematica.printer.common.wire.WireBlockPos;
 
+import java.util.Arrays;
 import java.util.HashMap;
 import java.util.Map;
 import java.util.function.Consumer;
@@ -10,7 +15,7 @@ import java.util.function.Consumer;
 /**
  * Dynamic-capacity circular FIFO queue for tracking in-flight printer requests.
  * Supports safe online expansion and deferred contraction without dropping active entries,
- * plus O(1) lookup for in-flight block positions.
+ * plus O(1) lookup for in-flight block positions and outer inventory slots.
  */
 public final class InFlightRequestRing {
     public static final int MIN_CAPACITY = 1;
@@ -21,7 +26,9 @@ public final class InFlightRequestRing {
     private int head;
     private int size;
     private int pendingShrinkCapacity = -1;
-    private final Map<WireBlockPos, Integer> inFlightPosCounts = new HashMap<>(64);
+    private final Long2IntOpenHashMap inFlightPackedPosCounts = new Long2IntOpenHashMap(64);
+    private @Nullable Map<WireBlockPos, Integer> overflowPosCounts;
+    private final int[] outerSlotRefCounts = new int[PrinterConstants.OFFHAND_SLOT + 1];
 
     public InFlightRequestRing() {
         this(DEFAULT_CAPACITY);
@@ -30,6 +37,13 @@ public final class InFlightRequestRing {
     public InFlightRequestRing(int initialCapacity) {
         int cap = clampCapacity(initialCapacity);
         this.buffer = new PendingAction[cap];
+        this.inFlightPackedPosCounts.defaultReturnValue(0);
+    }
+
+    private static boolean canPack(int x, int y, int z) {
+        return x >= -33_554_432 && x <= 33_554_431
+                && z >= -33_554_432 && z <= 33_554_431
+                && y >= -2048 && y <= 2047;
     }
 
     public static int clampCapacity(int capacity) {
@@ -98,7 +112,12 @@ public final class InFlightRequestRing {
         buffer[tail] = action;
         size++;
         if (action != null) {
-            action.forEachPos(pos -> inFlightPosCounts.merge(pos, 1, Integer::sum));
+            action.forEachPos(this::incrementPosCount);
+            action.forEachTouchedOuterSlot(slot -> {
+                if (SlotRef.isValidOuterSlot(slot)) {
+                    outerSlotRefCounts[slot]++;
+                }
+            });
         }
     }
 
@@ -115,7 +134,12 @@ public final class InFlightRequestRing {
         head = (head + 1) % buffer.length;
         size--;
         if (action != null) {
-            action.forEachPos(pos -> inFlightPosCounts.computeIfPresent(pos, (k, v) -> v <= 1 ? null : v - 1));
+            action.forEachPos(this::decrementPosCount);
+            action.forEachTouchedOuterSlot(slot -> {
+                if (SlotRef.isValidOuterSlot(slot) && outerSlotRefCounts[slot] > 0) {
+                    outerSlotRefCounts[slot]--;
+                }
+            });
         }
         if (pendingShrinkCapacity > 0 && size <= pendingShrinkCapacity) {
             reallocate(pendingShrinkCapacity);
@@ -125,12 +149,14 @@ public final class InFlightRequestRing {
     }
 
     public void clear() {
-        for (int i = 0; i < buffer.length; i++) {
-            buffer[i] = null;
-        }
+        Arrays.fill(buffer, null);
         head = 0;
         size = 0;
-        inFlightPosCounts.clear();
+        inFlightPackedPosCounts.clear();
+        if (overflowPosCounts != null) {
+            overflowPosCounts.clear();
+        }
+        Arrays.fill(outerSlotRefCounts, 0);
         if (pendingShrinkCapacity > 0) {
             buffer = new PendingAction[pendingShrinkCapacity];
             pendingShrinkCapacity = -1;
@@ -138,17 +164,21 @@ public final class InFlightRequestRing {
     }
 
     public boolean referencesOuterSlot(int outerSlot) {
-        for (int i = 0; i < size; i++) {
-            PendingAction action = buffer[(head + i) % buffer.length];
-            if (action != null && action.touchesOuterSlot(outerSlot)) {
-                return true;
-            }
-        }
-        return false;
+        return size > 0 && SlotRef.isValidOuterSlot(outerSlot) && outerSlotRefCounts[outerSlot] > 0;
     }
 
     public boolean containsPos(WireBlockPos pos) {
-        return inFlightPosCounts.containsKey(pos);
+        return pos != null && containsPos(pos.x(), pos.y(), pos.z());
+    }
+
+    public boolean containsPos(int x, int y, int z) {
+        if (size == 0) {
+            return false;
+        }
+        if (canPack(x, y, z)) {
+            return inFlightPackedPosCounts.get(BlockPos.asLong(x, y, z)) > 0;
+        }
+        return overflowPosCounts != null && overflowPosCounts.containsKey(new WireBlockPos(x, y, z));
     }
 
     public void forEachInOrder(Consumer<PendingAction> consumer) {
@@ -163,6 +193,31 @@ public final class InFlightRequestRing {
     public boolean isHeadTimedOut(long nowMs, long timeoutMs) {
         PendingAction action = peekHead();
         return action != null && (nowMs - action.sentAtMs()) > timeoutMs;
+    }
+
+    private void incrementPosCount(WireBlockPos pos) {
+        if (canPack(pos.x(), pos.y(), pos.z())) {
+            inFlightPackedPosCounts.addTo(BlockPos.asLong(pos.x(), pos.y(), pos.z()), 1);
+        } else {
+            if (overflowPosCounts == null) {
+                overflowPosCounts = new HashMap<>(4);
+            }
+            overflowPosCounts.merge(pos, 1, Integer::sum);
+        }
+    }
+
+    private void decrementPosCount(WireBlockPos pos) {
+        if (canPack(pos.x(), pos.y(), pos.z())) {
+            long key = BlockPos.asLong(pos.x(), pos.y(), pos.z());
+            int prev = inFlightPackedPosCounts.get(key);
+            if (prev <= 1) {
+                inFlightPackedPosCounts.remove(key);
+            } else {
+                inFlightPackedPosCounts.put(key, prev - 1);
+            }
+        } else if (overflowPosCounts != null) {
+            overflowPosCounts.computeIfPresent(pos, (k, v) -> v <= 1 ? null : v - 1);
+        }
     }
 
     private void reallocate(int newCapacity) {

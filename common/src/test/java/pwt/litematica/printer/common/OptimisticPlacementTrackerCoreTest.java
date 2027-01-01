@@ -170,4 +170,46 @@ class OptimisticPlacementTrackerCoreTest {
         tracker.completeRequest(1, 1L);
         assertEquals(null, tracker.getConfirmedState(pos));
     }
+
+    @Test
+    void primitiveCoordinateLookupsRehashAndOutOfPackRangeWorkEquivalently() {
+        OptimisticPlacementTrackerCore<String> tracker = new OptimisticPlacementTrackerCore<>();
+        // Insert enough cells to force multiple rehashes and backward-shift deletions in PackedLongCellTable.
+        for (int i = 0; i < 120; i++) {
+            WireBlockPos p = new WireBlockPos(-50 + i * 3, -64 + (i % 200), 100 - i * 5);
+            tracker.recordPlacement(i + 1, List.of(List.of(new CellPrediction<>(p, "before_" + i, "after_" + i))), 1000L);
+        }
+        assertTrue(tracker.hasPending());
+        assertEquals(120, tracker.pendingCellCount());
+
+        for (int i = 0; i < 120; i += 2) {
+            int x = -50 + i * 3;
+            int y = -64 + (i % 200);
+            int z = 100 - i * 5;
+            assertTrue(tracker.hasPendingAt(x, y, z));
+            assertEquals("before_" + i, tracker.getConfirmedState(x, y, z));
+            tracker.onServerBlockUpdate(x, y, z, "server_" + i);
+            assertEquals("server_" + i, tracker.getConfirmedState(x, y, z));
+            assertTrue(tracker.completeRequest(i + 1, 1L).isEmpty());
+            assertFalse(tracker.hasPendingAt(x, y, z));
+            assertEquals(null, tracker.getConfirmedState(x, y, z));
+        }
+        for (int i = 1; i < 120; i += 2) {
+            int x = -50 + i * 3;
+            int y = -64 + (i % 200);
+            int z = 100 - i * 5;
+            assertTrue(tracker.hasPendingAt(x, y, z));
+            assertEquals("before_" + i, tracker.getConfirmedState(x, y, z));
+        }
+
+        // Also test coordinates outside 26-bit/12-bit pack range (fallback map path).
+        WireBlockPos far = new WireBlockPos(40_000_000, 3000, -40_000_000);
+        tracker.recordPlacement(999, List.of(List.of(new CellPrediction<>(far, "far_before", "far_after"))), 1000L);
+        assertTrue(tracker.hasPendingAt(far.x(), far.y(), far.z()));
+        assertEquals("far_before", tracker.getConfirmedState(far.x(), far.y(), far.z()));
+        tracker.onServerBlockUpdate(far.x(), far.y(), far.z(), "far_server");
+        assertEquals("far_server", tracker.getConfirmedState(far.x(), far.y(), far.z()));
+        assertEquals(List.of(new RollbackOp<>(far, "far_server")), tracker.completeRequest(999, 0L));
+        assertFalse(tracker.hasPendingAt(far.x(), far.y(), far.z()));
+    }
 }

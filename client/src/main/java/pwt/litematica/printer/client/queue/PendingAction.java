@@ -9,6 +9,7 @@ import pwt.litematica.printer.common.wire.WireHand;
 
 import java.util.List;
 import java.util.function.Consumer;
+import java.util.function.IntConsumer;
 
 /**
  * In-flight client request metadata used by Tail Replay and S2C reconciliation.
@@ -31,6 +32,8 @@ public sealed interface PendingAction permits
     long sentAtMs();
 
     boolean touchesOuterSlot(int outerSlot);
+
+    void forEachTouchedOuterSlot(IntConsumer consumer);
 
     boolean referencesPos(WireBlockPos pos);
 
@@ -55,6 +58,11 @@ public sealed interface PendingAction permits
         @Override
         public boolean touchesOuterSlot(int outerSlot) {
             return outerSlot == targetOuterSlot();
+        }
+
+        @Override
+        public void forEachTouchedOuterSlot(IntConsumer consumer) {
+            consumer.accept(targetOuterSlot());
         }
 
         @Override
@@ -86,6 +94,11 @@ public sealed interface PendingAction permits
         }
 
         @Override
+        public void forEachTouchedOuterSlot(IntConsumer consumer) {
+            consumer.accept(hotbarSlot);
+        }
+
+        @Override
         public boolean referencesPos(WireBlockPos targetPos) {
             return positions.contains(targetPos);
         }
@@ -112,6 +125,14 @@ public sealed interface PendingAction permits
         @Override
         public boolean touchesOuterSlot(int outerSlot) {
             return slotA.outerSlot() == outerSlot || slotB.outerSlot() == outerSlot;
+        }
+
+        @Override
+        public void forEachTouchedOuterSlot(IntConsumer consumer) {
+            consumer.accept(slotA.outerSlot());
+            if (slotB.outerSlot() != slotA.outerSlot()) {
+                consumer.accept(slotB.outerSlot());
+            }
         }
 
         @Override
@@ -150,6 +171,16 @@ public sealed interface PendingAction permits
         }
 
         @Override
+        public void forEachTouchedOuterSlot(IntConsumer consumer) {
+            int src = sourceSlot.outerSlot();
+            int dst = targetOuterSlot();
+            consumer.accept(src);
+            if (dst != src) {
+                consumer.accept(dst);
+            }
+        }
+
+        @Override
         public boolean referencesPos(WireBlockPos targetPos) {
             return pos.equals(targetPos);
         }
@@ -177,6 +208,15 @@ public sealed interface PendingAction permits
         @Override
         public boolean touchesOuterSlot(int outerSlot) {
             return sourceSlot.outerSlot() == outerSlot || outerSlot == hotbarSlot;
+        }
+
+        @Override
+        public void forEachTouchedOuterSlot(IntConsumer consumer) {
+            int src = sourceSlot.outerSlot();
+            consumer.accept(src);
+            if (hotbarSlot != src) {
+                consumer.accept(hotbarSlot);
+            }
         }
 
         @Override
@@ -224,6 +264,11 @@ public sealed interface PendingAction permits
         }
 
         @Override
+        public void forEachTouchedOuterSlot(IntConsumer consumer) {
+            consumer.accept(targetOuterSlot());
+        }
+
+        @Override
         public boolean referencesPos(WireBlockPos targetPos) {
             return pos.equals(targetPos);
         }
@@ -268,6 +313,11 @@ public sealed interface PendingAction permits
         }
 
         @Override
+        public void forEachTouchedOuterSlot(IntConsumer consumer) {
+            consumer.accept(hotbarSlot);
+        }
+
+        @Override
         public boolean referencesPos(WireBlockPos targetPos) {
             return pos.equals(targetPos);
         }
@@ -295,6 +345,11 @@ public sealed interface PendingAction permits
         @Override
         public boolean touchesOuterSlot(int outerSlot) {
             return outerSlot == hotbarSlot;
+        }
+
+        @Override
+        public void forEachTouchedOuterSlot(IntConsumer consumer) {
+            consumer.accept(hotbarSlot);
         }
 
         @Override
@@ -331,6 +386,11 @@ public sealed interface PendingAction permits
         }
 
         @Override
+        public void forEachTouchedOuterSlot(IntConsumer consumer) {
+            consumer.accept(hotbarSlot);
+        }
+
+        @Override
         public boolean referencesPos(WireBlockPos targetPos) {
             return false;
         }
@@ -355,6 +415,14 @@ public sealed interface PendingAction permits
         @Override
         public boolean touchesOuterSlot(int outerSlot) {
             return slotA.outerSlot() == outerSlot || slotB.outerSlot() == outerSlot;
+        }
+
+        @Override
+        public void forEachTouchedOuterSlot(IntConsumer consumer) {
+            consumer.accept(slotA.outerSlot());
+            if (slotB.outerSlot() != slotA.outerSlot()) {
+                consumer.accept(slotB.outerSlot());
+            }
         }
 
         @Override
@@ -389,6 +457,13 @@ public sealed interface PendingAction permits
                 }
             }
             return false;
+        }
+
+        @Override
+        public void forEachTouchedOuterSlot(IntConsumer consumer) {
+            for (PendingAction step : steps) {
+                step.forEachTouchedOuterSlot(consumer);
+            }
         }
 
         @Override

@@ -50,7 +50,159 @@ public final class OptimisticPlacementTrackerCore<S> {
     }
 
     private final Map<WireBlockPos, CellState<S>> cells = new HashMap<>();
+    private final PackedLongCellTable<S> packedCells = new PackedLongCellTable<>();
     private final LinkedHashMap<Integer, RequestRecord> requests = new LinkedHashMap<>();
+    private volatile int cachedCellCount;
+    private volatile int cachedRequestCount;
+
+    private static boolean canPack(int x, int y, int z) {
+        return x >= -33_554_432 && x <= 33_554_431
+                && z >= -33_554_432 && z <= 33_554_431
+                && y >= -2048 && y <= 2047;
+    }
+
+    private static long pack(int x, int y, int z) {
+        return (((long) x & 0x3FFFFFFL) << 38)
+                | (((long) z & 0x3FFFFFFL) << 12)
+                | ((long) y & 0xFFFL);
+    }
+
+    private void putCell(WireBlockPos pos, CellState<S> cell) {
+        cells.put(pos, cell);
+        if (canPack(pos.x(), pos.y(), pos.z())) {
+            packedCells.put(pack(pos.x(), pos.y(), pos.z()), cell);
+        }
+        cachedCellCount = cells.size();
+    }
+
+    private void removeCell(WireBlockPos pos) {
+        if (cells.remove(pos) != null && canPack(pos.x(), pos.y(), pos.z())) {
+            packedCells.remove(pack(pos.x(), pos.y(), pos.z()));
+        }
+        cachedCellCount = cells.size();
+    }
+
+    private static final class PackedLongCellTable<S> {
+        private long[] keys = new long[32];
+        @SuppressWarnings("unchecked")
+        private CellState<S>[] values = (CellState<S>[]) new CellState<?>[32];
+        private int mask = 31;
+        private int size;
+
+        private static int mix(long k) {
+            k ^= (k >>> 33);
+            k *= 0xff51afd7ed558ccdL;
+            k ^= (k >>> 33);
+            k *= 0xc4ceb9fe1a85ec53L;
+            k ^= (k >>> 33);
+            return (int) k;
+        }
+
+        CellState<S> get(long key) {
+            if (size == 0) {
+                return null;
+            }
+            int slot = mix(key) & mask;
+            while (true) {
+                CellState<S> v = values[slot];
+                if (v == null) {
+                    return null;
+                }
+                if (keys[slot] == key) {
+                    return v;
+                }
+                slot = (slot + 1) & mask;
+            }
+        }
+
+        void put(long key, CellState<S> value) {
+            if ((size + 1) * 2 >= keys.length) {
+                rehash(keys.length << 1);
+            }
+            int slot = mix(key) & mask;
+            while (true) {
+                CellState<S> v = values[slot];
+                if (v == null) {
+                    keys[slot] = key;
+                    values[slot] = value;
+                    size++;
+                    return;
+                }
+                if (keys[slot] == key) {
+                    values[slot] = value;
+                    return;
+                }
+                slot = (slot + 1) & mask;
+            }
+        }
+
+        void remove(long key) {
+            if (size == 0) {
+                return;
+            }
+            int slot = mix(key) & mask;
+            while (true) {
+                CellState<S> v = values[slot];
+                if (v == null) {
+                    return;
+                }
+                if (keys[slot] == key) {
+                    shiftDelete(slot);
+                    size--;
+                    return;
+                }
+                slot = (slot + 1) & mask;
+            }
+        }
+
+        void clear() {
+            if (size == 0) {
+                return;
+            }
+            for (int i = 0; i < values.length; i++) {
+                values[i] = null;
+            }
+            size = 0;
+        }
+
+        private void shiftDelete(int pos) {
+            int last;
+            while (true) {
+                last = pos;
+                pos = (pos + 1) & mask;
+                while (true) {
+                    CellState<S> cur = values[pos];
+                    if (cur == null) {
+                        values[last] = null;
+                        return;
+                    }
+                    int ideal = mix(keys[pos]) & mask;
+                    if (last <= pos ? (last >= ideal || ideal > pos) : (last >= ideal && ideal > pos)) {
+                        break;
+                    }
+                    pos = (pos + 1) & mask;
+                }
+                keys[last] = keys[pos];
+                values[last] = values[pos];
+            }
+        }
+
+        @SuppressWarnings("unchecked")
+        private void rehash(int newCap) {
+            long[] oldKeys = this.keys;
+            CellState<S>[] oldVals = this.values;
+            this.keys = new long[newCap];
+            this.values = (CellState<S>[]) new CellState<?>[newCap];
+            this.mask = newCap - 1;
+            this.size = 0;
+            for (int i = 0; i < oldVals.length; i++) {
+                CellState<S> v = oldVals[i];
+                if (v != null) {
+                    put(oldKeys[i], v);
+                }
+            }
+        }
+    }
 
     public synchronized void recordPlacement(
             int requestId,
@@ -71,10 +223,11 @@ public final class OptimisticPlacementTrackerCore<S> {
             }
             List<WireBlockPos> posList = new ArrayList<>(predictions.size());
             for (CellPrediction<S> pred : predictions) {
-                CellState<S> cell = cells.computeIfAbsent(
-                        pred.pos(),
-                        ignored -> new CellState<>(pred.beforeState())
-                );
+                CellState<S> cell = cells.get(pred.pos());
+                if (cell == null) {
+                    cell = new CellState<>(pred.beforeState());
+                    putCell(pred.pos(), cell);
+                }
                 cell.activeByRequest.put(requestId, pred.predictedState());
                 posList.add(pred.pos());
                 anyRecorded = true;
@@ -84,14 +237,25 @@ public final class OptimisticPlacementTrackerCore<S> {
 
         if (anyRecorded) {
             requests.put(requestId, new RequestRecord(requestId, nowMs, List.copyOf(entryCells)));
+            cachedRequestCount = requests.size();
         }
     }
 
     public synchronized void onServerBlockUpdate(WireBlockPos pos, S authoritativeState) {
-        if (pos == null || authoritativeState == null) {
+        if (pos == null || authoritativeState == null || cachedCellCount == 0) {
             return;
         }
-        CellState<S> cell = cells.get(pos);
+        CellState<S> cell = lookupCell(pos.x(), pos.y(), pos.z(), pos);
+        if (cell != null) {
+            cell.knownServerState = authoritativeState;
+        }
+    }
+
+    public synchronized void onServerBlockUpdate(int x, int y, int z, S authoritativeState) {
+        if (authoritativeState == null || cachedCellCount == 0) {
+            return;
+        }
+        CellState<S> cell = canPack(x, y, z) ? packedCells.get(pack(x, y, z)) : cells.get(new WireBlockPos(x, y, z));
         if (cell != null) {
             cell.knownServerState = authoritativeState;
         }
@@ -107,8 +271,12 @@ public final class OptimisticPlacementTrackerCore<S> {
             WireBlockPos pos = cellIt.next().getKey();
             if ((pos.x() >> 4) == chunkX && (pos.z() >> 4) == chunkZ) {
                 cellIt.remove();
+                if (canPack(pos.x(), pos.y(), pos.z())) {
+                    packedCells.remove(pack(pos.x(), pos.y(), pos.z()));
+                }
             }
         }
+        cachedCellCount = cells.size();
 
         Iterator<Map.Entry<Integer, RequestRecord>> reqIt = requests.entrySet().iterator();
         while (reqIt.hasNext()) {
@@ -136,6 +304,7 @@ public final class OptimisticPlacementTrackerCore<S> {
                 entry.setValue(new RequestRecord(record.requestId(), record.createdAtMs(), List.copyOf(filteredEntries)));
             }
         }
+        cachedRequestCount = requests.size();
     }
 
     public synchronized List<RollbackOp<S>> completeRequest(int requestId, long successMask) {
@@ -143,6 +312,7 @@ public final class OptimisticPlacementTrackerCore<S> {
         if (record == null) {
             return List.of();
         }
+        cachedRequestCount = requests.size();
 
         LinkedHashMap<WireBlockPos, S> rollbacks = new LinkedHashMap<>();
         List<List<WireBlockPos>> entryCells = record.entryCells();
@@ -156,13 +326,13 @@ public final class OptimisticPlacementTrackerCore<S> {
                 S predictedByThis = cell.activeByRequest.remove(requestId);
                 if (succeeded) {
                     if (cell.activeByRequest.isEmpty()) {
-                        cells.remove(pos);
+                        removeCell(pos);
                     } else if (predictedByThis != null) {
                         cell.knownServerState = predictedByThis;
                     }
                 } else {
                     if (cell.activeByRequest.isEmpty()) {
-                        cells.remove(pos);
+                        removeCell(pos);
                         rollbacks.put(pos, cell.knownServerState);
                     }
                 }
@@ -242,28 +412,78 @@ public final class OptimisticPlacementTrackerCore<S> {
         return result;
     }
 
-    public synchronized boolean hasPendingAt(WireBlockPos pos) {
-        return pos != null && cells.containsKey(pos);
+    private CellState<S> lookupCell(int x, int y, int z, WireBlockPos fallbackPos) {
+        if (canPack(x, y, z)) {
+            return packedCells.get(pack(x, y, z));
+        }
+        return cells.get(fallbackPos != null ? fallbackPos : new WireBlockPos(x, y, z));
     }
 
-    public synchronized S getConfirmedState(WireBlockPos pos) {
-        if (pos == null) {
+    public boolean hasPending() {
+        return cachedCellCount > 0 || cachedRequestCount > 0;
+    }
+
+    public boolean hasPendingCells() {
+        return cachedCellCount > 0;
+    }
+
+    public boolean hasPendingAt(WireBlockPos pos) {
+        if (pos == null || cachedCellCount == 0) {
+            return false;
+        }
+        synchronized (this) {
+            return cachedCellCount != 0 && lookupCell(pos.x(), pos.y(), pos.z(), pos) != null;
+        }
+    }
+
+    public boolean hasPendingAt(int x, int y, int z) {
+        if (cachedCellCount == 0) {
+            return false;
+        }
+        synchronized (this) {
+            return cachedCellCount != 0 && lookupCell(x, y, z, null) != null;
+        }
+    }
+
+    public S getConfirmedState(WireBlockPos pos) {
+        if (pos == null || cachedCellCount == 0) {
             return null;
         }
-        CellState<S> cell = cells.get(pos);
-        return cell != null ? cell.knownServerState : null;
+        synchronized (this) {
+            if (cachedCellCount == 0) {
+                return null;
+            }
+            CellState<S> cell = lookupCell(pos.x(), pos.y(), pos.z(), pos);
+            return cell != null ? cell.knownServerState : null;
+        }
     }
 
-    public synchronized int pendingRequestCount() {
-        return requests.size();
+    public S getConfirmedState(int x, int y, int z) {
+        if (cachedCellCount == 0) {
+            return null;
+        }
+        synchronized (this) {
+            if (cachedCellCount == 0) {
+                return null;
+            }
+            CellState<S> cell = lookupCell(x, y, z, null);
+            return cell != null ? cell.knownServerState : null;
+        }
     }
 
-    public synchronized int pendingCellCount() {
-        return cells.size();
+    public int pendingRequestCount() {
+        return cachedRequestCount;
+    }
+
+    public int pendingCellCount() {
+        return cachedCellCount;
     }
 
     public synchronized void clearWithoutRollback() {
         cells.clear();
+        packedCells.clear();
         requests.clear();
+        cachedCellCount = 0;
+        cachedRequestCount = 0;
     }
 }

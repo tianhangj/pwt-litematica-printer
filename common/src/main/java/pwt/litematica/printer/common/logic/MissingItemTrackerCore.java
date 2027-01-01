@@ -72,6 +72,19 @@ public final class MissingItemTrackerCore {
     }
 
     /**
+     * Returns {@code true} when {@code itemId} is already tracked with the exact {@code kind}
+     * and baseline count {@code 0}, meaning re-recording it cannot alter tracker state.
+     */
+    public boolean isTrackedAtZero(String itemId, RequirementKind kind) {
+        if (itemId == null || entries.isEmpty()) {
+            return false;
+        }
+        MutableEntry existing = entries.get(itemId);
+        RequirementKind effectiveKind = kind == null ? RequirementKind.ANY : kind;
+        return existing != null && existing.kind == effectiveKind && existing.lastObservedCount == 0;
+    }
+
+    /**
      * Reconciles tracked entries against current available item counts.
      * Any entry whose current matching count exceeds its baseline is removed; if count decreased,
      * the baseline is lowered so subsequent acquisition still clears the entry.

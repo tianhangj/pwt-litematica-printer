@@ -8,6 +8,7 @@ import net.minecraft.network.chat.Component;
 import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.level.block.LiquidBlock;
 import net.minecraft.world.level.block.state.BlockState;
+import net.minecraft.world.phys.Vec3;
 import pwt.litematica.printer.client.config.PrinterMode;
 import pwt.litematica.printer.client.config.PrinterSettings;
 import pwt.litematica.printer.client.mode.ModeHandler;
@@ -33,10 +34,12 @@ import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.HashMap;
 import java.util.HashSet;
+import java.util.IdentityHashMap;
 import java.util.Iterator;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 import java.util.Set;
 
 /**
@@ -233,12 +236,12 @@ public final class BedrockModeHandler implements ModeHandler {
         }
 
         InventorySnapshot optimistic = engine.optimisticSnapshot();
-        int totalPistons = countItem(optimistic, "minecraft:piston");
-        int totalTorches = countItem(optimistic, "minecraft:redstone_torch");
+        int totalPistons = engine.countItemAvailable("minecraft:piston");
+        int totalTorches = engine.countItemAvailable("minecraft:redstone_torch");
 
         Map<String, Integer> supportRemainingByItem = new LinkedHashMap<>();
         for (BedrockLayoutPlanner.TempSupportSpec spec : validSupportSpecs) {
-            supportRemainingByItem.put(spec.itemId(), countItem(optimistic, spec.itemId()));
+            supportRemainingByItem.put(spec.itemId(), engine.countItemAvailable(spec.itemId()));
         }
         for (BedrockBreakTask task : activeTasks) {
             String supportItemId = task.layout().supportItemId();
@@ -323,7 +326,7 @@ public final class BedrockModeHandler implements ModeHandler {
                 }
                 retryCooldownUntilMs.remove(pos);
             }
-            if (engine.isPosPendingOrCooldown(ClientWireConverter.toWireBlockPos(pos))) {
+            if (engine.isPosPendingOrCooldown(pos.getX(), pos.getY(), pos.getZ())) {
                 return true;
             }
 
@@ -378,6 +381,8 @@ public final class BedrockModeHandler implements ModeHandler {
 
         final BlockPos[] fallbackNonInstant = {null};
         final double[] fallbackDistSqr = {Double.MAX_VALUE};
+        Vec3 eye = player.getEyePosition();
+        Map<BlockState, Optional<ToolEvaluator.ToolCandidate>> toolCache = new IdentityHashMap<>(16);
 
         breakBlockScanner.scan(player, settings.reachDistance(), activeBoxes, breakBudgetMs, TimeBudgetedAreaScanner.ScanOrder.TOP_DOWN, pos -> {
             if (!engine.canScheduleNewRequests()) {
@@ -394,14 +399,24 @@ public final class BedrockModeHandler implements ModeHandler {
             if (!BedrockBreakBlockRules.shouldBreakInBedrockMode(blockId, breakWhitelist, supportBlockIds)) {
                 return true;
             }
+            if (engine.isPosPendingOrCooldown(pos.getX(), pos.getY(), pos.getZ())) {
+                return true;
+            }
             WireBlockPos wirePos = ClientWireConverter.toWireBlockPos(pos);
-            if (protectedPositions.contains(wirePos) || engine.isPosPendingOrCooldown(wirePos)) {
+            if (protectedPositions.contains(wirePos)) {
                 return true;
             }
 
-            ToolEvaluator.ToolCandidate candidate = autoTool
-                    ? ToolEvaluator.findBestTool(player, level, engine.optimisticSnapshot(), state, toolHotbar, s -> true)
-                    : ToolEvaluator.evaluateSlotCandidate(player, level, state, engine.optimisticSnapshot(), toolHotbar);
+            Optional<ToolEvaluator.ToolCandidate> cachedTool = toolCache.get(state);
+            ToolEvaluator.ToolCandidate candidate;
+            if (cachedTool != null) {
+                candidate = cachedTool.orElse(null);
+            } else {
+                candidate = autoTool
+                        ? ToolEvaluator.findBestTool(player, level, engine.optimisticSnapshot(), state, toolHotbar, s -> true)
+                        : ToolEvaluator.evaluateSlotCandidate(player, level, state, engine.optimisticSnapshot(), toolHotbar);
+                toolCache.put(state, Optional.ofNullable(candidate));
+            }
             if (candidate == null) {
                 return true;
             }
@@ -424,6 +439,7 @@ public final class BedrockModeHandler implements ModeHandler {
                                 true,
                                 PrinterConstants.BREAK_FLAG_SWITCH_SELECTED_SLOT
                         );
+                        toolCache.clear();
                     } else if (ensured == ClientPrinterStateEngine.EnsureResult.SWAPPED_ENQUEUED) {
                         return false;
                     }
@@ -437,12 +453,13 @@ public final class BedrockModeHandler implements ModeHandler {
                             true,
                             PrinterConstants.BREAK_FLAG_SWITCH_SELECTED_SLOT
                     );
+                    toolCache.clear();
                 }
                 return engine.canScheduleNewRequests();
             }
 
             if (allowNonInstant) {
-                double distSqr = player.getEyePosition().distanceToSqr(
+                double distSqr = eye.distanceToSqr(
                         pos.getX() + 0.5, pos.getY() + 0.5, pos.getZ() + 0.5
                 );
                 if (distSqr < fallbackDistSqr[0]) {
@@ -565,6 +582,8 @@ public final class BedrockModeHandler implements ModeHandler {
     ) {
         boolean protectVoidFloor = settings.bedrockProtectVoidFloor();
         int minWorldY = level.getMinY();
+        Vec3 eye = player.getEyePosition();
+        double reach = settings.reachDistance();
         BlockPos.MutableBlockPos mutable = new BlockPos.MutableBlockPos();
         for (ScanBox box : activeBoxes) {
             for (int y = box.maxY(); y >= box.minY(); y--) {
@@ -573,10 +592,10 @@ public final class BedrockModeHandler implements ModeHandler {
                 }
                 for (int x = box.minX(); x <= box.maxX(); x++) {
                     for (int z = box.minZ(); z <= box.maxZ(); z++) {
-                        mutable.set(x, y, z);
-                        if (!MissingBlockTracker.get().isWithinReach(player, mutable)) {
+                        if (!MissingItemTrackerCore.isBlockWithinReach(eye.x, eye.y, eye.z, x, y, z, reach)) {
                             continue;
                         }
+                        mutable.set(x, y, z);
                         if (level.getBlockState(mutable).is(Blocks.BEDROCK)) {
                             return true;
                         }
@@ -585,16 +604,5 @@ public final class BedrockModeHandler implements ModeHandler {
             }
         }
         return false;
-    }
-
-    private static int countItem(InventorySnapshot snapshot, String itemId) {
-        int total = 0;
-        for (InventorySnapshot.SlotEntry entry : snapshot.allEntries()) {
-            WireItemStack stack = entry.stack();
-            if (!stack.empty() && itemId.equals(stack.itemId())) {
-                total += stack.count();
-            }
-        }
-        return total;
     }
 }

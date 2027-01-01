@@ -12,6 +12,7 @@ import net.minecraft.world.level.block.Block;
 import net.minecraft.world.level.block.ShulkerBoxBlock;
 import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.level.material.FluidState;
+import net.minecraft.world.phys.Vec3;
 import org.jetbrains.annotations.Nullable;
 import pwt.litematica.printer.client.config.PrinterMode;
 import pwt.litematica.printer.client.config.PrinterSettings;
@@ -21,13 +22,13 @@ import pwt.litematica.printer.client.mode.print.PlacementBatchPlanner;
 import pwt.litematica.printer.client.network.PrinterServerGuard;
 import pwt.litematica.printer.client.platform.ClientPlatformAdapter;
 import pwt.litematica.printer.client.scan.TimeBudgetedAreaScanner;
+import pwt.litematica.printer.client.scheduler.ItemPredicates;
 import pwt.litematica.printer.client.state.ClientPrinterStateEngine;
 import pwt.litematica.printer.client.state.ClientWireConverter;
 import pwt.litematica.printer.client.state.InventorySnapshot;
 import pwt.litematica.printer.client.state.MissingBlockTracker;
 import pwt.litematica.printer.common.logic.MissingItemTrackerCore;
 import pwt.litematica.printer.common.logic.ScanBox;
-import pwt.litematica.printer.common.wire.WireBlockPos;
 import pwt.litematica.printer.common.wire.WireItemStack;
 
 import java.util.List;
@@ -121,8 +122,7 @@ public final class FluidModeHandler implements ModeHandler {
             if (!state.canBeReplaced()) {
                 return true;
             }
-            WireBlockPos wirePos = ClientWireConverter.toWireBlockPos(pos);
-            if (engine.isPosPendingOrCooldown(wirePos)) {
+            if (engine.isPosPendingOrCooldown(pos.getX(), pos.getY(), pos.getZ())) {
                 return true;
             }
             if (!ClientPlacementSupportCheck.canPlace(level, pos, defaultState, choiceItem)) {
@@ -148,8 +148,8 @@ public final class FluidModeHandler implements ModeHandler {
         var compat = PrinterServerGuard.get().compatFilter();
 
         for (String blockId : settings.fluidReplacementBlockIds()) {
-            Optional<Item> itemOpt = ClientWireConverter.resolveItem(blockId);
-            if (itemOpt.isEmpty() || !(itemOpt.get() instanceof BlockItem blockItem)) {
+            Item item = ClientWireConverter.resolveItemOrNull(blockId);
+            if (!(item instanceof BlockItem blockItem)) {
                 continue;
             }
             Block block = blockItem.getBlock();
@@ -157,10 +157,10 @@ public final class FluidModeHandler implements ModeHandler {
                 continue;
             }
             if (settings.emptyShulkerBoxOnly() && block instanceof ShulkerBoxBlock) {
-                if (player.hasInfiniteMaterials() || hasMatchingItem(optimistic, blockId, true)) {
+                if (player.hasInfiniteMaterials() || engine.hasMatchingItemAvailable(blockId, ItemPredicates.EMPTY_SHULKER)) {
                     return new ReplacementChoice(blockId, ClientWireConverter.getBlockId(block), block);
                 }
-            } else if (player.hasInfiniteMaterials() || hasMatchingItem(optimistic, blockId, false)) {
+            } else if (player.hasInfiniteMaterials() || engine.hasItemAvailable(blockId)) {
                 return new ReplacementChoice(blockId, ClientWireConverter.getBlockId(block), block);
             }
         }
@@ -221,33 +221,23 @@ public final class FluidModeHandler implements ModeHandler {
             PrinterSettings settings
     ) {
         boolean includeFlowing = settings.fluidIncludeFlowing();
+        Vec3 eye = player.getEyePosition();
+        double reach = settings.reachDistance();
         BlockPos.MutableBlockPos mutable = new BlockPos.MutableBlockPos();
         for (ScanBox box : activeBoxes) {
             for (int y = box.minY(); y <= box.maxY(); y++) {
                 for (int x = box.minX(); x <= box.maxX(); x++) {
                     for (int z = box.minZ(); z <= box.maxZ(); z++) {
-                        mutable.set(x, y, z);
-                        if (!MissingBlockTracker.get().isWithinReach(player, mutable)) {
+                        if (!MissingItemTrackerCore.isBlockWithinReach(eye.x, eye.y, eye.z, x, y, z, reach)) {
                             continue;
                         }
+                        mutable.set(x, y, z);
                         BlockState state = level.getBlockState(mutable);
                         FluidState fluid = state.getFluidState();
                         if (!fluid.isEmpty() && (includeFlowing || fluid.isSource()) && state.canBeReplaced()) {
                             return true;
                         }
                     }
-                }
-            }
-        }
-        return false;
-    }
-
-    private static boolean hasMatchingItem(InventorySnapshot snapshot, String itemId, boolean requireEmptyShulker) {
-        for (InventorySnapshot.SlotEntry entry : snapshot.allEntries()) {
-            WireItemStack stack = entry.stack();
-            if (!stack.empty() && itemId.equals(stack.itemId())) {
-                if (!requireEmptyShulker || stack.isContainerEmpty()) {
-                    return true;
                 }
             }
         }

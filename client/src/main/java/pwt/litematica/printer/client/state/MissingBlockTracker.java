@@ -9,6 +9,7 @@ import net.minecraft.world.entity.player.Inventory;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.component.ItemContainerContents;
 import net.minecraft.world.phys.Vec3;
+import org.jetbrains.annotations.Nullable;
 import pwt.litematica.printer.client.config.PrinterSettings;
 import pwt.litematica.printer.client.scheduler.ItemPredicates;
 import pwt.litematica.printer.common.PrinterConstants;
@@ -34,9 +35,24 @@ import java.util.function.Predicate;
  * holding {@code this} monitor.
  */
 public final class MissingBlockTracker {
+    private static final int FINGERPRINT_SLOTS = InventorySnapshot.PLAYER_OUTER_SLOTS.length + 1;
     private static final MissingBlockTracker INSTANCE = new MissingBlockTracker();
 
     private final MissingItemTrackerCore core = new MissingItemTrackerCore();
+    private volatile List<Entry> cachedSnapshot = List.of();
+
+    // Live-inventory fingerprint for zero-allocation unchanged-tick fast path (client main thread only).
+    private @Nullable LocalPlayer lastLivePlayer;
+    private @Nullable List<Entry> lastLiveTrackedRef;
+    private final ItemStack[] lastLiveStacks = new ItemStack[FINGERPRINT_SLOTS];
+    private final int[] lastLiveCounts = new int[FINGERPRINT_SLOTS];
+    private final @Nullable Object[] lastLiveContainers = new Object[FINGERPRINT_SLOTS];
+    private final @Nullable Object[] lastLivePotions = new Object[FINGERPRINT_SLOTS];
+    private final @Nullable Object[] lastLiveLoots = new Object[FINGERPRINT_SLOTS];
+    private final @Nullable Object[] lastLiveBeData = new Object[FINGERPRINT_SLOTS];
+    private final NonNullList<ItemStack> shulkerScratch = NonNullList.withSize(
+            PrinterConstants.SHULKER_SLOT_COUNT, ItemStack.EMPTY
+    );
 
     private MissingBlockTracker() {
     }
@@ -45,16 +61,22 @@ public final class MissingBlockTracker {
         return INSTANCE;
     }
 
-    public synchronized boolean isEmpty() {
-        return core.isEmpty();
+    public boolean isEmpty() {
+        return cachedSnapshot.isEmpty();
     }
 
-    public synchronized List<Entry> snapshot() {
-        return core.snapshot();
+    public List<Entry> snapshot() {
+        return cachedSnapshot;
     }
 
     public synchronized boolean clear() {
-        return core.clear();
+        boolean cleared = core.clear();
+        if (cleared) {
+            cachedSnapshot = List.of();
+            lastLivePlayer = null;
+            lastLiveTrackedRef = null;
+        }
+        return cleared;
     }
 
     public boolean isWithinReach(LocalPlayer player, WireBlockPos pos) {
@@ -95,13 +117,36 @@ public final class MissingBlockTracker {
             return;
         }
         RequirementKind effectiveKind = kind == null ? RequirementKind.ANY : kind;
+        synchronized (this) {
+            if (!PrinterSettings.get().missingBlockRecordEnabled()) {
+                return;
+            }
+            if (core.isTrackedAtZero(itemId, effectiveKind)) {
+                return;
+            }
+        }
         int currentCount = countMatchingInSnapshot(optimisticSnapshot, itemId, effectiveKind);
         synchronized (this) {
             if (!PrinterSettings.get().missingBlockRecordEnabled()) {
                 return;
             }
-            core.recordMissing(itemId, effectiveKind, currentCount);
+            boolean hadSameKind = hasSameEntry(cachedSnapshot, itemId, effectiveKind);
+            boolean inserted = core.recordMissing(itemId, effectiveKind, currentCount);
+            if (inserted || !hadSameKind) {
+                cachedSnapshot = core.snapshot();
+                lastLivePlayer = null;
+            }
         }
+    }
+
+    private static boolean hasSameEntry(List<Entry> entries, String itemId, RequirementKind kind) {
+        for (int i = 0, n = entries.size(); i < n; i++) {
+            Entry e = entries.get(i);
+            if (e.itemId().equals(itemId)) {
+                return e.kind() == kind;
+            }
+        }
+        return false;
     }
 
     /**
@@ -110,23 +155,27 @@ public final class MissingBlockTracker {
      */
     public void reconcileFromSnapshot(InventorySnapshot snapshot) {
         if (!PrinterSettings.get().missingBlockRecordEnabled()) {
-            clear();
+            if (!cachedSnapshot.isEmpty()) {
+                clear();
+            }
             return;
         }
-        if (snapshot == null) {
-            return;
-        }
-        List<Entry> tracked = snapshot();
-        if (tracked.isEmpty()) {
+        List<Entry> tracked = this.cachedSnapshot;
+        if (snapshot == null || tracked.isEmpty()) {
             return;
         }
         Map<String, Integer> counts = countAllInSnapshot(snapshot, tracked);
         synchronized (this) {
             if (!PrinterSettings.get().missingBlockRecordEnabled()) {
                 core.clear();
+                cachedSnapshot = List.of();
+                lastLivePlayer = null;
                 return;
             }
-            core.reconcile(entry -> counts.getOrDefault(entry.itemId(), 0));
+            if (core.reconcile(entry -> counts.getOrDefault(entry.itemId(), 0))) {
+                cachedSnapshot = core.snapshot();
+                lastLivePlayer = null;
+            }
         }
     }
 
@@ -136,14 +185,13 @@ public final class MissingBlockTracker {
 
     public void onInventoryUpdated(Minecraft mc) {
         if (!PrinterSettings.get().missingBlockRecordEnabled()) {
-            clear();
+            if (!cachedSnapshot.isEmpty()) {
+                clear();
+            }
             return;
         }
-        if (mc == null || mc.player == null) {
-            return;
-        }
-        List<Entry> tracked = snapshot();
-        if (tracked.isEmpty()) {
+        List<Entry> tracked = this.cachedSnapshot;
+        if (mc == null || mc.player == null || tracked.isEmpty()) {
             return;
         }
 
@@ -153,17 +201,100 @@ public final class MissingBlockTracker {
                 && engine.hasInFlightRequests();
         InventorySnapshot optimistic = useOptimistic ? engine.optimisticSnapshot() : null;
 
-        Map<String, Integer> counts = (useOptimistic && optimistic != null)
-                ? countAllInSnapshot(optimistic, tracked)
-                : countAllInLivePlayer(mc.player, tracked);
+        Map<String, Integer> counts;
+        if (useOptimistic && optimistic != null) {
+            lastLivePlayer = null;
+            counts = countAllInSnapshot(optimistic, tracked);
+        } else {
+            LocalPlayer player = mc.player;
+            if (player == lastLivePlayer && tracked == lastLiveTrackedRef && matchesLiveFingerprint(player)) {
+                return;
+            }
+            counts = countAllInLivePlayer(player, tracked);
+            recordLiveFingerprint(player, tracked);
+        }
 
         synchronized (this) {
             if (!PrinterSettings.get().missingBlockRecordEnabled()) {
                 core.clear();
+                cachedSnapshot = List.of();
+                lastLivePlayer = null;
                 return;
             }
-            core.reconcile(entry -> counts.getOrDefault(entry.itemId(), 0));
+            if (core.reconcile(entry -> counts.getOrDefault(entry.itemId(), 0))) {
+                cachedSnapshot = core.snapshot();
+                lastLiveTrackedRef = cachedSnapshot;
+            }
         }
+    }
+
+    private boolean matchesLiveFingerprint(LocalPlayer player) {
+        Inventory inv = player.getInventory();
+        int[] outerSlots = InventorySnapshot.PLAYER_OUTER_SLOTS;
+        for (int i = 0; i < outerSlots.length; i++) {
+            if (!matchesSlotFingerprint(i, inv.getItem(outerSlots[i]))) {
+                return false;
+            }
+        }
+        ItemStack carried = player.containerMenu != null ? player.containerMenu.getCarried() : ItemStack.EMPTY;
+        return matchesSlotFingerprint(outerSlots.length, carried);
+    }
+
+    private boolean matchesSlotFingerprint(int index, ItemStack stack) {
+        if (stack != lastLiveStacks[index]) {
+            return false;
+        }
+        if (stack == null || stack.isEmpty()) {
+            return lastLiveCounts[index] == 0;
+        }
+        if (stack.getCount() != lastLiveCounts[index]) {
+            return false;
+        }
+        if (ClientWireConverter.isShulkerBoxItem(stack)) {
+            if (stack.get(DataComponents.CONTAINER) != lastLiveContainers[index]
+                    || stack.get(DataComponents.CONTAINER_LOOT) != lastLiveLoots[index]
+                    || stack.get(DataComponents.BLOCK_ENTITY_DATA) != lastLiveBeData[index]) {
+                return false;
+            }
+        } else if (lastLiveContainers[index] != null) {
+            return false;
+        }
+        return stack.get(DataComponents.POTION_CONTENTS) == lastLivePotions[index];
+    }
+
+    private void recordLiveFingerprint(LocalPlayer player, List<Entry> tracked) {
+        Inventory inv = player.getInventory();
+        int[] outerSlots = InventorySnapshot.PLAYER_OUTER_SLOTS;
+        for (int i = 0; i < outerSlots.length; i++) {
+            recordSlotFingerprint(i, inv.getItem(outerSlots[i]));
+        }
+        ItemStack carried = player.containerMenu != null ? player.containerMenu.getCarried() : ItemStack.EMPTY;
+        recordSlotFingerprint(outerSlots.length, carried);
+        lastLivePlayer = player;
+        lastLiveTrackedRef = tracked;
+    }
+
+    private void recordSlotFingerprint(int index, ItemStack stack) {
+        lastLiveStacks[index] = stack;
+        if (stack == null || stack.isEmpty()) {
+            lastLiveCounts[index] = 0;
+            lastLiveContainers[index] = null;
+            lastLivePotions[index] = null;
+            lastLiveLoots[index] = null;
+            lastLiveBeData[index] = null;
+            return;
+        }
+        lastLiveCounts[index] = stack.getCount();
+        if (ClientWireConverter.isShulkerBoxItem(stack)) {
+            lastLiveContainers[index] = stack.get(DataComponents.CONTAINER);
+            lastLiveLoots[index] = stack.get(DataComponents.CONTAINER_LOOT);
+            lastLiveBeData[index] = stack.get(DataComponents.BLOCK_ENTITY_DATA);
+        } else {
+            lastLiveContainers[index] = null;
+            lastLiveLoots[index] = null;
+            lastLiveBeData[index] = null;
+        }
+        lastLivePotions[index] = stack.get(DataComponents.POTION_CONTENTS);
     }
 
     private static int countMatchingInSnapshot(
@@ -171,41 +302,34 @@ public final class MissingBlockTracker {
             String itemId,
             RequirementKind kind
     ) {
-        if (itemId == null || itemId.isEmpty()) {
-            return 0;
-        }
-        int total = 0;
-        for (InventorySnapshot.SlotEntry entry : snapshot.allEntries()) {
-            WireItemStack stack = entry.stack();
-            if (!stack.empty() && itemId.equals(stack.itemId()) && matchesKind(stack, kind)) {
-                total += stack.count();
-            }
-        }
-        return total;
+        Predicate<WireItemStack> pred = switch (kind) {
+            case ANY -> ItemPredicates.ANY_NON_EMPTY;
+            case EMPTY_SHULKER -> ItemPredicates.EMPTY_SHULKER;
+            case WATER_POTION -> ItemPredicates.WATER_POTION;
+        };
+        return snapshot.countMatchingItem(itemId, pred);
     }
 
     private static Map<String, Integer> countAllInSnapshot(InventorySnapshot snapshot, List<Entry> tracked) {
         Map<String, RequirementKind> kindById = new HashMap<>(tracked.size() * 2);
-        for (Entry e : tracked) {
+        for (int i = 0, n = tracked.size(); i < n; i++) {
+            Entry e = tracked.get(i);
             kindById.put(e.itemId(), e.kind());
         }
         Map<String, Integer> counts = new HashMap<>(tracked.size() * 2);
-        for (InventorySnapshot.SlotEntry slotEntry : snapshot.allEntries()) {
-            WireItemStack stack = slotEntry.stack();
-            if (stack.empty()) {
-                continue;
-            }
+        snapshot.forEachNonEmptyEntry((slotId, ref, stack) -> {
             RequirementKind kind = kindById.get(stack.itemId());
             if (kind != null && matchesKind(stack, kind)) {
                 counts.merge(stack.itemId(), stack.count(), Integer::sum);
             }
-        }
+        });
         return counts;
     }
 
-    private static Map<String, Integer> countAllInLivePlayer(LocalPlayer player, List<Entry> tracked) {
+    private Map<String, Integer> countAllInLivePlayer(LocalPlayer player, List<Entry> tracked) {
         Map<String, RequirementKind> kindById = new HashMap<>(tracked.size() * 2);
-        for (Entry e : tracked) {
+        for (int i = 0, n = tracked.size(); i < n; i++) {
+            Entry e = tracked.get(i);
             kindById.put(e.itemId(), e.kind());
         }
         Map<String, Integer> counts = new HashMap<>(tracked.size() * 2);
@@ -219,7 +343,7 @@ public final class MissingBlockTracker {
         return counts;
     }
 
-    private static void accumulateLiveStack(
+    private void accumulateLiveStack(
             ItemStack stack,
             Map<String, RequirementKind> kindById,
             Map<String, Integer> counts
@@ -233,7 +357,7 @@ public final class MissingBlockTracker {
             if (kind == RequirementKind.ANY) {
                 counts.merge(itemId, stack.getCount(), Integer::sum);
             } else {
-                WireItemStack wire = ClientWireConverter.toWireItemStack(stack, false);
+                WireItemStack wire = ClientWireConverter.toWireItemStack(stack, kind == RequirementKind.EMPTY_SHULKER);
                 if (matchesKind(wire, kind)) {
                     counts.merge(itemId, stack.getCount(), Integer::sum);
                 }
@@ -242,10 +366,10 @@ public final class MissingBlockTracker {
 
         if (ClientWireConverter.isShulkerBoxItem(stack)) {
             ItemContainerContents contents = stack.get(DataComponents.CONTAINER);
-            if (contents != null) {
-                NonNullList<ItemStack> inner = NonNullList.withSize(PrinterConstants.SHULKER_SLOT_COUNT, ItemStack.EMPTY);
-                contents.copyInto(inner);
-                for (ItemStack innerStack : inner) {
+            if (contents != null && !contents.equals(ItemContainerContents.EMPTY)) {
+                contents.copyInto(shulkerScratch);
+                for (int i = 0; i < PrinterConstants.SHULKER_SLOT_COUNT; i++) {
+                    ItemStack innerStack = shulkerScratch.get(i);
                     if (innerStack.isEmpty()) {
                         continue;
                     }

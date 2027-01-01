@@ -2,9 +2,9 @@ package pwt.litematica.printer.client.mode;
 
 import net.minecraft.client.multiplayer.ClientLevel;
 import net.minecraft.client.player.LocalPlayer;
-import net.minecraft.core.BlockPos;
 import net.minecraft.core.Holder;
 import net.minecraft.core.NonNullList;
+import net.minecraft.core.RegistryAccess;
 import net.minecraft.core.component.DataComponents;
 import net.minecraft.core.registries.Registries;
 import net.minecraft.tags.FluidTags;
@@ -30,9 +30,6 @@ import pwt.litematica.printer.common.logic.SlotExtractionOrder;
 import pwt.litematica.printer.common.wire.SlotRef;
 import pwt.litematica.printer.common.wire.WireItemStack;
 
-import java.util.HashMap;
-import java.util.Map;
-import java.util.Optional;
 import java.util.function.Predicate;
 
 /**
@@ -48,6 +45,11 @@ public final class ToolEvaluator {
             Predicate<WireItemStack> durabilityPredicate
     ) {
     }
+
+    private static final int OUTER_SLOT_LEN = PrinterConstants.OFFHAND_SLOT + 1;
+    private static @Nullable RegistryAccess cachedRegistryAccess;
+    private static @Nullable Holder<Enchantment> cachedEfficiencyHolder;
+    private static @Nullable Holder<Enchantment> cachedSilkTouchHolder;
 
     private ToolEvaluator() {
     }
@@ -73,72 +75,42 @@ public final class ToolEvaluator {
         return (stack.getMaxDamage() - wire.damage()) > minRemaining;
     }
 
+    private static void ensureEnchantmentHolders(@Nullable ClientLevel level) {
+        if (level == null) {
+            return;
+        }
+        RegistryAccess access = level.registryAccess();
+        if (cachedRegistryAccess == access) {
+            return;
+        }
+        var regOpt = access.lookup(Registries.ENCHANTMENT);
+        cachedEfficiencyHolder = regOpt.flatMap(reg -> reg.get(Enchantments.EFFICIENCY)).orElse(null);
+        cachedSilkTouchHolder = regOpt.flatMap(reg -> reg.get(Enchantments.SILK_TOUCH)).orElse(null);
+        cachedRegistryAccess = access;
+    }
+
     public static int getSilkTouchLevel(ClientLevel level, ItemStack stack) {
         if (stack.isEmpty() || level == null) {
             return 0;
         }
-        Optional<Holder.Reference<Enchantment>> holder = level.registryAccess()
-                .lookup(Registries.ENCHANTMENT)
-                .flatMap(reg -> reg.get(Enchantments.SILK_TOUCH));
-        return holder.map(h -> EnchantmentHelper.getItemEnchantmentLevel(h, stack)).orElse(0);
+        ensureEnchantmentHolders(level);
+        Holder<Enchantment> holder = cachedSilkTouchHolder;
+        return holder != null ? EnchantmentHelper.getItemEnchantmentLevel(holder, stack) : 0;
     }
 
     public static int getEfficiencyLevel(ClientLevel level, ItemStack stack) {
         if (stack.isEmpty() || level == null) {
             return 0;
         }
-        Holder<Enchantment> holder = lookupEfficiencyHolder(level);
+        ensureEnchantmentHolders(level);
+        Holder<Enchantment> holder = cachedEfficiencyHolder;
         return holder != null ? EnchantmentHelper.getItemEnchantmentLevel(holder, stack) : 0;
     }
 
-    private static @Nullable Holder<Enchantment> lookupEfficiencyHolder(@Nullable ClientLevel level) {
-        if (level == null) {
-            return null;
-        }
-        return level.registryAccess()
-                .lookup(Registries.ENCHANTMENT)
-                .flatMap(reg -> reg.get(Enchantments.EFFICIENCY))
-                .orElse(null);
-    }
-
-    public static float estimateDestroyProgress(
-            LocalPlayer player,
-            ClientLevel level,
-            BlockState state,
-            ItemStack candidateStack
-    ) {
-        return estimateDestroyProgress(player, level, state, candidateStack, lookupEfficiencyHolder(level));
-    }
-
-    private static float estimateDestroyProgress(
-            LocalPlayer player,
-            ClientLevel level,
-            BlockState state,
-            ItemStack candidateStack,
-            @Nullable Holder<Enchantment> efficiencyHolder
-    ) {
-        float hardness = state.getBlock().defaultDestroyTime();
-        if (hardness < 0.0F) {
-            return 0.0F;
-        }
-        if (player.hasInfiniteMaterials() || hardness == 0.0F) {
-            return 1.0F;
-        }
-
-        float speed = candidateStack.getDestroySpeed(state);
-        if (speed > 1.0F) {
-            if (candidateStack == player.getMainHandItem()) {
-                speed += (float) player.getAttributeValue(Attributes.MINING_EFFICIENCY);
-            } else if (efficiencyHolder != null) {
-                int eff = EnchantmentHelper.getItemEnchantmentLevel(efficiencyHolder, candidateStack);
-                if (eff > 0) {
-                    speed += (float) (eff * eff + 1);
-                }
-            }
-        }
-
+    private static float computePlayerSpeedMultiplier(LocalPlayer player) {
+        float multiplier = 1.0F;
         if (MobEffectUtil.hasDigSpeed(player)) {
-            speed *= 1.0F + (MobEffectUtil.getDigSpeedAmplification(player) + 1) * 0.2F;
+            multiplier *= 1.0F + (MobEffectUtil.getDigSpeedAmplification(player) + 1) * 0.2F;
         }
 
         MobEffectInstance fatigue = player.getEffect(MobEffects.MINING_FATIGUE);
@@ -149,21 +121,77 @@ public final class ToolEvaluator {
                 case 2 -> 0.0027F;
                 default -> 8.1E-4F;
             };
-            speed *= scale;
+            multiplier *= scale;
         }
 
-        speed *= (float) player.getAttributeValue(Attributes.BLOCK_BREAK_SPEED);
+        multiplier *= (float) player.getAttributeValue(Attributes.BLOCK_BREAK_SPEED);
         if (player.isEyeInFluid(FluidTags.WATER)) {
             var submerged = player.getAttribute(Attributes.SUBMERGED_MINING_SPEED);
             if (submerged != null) {
-                speed *= (float) submerged.getValue();
+                multiplier *= (float) submerged.getValue();
             }
         }
         if (!player.onGround()) {
-            speed /= 5.0F;
+            multiplier /= 5.0F;
+        }
+        return multiplier;
+    }
+
+    public static float estimateDestroyProgress(
+            LocalPlayer player,
+            ClientLevel level,
+            BlockState state,
+            ItemStack candidateStack
+    ) {
+        ensureEnchantmentHolders(level);
+        float hardness = state.getBlock().defaultDestroyTime();
+        if (hardness < 0.0F) {
+            return 0.0F;
+        }
+        if (player.hasInfiniteMaterials() || hardness == 0.0F) {
+            return 1.0F;
+        }
+        float playerMult = computePlayerSpeedMultiplier(player);
+        ItemStack mainHand = player.getMainHandItem();
+        float mainHandEff = candidateStack == mainHand
+                ? (float) player.getAttributeValue(Attributes.MINING_EFFICIENCY)
+                : 0.0F;
+        return estimateDestroyProgressFast(
+                state,
+                hardness,
+                state.requiresCorrectToolForDrops(),
+                candidateStack,
+                mainHand,
+                mainHandEff,
+                playerMult,
+                cachedEfficiencyHolder
+        );
+    }
+
+    private static float estimateDestroyProgressFast(
+            BlockState state,
+            float hardness,
+            boolean requiresCorrectTool,
+            ItemStack candidateStack,
+            ItemStack mainHand,
+            float mainHandMiningEfficiency,
+            float playerSpeedMultiplier,
+            @Nullable Holder<Enchantment> efficiencyHolder
+    ) {
+        float speed = candidateStack.getDestroySpeed(state);
+        if (speed > 1.0F) {
+            if (candidateStack == mainHand) {
+                speed += mainHandMiningEfficiency;
+            } else if (efficiencyHolder != null) {
+                int eff = EnchantmentHelper.getItemEnchantmentLevel(efficiencyHolder, candidateStack);
+                if (eff > 0) {
+                    speed += (float) (eff * eff + 1);
+                }
+            }
         }
 
-        int divisor = (!state.requiresCorrectToolForDrops() || candidateStack.isCorrectToolForDrops(state)) ? 30 : 100;
+        speed *= playerSpeedMultiplier;
+        int divisor = (!requiresCorrectTool || candidateStack.isCorrectToolForDrops(state)) ? 30 : 100;
         return speed / hardness / (float) divisor;
     }
 
@@ -175,34 +203,56 @@ public final class ToolEvaluator {
             int preferredHotbarSlot,
             Predicate<ItemStack> extraStackFilter
     ) {
-        int minDurability = player.hasInfiniteMaterials() ? 0 : PrinterSettings.get().toolMinRemainingDurability();
+        float hardness = targetState.getBlock().defaultDestroyTime();
+        if (hardness < 0.0F) {
+            return null;
+        }
+        boolean creative = player.hasInfiniteMaterials();
+        boolean zeroHardness = creative || hardness == 0.0F;
+        int minDurability = creative ? 0 : PrinterSettings.get().toolMinRemainingDurability();
         Inventory inv = player.getInventory();
-        Holder<Enchantment> efficiencyHolder = lookupEfficiencyHolder(level);
-        Map<Integer, NonNullList<ItemStack>> shulkerCache = null;
-        ToolCandidate best = null;
-        for (InventorySnapshot.SlotEntry entry : optimisticSnapshot.allEntries()) {
-            WireItemStack wire = entry.stack();
-            if (wire.empty()) {
-                continue;
-            }
-            if (entry.ref().kind() == SlotRef.Kind.SHULKER_IN_PLAYER && shulkerCache == null) {
-                shulkerCache = new HashMap<>();
+        ensureEnchantmentHolders(level);
+        Holder<Enchantment> efficiencyHolder = cachedEfficiencyHolder;
+        float playerMult = zeroHardness ? 1.0F : computePlayerSpeedMultiplier(player);
+        ItemStack mainHand = player.getMainHandItem();
+        float mainHandEff = zeroHardness ? 0.0F : (float) player.getAttributeValue(Attributes.MINING_EFFICIENCY);
+        boolean requiresCorrectTool = !zeroHardness && targetState.requiresCorrectToolForDrops();
+
+        @SuppressWarnings("unchecked")
+        final NonNullList<ItemStack>[][] shulkerCacheHolder = new NonNullList[1][];
+        final boolean[][] shulkerLoadedHolder = new boolean[1][];
+        final ToolCandidate[] bestHolder = {null};
+
+        optimisticSnapshot.forEachNonEmptyEntry((slotId, ref, wire) -> {
+            if (ref.kind() == SlotRef.Kind.SHULKER_IN_PLAYER && shulkerCacheHolder[0] == null) {
+                @SuppressWarnings("unchecked")
+                NonNullList<ItemStack>[] cache = new NonNullList[OUTER_SLOT_LEN];
+                shulkerCacheHolder[0] = cache;
+                shulkerLoadedHolder[0] = new boolean[OUTER_SLOT_LEN];
             }
             // Require authoritative native stacks (no unenchanted synthesis) so enchantment
             // filters like non-Silk-Touch and Efficiency levels are never misjudged.
-            ItemStack nativeStack = resolveNativeStack(inv, entry.ref(), wire, shulkerCache, false);
+            ItemStack nativeStack = resolveNativeStack(
+                    inv, ref, wire, shulkerCacheHolder[0], shulkerLoadedHolder[0], false
+            );
             if (nativeStack.isEmpty() || !extraStackFilter.test(nativeStack)) {
-                continue;
+                return;
             }
             if (!hasEnoughDurability(nativeStack, wire, minDurability)) {
-                continue;
+                return;
             }
-            float progress = estimateDestroyProgress(player, level, targetState, nativeStack, efficiencyHolder);
+            float progress = zeroHardness
+                    ? 1.0F
+                    : estimateDestroyProgressFast(
+                            targetState, hardness, requiresCorrectTool, nativeStack,
+                            mainHand, mainHandEff, playerMult, efficiencyHolder
+                    );
             if (progress <= 0.0F) {
-                continue;
+                return;
             }
-            boolean isPreferredHotbar = entry.ref().kind() == SlotRef.Kind.PLAYER_INV
-                    && entry.ref().outerSlot() == preferredHotbarSlot;
+            ToolCandidate best = bestHolder[0];
+            boolean isPreferredHotbar = ref.kind() == SlotRef.Kind.PLAYER_INV
+                    && ref.outerSlot() == preferredHotbarSlot;
             boolean bestIsPreferredHotbar = best != null
                     && best.slotRef().kind() == SlotRef.Kind.PLAYER_INV
                     && best.slotRef().outerSlot() == preferredHotbarSlot;
@@ -210,12 +260,12 @@ public final class ToolEvaluator {
                     || progress > best.destroyProgress() + 1e-4F
                     || (Math.abs(progress - best.destroyProgress()) <= 1e-4F
                     && !bestIsPreferredHotbar
-                    && (isPreferredHotbar || SlotExtractionOrder.isHigherPriority(entry.ref(), best.slotRef())))) {
+                    && (isPreferredHotbar || SlotExtractionOrder.isHigherPriority(ref, best.slotRef())))) {
                 Predicate<WireItemStack> pred = durabilityFilter(nativeStack, minDurability);
-                best = new ToolCandidate(wire.itemId(), entry.ref(), nativeStack, progress, pred);
+                bestHolder[0] = new ToolCandidate(wire.itemId(), ref, nativeStack, progress, pred);
             }
-        }
-        return best;
+        });
+        return bestHolder[0];
     }
 
     public static @Nullable ToolCandidate findMatchingTool(
@@ -226,33 +276,54 @@ public final class ToolEvaluator {
     ) {
         int minDurability = player.hasInfiniteMaterials() ? 0 : PrinterSettings.get().toolMinRemainingDurability();
         Inventory inv = player.getInventory();
-        Map<Integer, NonNullList<ItemStack>> shulkerCache = null;
-        ToolCandidate fallback = null;
-        for (InventorySnapshot.SlotEntry entry : optimisticSnapshot.allEntries()) {
-            WireItemStack wire = entry.stack();
-            if (wire.empty()) {
-                continue;
-            }
-            if (entry.ref().kind() == SlotRef.Kind.SHULKER_IN_PLAYER && shulkerCache == null) {
-                shulkerCache = new HashMap<>();
-            }
-            ItemStack nativeStack = resolveNativeStack(inv, entry.ref(), wire, shulkerCache, true);
-            if (nativeStack.isEmpty() || !stackFilter.test(nativeStack)) {
-                continue;
-            }
-            if (!hasEnoughDurability(nativeStack, wire, minDurability)) {
-                continue;
-            }
-            Predicate<WireItemStack> pred = durabilityFilter(nativeStack, minDurability);
-            ToolCandidate candidate = new ToolCandidate(wire.itemId(), entry.ref(), nativeStack, 1.0F, pred);
-            if (entry.ref().kind() == SlotRef.Kind.PLAYER_INV && entry.ref().outerSlot() == preferredHotbarSlot) {
-                return candidate;
-            }
-            if (fallback == null || SlotExtractionOrder.isHigherPriority(entry.ref(), fallback.slotRef())) {
-                fallback = candidate;
+        // Fast-check preferred hotbar slot first before scanning rest of inventory/shulkers.
+        WireItemStack prefWire = optimisticSnapshot.getPlayerStack(preferredHotbarSlot);
+        if (!prefWire.empty()) {
+            SlotRef prefRef = SlotRef.playerSlot(preferredHotbarSlot);
+            ItemStack prefNative = resolveNativeStack(inv, prefRef, prefWire, null, null, true);
+            if (!prefNative.isEmpty() && stackFilter.test(prefNative)
+                    && hasEnoughDurability(prefNative, prefWire, minDurability)) {
+                return new ToolCandidate(
+                        prefWire.itemId(),
+                        prefRef,
+                        prefNative,
+                        1.0F,
+                        durabilityFilter(prefNative, minDurability)
+                );
             }
         }
-        return fallback;
+
+        @SuppressWarnings("unchecked")
+        final NonNullList<ItemStack>[][] shulkerCacheHolder = new NonNullList[1][];
+        final boolean[][] shulkerLoadedHolder = new boolean[1][];
+        final ToolCandidate[] fallbackHolder = {null};
+
+        optimisticSnapshot.forEachNonEmptyEntry((slotId, ref, wire) -> {
+            if (ref.kind() == SlotRef.Kind.PLAYER_INV && ref.outerSlot() == preferredHotbarSlot) {
+                return;
+            }
+            if (ref.kind() == SlotRef.Kind.SHULKER_IN_PLAYER && shulkerCacheHolder[0] == null) {
+                @SuppressWarnings("unchecked")
+                NonNullList<ItemStack>[] cache = new NonNullList[OUTER_SLOT_LEN];
+                shulkerCacheHolder[0] = cache;
+                shulkerLoadedHolder[0] = new boolean[OUTER_SLOT_LEN];
+            }
+            ItemStack nativeStack = resolveNativeStack(
+                    inv, ref, wire, shulkerCacheHolder[0], shulkerLoadedHolder[0], true
+            );
+            if (nativeStack.isEmpty() || !stackFilter.test(nativeStack)) {
+                return;
+            }
+            if (!hasEnoughDurability(nativeStack, wire, minDurability)) {
+                return;
+            }
+            ToolCandidate fallback = fallbackHolder[0];
+            if (fallback == null || SlotExtractionOrder.isHigherPriority(ref, fallback.slotRef())) {
+                Predicate<WireItemStack> pred = durabilityFilter(nativeStack, minDurability);
+                fallbackHolder[0] = new ToolCandidate(wire.itemId(), ref, nativeStack, 1.0F, pred);
+            }
+        });
+        return fallbackHolder[0];
     }
 
     public static @Nullable ToolCandidate evaluateSlotCandidate(
@@ -283,14 +354,15 @@ public final class ToolEvaluator {
     }
 
     public static ItemStack resolveNativeStack(Inventory inv, SlotRef ref, WireItemStack wire) {
-        return resolveNativeStack(inv, ref, wire, null, true);
+        return resolveNativeStack(inv, ref, wire, null, null, true);
     }
 
     private static ItemStack resolveNativeStack(
             Inventory inv,
             SlotRef ref,
             WireItemStack wire,
-            @Nullable Map<Integer, NonNullList<ItemStack>> shulkerCache,
+            @Nullable NonNullList<ItemStack>[] shulkerCache,
+            @Nullable boolean[] shulkerLoaded,
             boolean allowSynthesize
     ) {
         if (ref.kind() == SlotRef.Kind.PLAYER_INV) {
@@ -299,7 +371,7 @@ public final class ToolEvaluator {
                 return direct;
             }
         } else {
-            NonNullList<ItemStack> items = getShulkerContents(inv, ref.outerSlot(), shulkerCache);
+            NonNullList<ItemStack> items = getShulkerContents(inv, ref.outerSlot(), shulkerCache, shulkerLoaded);
             if (items != null) {
                 ItemStack inner = items.get(ref.innerSlot());
                 if (!inner.isEmpty() && ClientWireConverter.getItemId(inner.getItem()).equals(wire.itemId())) {
@@ -310,11 +382,11 @@ public final class ToolEvaluator {
         if (!allowSynthesize) {
             return ItemStack.EMPTY;
         }
-        Optional<Item> itemOpt = ClientWireConverter.resolveItem(wire.itemId());
-        if (itemOpt.isEmpty()) {
+        Item item = ClientWireConverter.resolveItemOrNull(wire.itemId());
+        if (item == null) {
             return ItemStack.EMPTY;
         }
-        ItemStack synthesized = new ItemStack(itemOpt.get(), Math.max(1, wire.count()));
+        ItemStack synthesized = new ItemStack(item, Math.max(1, wire.count()));
         if (synthesized.isDamageableItem()) {
             synthesized.setDamageValue(wire.damage());
         }
@@ -324,22 +396,24 @@ public final class ToolEvaluator {
     private static @Nullable NonNullList<ItemStack> getShulkerContents(
             Inventory inv,
             int outerSlot,
-            @Nullable Map<Integer, NonNullList<ItemStack>> shulkerCache
+            @Nullable NonNullList<ItemStack>[] shulkerCache,
+            @Nullable boolean[] shulkerLoaded
     ) {
-        if (shulkerCache != null && shulkerCache.containsKey(outerSlot)) {
-            return shulkerCache.get(outerSlot);
+        if (shulkerCache != null && shulkerLoaded != null && shulkerLoaded[outerSlot]) {
+            return shulkerCache[outerSlot];
         }
         NonNullList<ItemStack> items = null;
         ItemStack outer = inv.getItem(outerSlot);
         if (ClientWireConverter.isShulkerBoxItem(outer)) {
             ItemContainerContents contents = outer.get(DataComponents.CONTAINER);
-            if (contents != null) {
+            if (contents != null && !contents.equals(ItemContainerContents.EMPTY)) {
                 items = NonNullList.withSize(PrinterConstants.SHULKER_SLOT_COUNT, ItemStack.EMPTY);
                 contents.copyInto(items);
             }
         }
-        if (shulkerCache != null) {
-            shulkerCache.put(outerSlot, items);
+        if (shulkerCache != null && shulkerLoaded != null) {
+            shulkerLoaded[outerSlot] = true;
+            shulkerCache[outerSlot] = items;
         }
         return items;
     }
